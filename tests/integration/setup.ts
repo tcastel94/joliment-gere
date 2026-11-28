@@ -1,4 +1,4 @@
-// Préparation des tests d'intégration : recrée le schéma public de DATABASE_URL_TEST et applique les migrations.
+// Préparation des tests d'intégration : recrée les schémas public et pgboss de DATABASE_URL_TEST et applique les migrations.
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -21,6 +21,8 @@ beforeAll(async () => {
     const d = drizzle(pool);
     await d.execute(sql`drop schema if exists public cascade`);
     await d.execute(sql`drop schema if exists drizzle cascade`);
+    // File de tâches pg-boss : recréée à la demande par le planificateur, jamais partagée entre fichiers de test.
+    await d.execute(sql`drop schema if exists pgboss cascade`);
     await d.execute(sql`create schema public`);
     await migrate(d, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
   } catch (e) {

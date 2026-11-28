@@ -1,0 +1,50 @@
+// Point d'entrée du worker (processus séparé de l'appli web) : enregistre les tâches, rattrape celles en retard
+// au démarrage puis chaque minute, et s'arrête proprement sur SIGTERM / SIGINT (jours rouges).
+import { fermerDb } from "@/lib/db";
+import { arreterPlanificateur, demarrerTraitement, enregistrerTache, rattraperTachesEnRetard } from "@/worker/planificateur";
+import { resumerErreur } from "@/worker/resume-erreur";
+import { battement } from "@/worker/taches/battement";
+
+const INTERVALLE_RATTRAPAGE_MS = 60_000;
+const DELAI_ARRET_MS = 60_000;
+
+/** Tâches planifiées connues du worker ; les blocs suivants ajoutent les leurs ici. */
+const TACHES = [battement];
+
+async function rattraper(): Promise<void> {
+  try {
+    const noms = await rattraperTachesEnRetard(new Date());
+    if (noms.length > 0) console.log(`[worker] mis en file : ${noms.join(", ")}`);
+  } catch (e) {
+    console.error(`[worker] rattrapage en échec : ${resumerErreur(e)}`);
+  }
+}
+
+async function principal(): Promise<void> {
+  for (const tache of TACHES) await enregistrerTache(tache);
+  await demarrerTraitement();
+  console.log("[worker] démarré");
+  await rattraper();
+  const minuteur = setInterval(() => void rattraper(), INTERVALLE_RATTRAPAGE_MS);
+
+  let arretEnCours = false;
+  const arreter = async (signal: NodeJS.Signals) => {
+    if (arretEnCours) return;
+    arretEnCours = true;
+    console.log(`[worker] ${signal} reçu, arrêt en cours`);
+    clearInterval(minuteur);
+    await arreterPlanificateur({ graceful: true, timeout: DELAI_ARRET_MS });
+    await fermerDb();
+    console.log("[worker] arrêté");
+    process.exit(0);
+  };
+  process.once("SIGTERM", (s) => void arreter(s));
+  process.once("SIGINT", (s) => void arreter(s));
+}
+
+principal().catch(async (e: unknown) => {
+  console.error(`[worker] démarrage impossible : ${resumerErreur(e)}`);
+  await arreterPlanificateur({ graceful: false }).catch(() => {});
+  await fermerDb().catch(() => {});
+  process.exit(1);
+});
