@@ -76,26 +76,29 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
   installer sur l'écran d'accueil, se connecter → « Rien à faire pour l'instant. Tout est joliment géré. »
 - [ ] **Step 3 : connexions simultanées** : Jeff sur PC **et** Morgane sur téléphone connectés en même temps ;
   les thèmes différents choisis par chacun sont conservés.
-- [ ] **Step 4 : simulation jour rouge**
-  - [ ] Éteindre (application, worker, puis **base** : `jg-arreter.sh` arrête aussi la base) :
+- [x] **Step 4 : simulation jour rouge**
+  - [x] Éteindre (application, worker, puis **base** : `jg-arreter.sh` arrête aussi la base) :
     `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-arreter.sh` → le téléphone affiche « Joliment Géré fait une pause ».
     Ouvrir l'appli une fois après la mise à jour (le service worker passe en `jg-hors-ligne-v2`). Derrière
     `tailscale serve`, l'appli arrêtée répond « 502 » : le service worker affiche alors la page de pause tout de suite ;
     si la box entière est éteinte, la page de pause apparaît au bout d'environ 8 s.
-  - [ ] Rallumer la seule base, puis attendre qu'elle réponde :
+  - [x] Rallumer la seule base, puis attendre qu'elle réponde :
     `jg systemctl --user start joliment-db` puis, jusqu'à « accepting connections » :
     `jg podman exec systemd-joliment-db pg_isready -U "<POSTGRES_USER>" -d "<POSTGRES_DB>"`
-  - [ ] Reculer `derniere_reussite_at` de 26 h :
+  - [x] Reculer `derniere_reussite_at` de 26 h :
     `jg podman exec -it systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" -c "update execution_tache set derniere_reussite_at = now() - interval '26 hours';"`
     où `<POSTGRES_USER>` et `<POSTGRES_DB>` sont les valeurs des variables `POSTGRES_USER` et `POSTGRES_DB` de
     `/home/joliment/.config/joliment/joliment.env` (modèle `deploy/env/joliment.env.exemple` : `jg` et `jg`).
-  - [ ] Rallumer le tout : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh` → `battement` rattrapé une
+  - [x] Rallumer le tout : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh` → `battement` rattrapé une
     seule fois (`derniere_reussite_at` à jour, journaux du worker : `sudo journalctl _SYSTEMD_USER_UNIT=joliment-worker.service -n 50`),
     sauvegarde rattrapée par le timer (`Persistent=true`, `jg systemctl --user list-timers 'jg-*'`) : si le NAS n'est
     pas encore monté ou la base pas encore prête, le journal
     (`sudo journalctl _SYSTEMD_USER_UNIT=jg-sauvegarde.service -n 30`) montre « Attente du partage NAS … » puis
     « Sauvegarde terminée. » (attente bornée : 600 s pour le NAS, 300 s pour la base ; au-delà, code 2 ou 1).
     Sessions toujours valides (aucune reconnexion demandée).
+  - Fait le 28/11/2026 : page de pause affichée sur le téléphone (ts.net → 502), `battement` reculé à la veille
+    puis rattrapé une seule fois au redémarrage (« mis en file : battement », réussite 2 s après), 2 sessions toujours
+    actives, aucune reconnexion demandée. Pas de sauvegarde à rattraper (arrêt hors de 03:15).
 - [x] **Step 5 : restauration testée** : `jg systemctl --user start jg-restauration-test.service` (script
   `/home/joliment/joliment-gere/deploy/scripts/jg-restauration-test.sh`, qui lance `pg_restore ... --no-owner --exit-on-error`
   dans un `postgres:16` jetable), puis `sudo journalctl _SYSTEMD_USER_UNIT=jg-restauration-test.service -n 30`. Consigner ici la date :
