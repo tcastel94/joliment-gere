@@ -43,6 +43,13 @@
       "when": 1795904198601,
       "tag": "0005_glamorous_black_widow",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795904747857,
+      "tag": "0006_even_blue_shield",
+      "breakpoints": true
     }
   ]
 }
