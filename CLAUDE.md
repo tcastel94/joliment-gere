@@ -1,0 +1,56 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## État du dépôt
+
+Aucun code pour l'instant (pas encore de dépôt git). Le dossier contient seulement les deux documents de référence :
+
+- `docs/superpowers/specs/2026-11-28-joliment-gere-design.md` : la **spec**. On y trouve les objectifs, les anti-objectifs, l'architecture, les entités et les 7 blocs de livraison.
+- `docs/superpowers/plans/2026-11-28-joliment-gere-bloc0-socle.md` : le **plan du Bloc 0** (socle), découpé en 12 tâches TDD avec cases à cocher. Il doit être exécuté avec `superpowers:subagent-driven-development` ou `superpowers:executing-plans`.
+
+Les blocs 1 à 6 auront chacun leur propre plan, écrit **après** la recette du bloc précédent. Un bloc doit être complet et testé avant de commencer le suivant.
+
+Légende de la spec : **[Décidé]** = non négociable · **[Proposition]** = à valider avec Jeff · **[Builder]** = libre à l'implémenteur.
+
+## Commandes (prévues par le plan Bloc 0)
+
+```bash
+podman-compose -f compose.dev.yaml up -d   # Postgres 16 : dev sur 127.0.0.1:5433, test (tmpfs) sur :5434
+pnpm drizzle-kit generate                  # générer une migration depuis src/lib/db/schema
+pnpm drizzle-kit migrate
+pnpm dev                                   # appli Next.js
+pnpm worker                                # worker pg-boss (build tsup → dist/worker.js)
+pnpm verifier                              # lint + typecheck + tests Vitest : DOIT passer à la fin de chaque tâche
+pnpm test tests/unit/montants.test.ts      # un seul fichier Vitest
+pnpm test -t "nom du test"                 # un seul test
+pnpm test:e2e                              # Playwright, projets "pc" (1440×900) et "telephone" (Pixel 7)
+bats tests/bats                            # tests des scripts de déploiement et de sauvegarde
+shellcheck deploy/scripts/*.sh             # aucun avertissement toléré
+pnpm jg:utilisateur --email <e> --nom <n>  # créer ou mettre à jour un des 2 comptes
+```
+
+Les tests d'intégration utilisent `DATABASE_URL_TEST`. Le schéma est recréé pour chaque fichier de test.
+
+## Architecture
+
+- **Un seul dépôt pnpm** qui contient l'appli Next.js 15 (App Router, sortie `standalone`) et un **worker Node séparé** (`src/worker/`). Les deux partagent le code de `src/lib`.
+- **PostgreSQL 16** sert à la fois de base de l'appli et de file de tâches (**pg-boss**, schéma `pgboss`). Pas de Redis côté appli.
+- **Production** sur clawhost (192.168.2.5) : 3 conteneurs Podman **rootless** déclarés en quadlets systemd (`joliment-db`, `joliment-app`, `joliment-worker`) sous l'utilisateur `joliment`. L'appli écoute **uniquement sur `127.0.0.1:3000`** et n'est accessible de l'extérieur que par `tailscale serve` (HTTPS). Aucun port n'est ouvert sur la box.
+- **NAS Unraid** (192.168.2.3) : il héberge Paperless-ngx (moteur documentaire, que les utilisateurs ne voient jamais : toute l'UI est maison), Ollama (IA locale pour l'extraction et la classification) et les sauvegardes chiffrées avec `age`.
+- **Partage du travail entre IA** : Ollama local lit et extrait ; l'API Claude rédige (courriers, analyses, conseils). **L'IA ne calcule jamais un chiffre affiché** : les chiffres viennent du SQL et du code, l'IA reçoit ces chiffres. Les sorties de l'IA sont validées par un JSON schema. En dessous du seuil de confiance, l'élément part dans la file « À vérifier ».
+- **Jours rouges Tempo** : tout est éteint. Le worker rattrape les tâches au démarrage (`rattraperTachesEnRetard`, une seule mise en file par tâche grâce à `singletonKey`). Les tâches doivent être idempotentes. **Un envoi en attente n'est jamais envoyé automatiquement au redémarrage** : il est re-présenté pour confirmation.
+- Le journal d'audit `journal_audit` est **inaltérable**, grâce à des triggers SQL (migration manuelle `drizzle/0001_audit_inalterable.sql`). `journaliser()` refuse les clés de `details` qui contiennent mot/password/secret/jeton/token.
+
+## Conventions impératives
+
+- **pnpm** exclusivement · **Drizzle** (jamais Prisma) · **`fetch` natif** (pas d'axios) · écritures en upsert `ON CONFLICT`.
+- **Toutes les colonnes date/heure en `timestamptz`** ; affichage en `Europe/Paris` (`@date-fns/tz`). Un test d'intégration vérifie qu'aucune colonne n'est `timestamp without time zone`.
+- **Montants en centimes (entier)**, jamais en flottant ni en `numeric` (un test le vérifie aussi). Pour lire et afficher les montants, passer par `parserEuros` / `formaterEuros` dans `src/lib/montants.ts`.
+- **Identifiants, fichiers, UI et messages de commit en français** (ex. `tenterConnexion`, `execution_tache`, `feat(auth): …`). L'interface doit être simple et sans jargon (Morgane est une utilisatrice non technique) ; chaque action doit se faire en un ou deux gestes.
+- Exactement **2 comptes avec les mêmes droits** (Jeff, Morgane) ; pas de rôle admin dans l'UI. Thème clair/sombre choisi par chaque utilisateur ; couleur d'accent `#4A9EFF`.
+- **Aucun secret ni aucune adresse mail réelle dans le dépôt.** Les tests utilisent uniquement des adresses `@exemple.test`. Les secrets applicatifs sont chiffrés en AES-256-GCM en base (`src/lib/secrets.ts`). Ne jamais écrire de montant ni d'identité en clair dans les logs.
+- **Zéro envoi non voulu** : tout mail ou recommandé passe par un brouillon, une relecture, puis une seconde confirmation (« Avez-vous bien relu le mail avant envoi ? »), suivie d'un délai d'annulation.
+- Le service worker de la PWA ne met **jamais** en cache une page authentifiée ni `/api/*`.
+- Code complet et commenté, avec un en-tête qui décrit le rôle du fichier. Scripts Bash : `#!/usr/bin/env bash`, `set -euo pipefail`, en-tête `@author : Jeff Pomponne`, shellcheck sans avertissement. Utiliser `vi` dans les exemples de la doc.
+- Dépôt distant : Forgejo `192.168.2.3:3110`, dépôt `joliment-gere`.
