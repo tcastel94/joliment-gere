@@ -4,3 +4,4 @@ export * from "./sessions";
 export * from "./audit";
 export * from "./secrets";
 export * from "./taches";
+export * from "./ia";
