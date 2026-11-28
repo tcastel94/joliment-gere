@@ -7,14 +7,22 @@
 //   réussite a échoué l'est aussi. Rejouer ne doit jamais dupliquer d'effet (upsert ON CONFLICT, clés naturelles).
 // - Transactionnelle : les écritures se font en une seule transaction, à la fin, pour qu'une exécution
 //   interrompue ne laisse aucune écriture partielle.
-// - Coopérative à l'arrêt : `ctx.signal` est déclenché dès la demande d'arrêt (SIGTERM/SIGINT) ; l'arrêt attend
-//   au plus 60 s puis abandonne l'exécution, qui sera reprise au redémarrage.
+// - Coopérative à l'arrêt et à l'expiration : `ctx.signal` est propre à chaque exécution. Il est déclenché dès la
+//   demande d'arrêt (SIGTERM/SIGINT ; l'arrêt attend au plus 60 s) et peu avant `expirationSecondes`. Une tâche
+//   dont le signal est déclenché doit s'arrêter au plus vite, sans écrire ; quoi qu'elle renvoie ensuite, son
+//   exécution n'est JAMAIS enregistrée comme une réussite (elle est traitée comme un échec et sera reprise).
 // - Aucun envoi automatique au redémarrage : une tâche d'envoi doit vérifier elle-même qu'elle est légitime.
 // - Une erreur levée est enregistrée (nom + message, tronqué) puis la tâche est reprise par pg-boss
 //   (5 reprises, délai croissant) ; ne jamais mettre de secret ni de donnée personnelle dans un message d'erreur.
 //
-// Garanties : `derniere_reussite_at` n'avance qu'après la résolution de `executer()` ; une tâche n'a jamais plus
-// d'un job en attente, en reprise ou en cours (vérification + politique de file « stately » + singletonKey = nom).
+// Garanties :
+// - `derniere_reussite_at` n'avance qu'après la résolution de `executer()`, et seulement si son signal n'a pas été
+//   déclenché.
+// - Une tâche n'a jamais plus d'un job en attente, en reprise ou en cours (vérification + politique de file
+//   « stately » + singletonKey = nom).
+// - Dans un même processus, une tâche ne s'exécute jamais deux fois en même temps. pg-boss abandonne un job
+//   expiré sans arrêter son code : si la reprise arrive alors que l'exécution expirée tourne encore, la reprise
+//   échoue aussitôt et sera retentée plus tard.
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import PgBoss from "pg-boss";
 import { db } from "@/lib/db";
@@ -40,7 +48,13 @@ const DELAI_REPRISE_DEFAUT_SECONDES = 30;
 const taches = new Map<string, DefinitionTache>();
 let demarrage: Promise<PgBoss> | undefined;
 let traitementActif = false;
-let controleur = new AbortController();
+/** Exécutions en cours dans ce processus (une au plus par tâche), avec le contrôleur de leur signal. */
+let executionsEnCours = new Map<string, AbortController>();
+
+/** Raison d'interruption d'une exécution qui a dépassé sa durée maximale. */
+class ExpirationTache extends Error {
+  override name = "ExpirationTache";
+}
 
 /** Instance pg-boss démarrée à la première utilisation (crée ou met à jour le schéma pgboss). */
 function obtenirBoss(): Promise<PgBoss> {
@@ -71,27 +85,61 @@ function optionsFile(def: DefinitionTache): PgBoss.Queue {
   };
 }
 
-/** Exécute une tâche puis enregistre sa réussite ; en cas d'échec, enregistre l'erreur et relance pour pg-boss. */
-async function executerTache(def: DefinitionTache): Promise<void> {
-  const signal = controleur.signal;
-  try {
-    await def.executer({ signal });
-  } catch (e) {
-    // Une interruption demandée par l'arrêt n'est pas une panne de la tâche.
-    if (!signal.aborted) {
-      const resume = resumerErreur(e);
-      console.error(`[worker] tâche ${def.nom} en échec : ${resume}`);
-      await db
-        .update(executionTache)
-        .set({ derniereErreur: resume, derniereErreurAt: sql`now()` })
-        .where(eq(executionTache.nom, def.nom));
-    }
-    throw e;
-  }
+/** Délai avant d'interrompre une exécution : un peu avant l'expiration pg-boss (1 s plus tôt au plus). */
+function delaiInterruptionMs(expirationSecondes: number): number {
+  return expirationSecondes * 1000 - Math.min(1000, expirationSecondes * 250);
+}
+
+async function enregistrerErreur(nom: string, erreur: unknown): Promise<void> {
+  const resume = resumerErreur(erreur);
+  console.error(`[worker] tâche ${nom} en échec : ${resume}`);
   await db
     .update(executionTache)
-    .set({ derniereReussiteAt: sql`now()` })
-    .where(eq(executionTache.nom, def.nom));
+    .set({ derniereErreur: resume, derniereErreurAt: sql`now()` })
+    .where(eq(executionTache.nom, nom));
+}
+
+/**
+ * Exécute une tâche puis enregistre sa réussite ; en cas d'échec, enregistre l'erreur et relance pour pg-boss.
+ * Chaque exécution a son propre signal, déclenché à l'arrêt ou peu avant l'expiration ; une exécution dont le
+ * signal a été déclenché n'est jamais une réussite.
+ */
+async function executerTache(def: DefinitionTache): Promise<void> {
+  const enCours = executionsEnCours;
+  if (enCours.has(def.nom)) {
+    // Une exécution précédente (expirée) tourne encore : la reprise échoue sans rien lancer, pg-boss la retentera.
+    throw new Error(`exécution précédente de ${def.nom} encore en cours`);
+  }
+  const controleur = new AbortController();
+  enCours.set(def.nom, controleur);
+  const expiration = def.expirationSecondes ?? EXPIRATION_DEFAUT_SECONDES;
+  const minuteur = setTimeout(
+    () => controleur.abort(new ExpirationTache(`durée maximale de ${expiration} s dépassée`)),
+    delaiInterruptionMs(expiration),
+  );
+  const { signal } = controleur;
+  try {
+    try {
+      await def.executer({ signal });
+    } catch (e) {
+      // Une interruption demandée par l'arrêt n'est pas une panne de la tâche ; une expiration, si.
+      if (!signal.aborted) await enregistrerErreur(def.nom, e);
+      else if (signal.reason instanceof ExpirationTache) await enregistrerErreur(def.nom, signal.reason);
+      throw e;
+    }
+    if (signal.aborted) {
+      // La tâche a rendu la main après interruption : résultat inconnu, jamais compté comme réussite.
+      if (signal.reason instanceof ExpirationTache) await enregistrerErreur(def.nom, signal.reason);
+      throw new Error(`exécution de ${def.nom} interrompue`);
+    }
+    await db
+      .update(executionTache)
+      .set({ derniereReussiteAt: sql`now()` })
+      .where(eq(executionTache.nom, def.nom));
+  } finally {
+    clearTimeout(minuteur);
+    enCours.delete(def.nom);
+  }
 }
 
 async function ecouter(boss: PgBoss, def: DefinitionTache): Promise<void> {
@@ -168,13 +216,13 @@ export async function rattraperTachesEnRetard(maintenant: Date): Promise<string[
 }
 
 /**
- * Arrête le planificateur : le signal des tâches en cours est déclenché, puis pg-boss attend leur fin
+ * Arrête le planificateur : le signal de chaque exécution en cours est déclenché, puis pg-boss attend leur fin
  * (au plus `timeout`, défaut 60 s) ; les jobs encore actifs sont marqués en échec et seront repris.
  */
 export async function arreterPlanificateur(options: { graceful?: boolean; timeout?: number } = {}): Promise<void> {
   const enCours = demarrage;
   if (!enCours) return;
-  controleur.abort();
+  for (const controleur of executionsEnCours.values()) controleur.abort();
   try {
     const boss = await enCours;
     await boss.stop({ graceful: options.graceful ?? true, timeout: options.timeout ?? 60_000 });
@@ -183,6 +231,8 @@ export async function arreterPlanificateur(options: { graceful?: boolean; timeou
   } finally {
     demarrage = undefined;
     traitementActif = false;
-    controleur = new AbortController();
+    // Après l'arrêt, le processus est censé se terminer : les exécutions abandonnées (déjà interrompues, donc
+    // jamais comptées comme réussites) ne sont plus suivies, ce qui permet un redémarrage dans le même processus.
+    executionsEnCours = new Map();
   }
 }

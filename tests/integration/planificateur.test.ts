@@ -99,6 +99,79 @@ test("échec → dernière erreur enregistrée, puis réussite à la reprise", a
   expect(ligne?.derniereErreurAt).toBeInstanceOf(Date);
 });
 
+test("exécution expirée : jamais deux exécutions simultanées, et aucune réussite enregistrée pour elle", async () => {
+  let executions = 0;
+  let simultanees = 0;
+  let maxSimultanees = 0;
+  let premiereTerminee = false;
+  let signalPremiere: AbortSignal | undefined;
+  let ouvrir: () => void = () => {};
+  const porte = new Promise<void>((r) => (ouvrir = r));
+
+  await enregistrerTache({
+    nom: "t_expiree",
+    intervalleMinutes: 60,
+    expirationSecondes: 2,
+    delaiRepriseSecondes: 1,
+    executer: async ({ signal }) => {
+      executions++;
+      simultanees++;
+      maxSimultanees = Math.max(maxSimultanees, simultanees);
+      try {
+        if (executions === 1) {
+          // Tâche peu coopérative : ignore son signal et rend la main normalement après ~4 s.
+          signalPremiere = signal;
+          await new Promise((r) => setTimeout(r, 4_000));
+          premiereTerminee = true;
+        } else {
+          await porte; // les exécutions suivantes attendent le feu vert du test
+        }
+      } finally {
+        simultanees--;
+      }
+    },
+  });
+
+  const lire = async () => (await db.select().from(executionTache).where(eq(executionTache.nom, "t_expiree")))[0];
+  await demarrerTraitement();
+  expect(await rattraperTachesEnRetard(new Date())).toEqual(["t_expiree"]);
+
+  await attendre(() => premiereTerminee);
+  await new Promise((r) => setTimeout(r, 300)); // laisse passer une éventuelle écriture de réussite
+  expect(signalPremiere?.aborted).toBe(true);
+  const apresExpiration = await lire();
+  expect(apresExpiration?.derniereReussiteAt).toBeNull();
+  expect(apresExpiration?.derniereErreur).toBe("ExpirationTache: durée maximale de 2 s dépassée");
+
+  // La reprise ne démarre qu'une fois l'exécution expirée terminée ; elle seule peut réussir.
+  await attendre(() => executions >= 2);
+  ouvrir();
+  await attendre(async () => (await lire())?.derniereReussiteAt != null);
+  expect(maxSimultanees).toBe(1);
+  expect(executions).toBe(2);
+});
+
+test("tâche coopérative interrompue qui rend la main sans erreur → pas de réussite", async () => {
+  let executions = 0;
+  await enregistrerTache({
+    nom: "t_cooperative",
+    intervalleMinutes: 60,
+    expirationSecondes: 2,
+    delaiRepriseSecondes: 30, // la reprise ne doit pas survenir pendant le test
+    executer: async ({ signal }) => {
+      executions++;
+      await new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }));
+    },
+  });
+  await demarrerTraitement();
+  expect(await rattraperTachesEnRetard(new Date())).toEqual(["t_cooperative"]);
+
+  const lire = async () => (await db.select().from(executionTache).where(eq(executionTache.nom, "t_cooperative")))[0];
+  await attendre(async () => (await lire())?.derniereErreur != null);
+  expect((await lire())?.derniereReussiteAt).toBeNull();
+  expect(executions).toBe(1);
+});
+
 test("tâche tuée en cours est rejouée une fois", async () => {
   await db.execute(sql`create table if not exists compteur_test (id int primary key, valeur int not null)`);
   await db.execute(sql`insert into compteur_test values (1, 0) on conflict (id) do update set valeur = 0`);
