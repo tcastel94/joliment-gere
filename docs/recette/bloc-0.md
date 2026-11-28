@@ -43,26 +43,30 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 
 À faire par Jeff, dans l'ordre de `docs/exploitation.md` (installation pas à pas).
 
-- [ ] **Podman et quadlets** : `sudo apt install podman uidmap slirp4netns`, copie du code et des quadlets (étape 3),
+- [x] **Podman et quadlets** : `sudo apt install podman uidmap slirp4netns`, copie du code et des quadlets (étape 3),
   construction de l'image (étape 5), puis
   `jg systemctl --user daemon-reload && jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh`
   → « Joliment Géré est démarré » ; `jg systemctl --user status 'joliment-*'` : trois unités actives.
-- [ ] **Écoute locale uniquement** : `ss -ltnp | grep 3010` → uniquement `127.0.0.1:3010` (jamais `0.0.0.0` ni `[::]`).
-- [ ] **Les 2 comptes créés avec le script fourni** (adresses saisies à ce moment-là, jamais dans le dépôt) :
+- [x] **Écoute locale uniquement** : `ss -ltnp | grep 3010` → uniquement `127.0.0.1:3010` (jamais `0.0.0.0` ni `[::]`).
+- [x] **Les 2 comptes créés avec le script fourni** (adresses saisies à ce moment-là, jamais dans le dépôt) :
   `jg podman exec -it systemd-joliment-app node dist/creer-utilisateur.js --email <adresse> --nom Jeff`
   puis la même commande avec `--nom Morgane`.
-- [ ] **Accès Tailscale** : `sudo bash deploy/scripts/jg-tailscale.sh` ;
+- [x] **Accès Tailscale** : `sudo bash deploy/scripts/jg-tailscale.sh` ;
   `curl -s https://clawhost.<tailnet>.ts.net/api/sante` depuis un autre appareil → `{"etat":"ok","base":"ok","worker":"ok"}`.
 - [ ] **Vraie connexion par l'URL ts.net** : se connecter réellement sur `https://clawhost.<tailnet>.ts.net/connexion`.
   Cela prouve que les actions serveur passent le contrôle d'`Origin` derrière `tailscale serve`. Si la connexion
   échoue (erreur d'origine), ajouter `experimental.serverActions.allowedOrigins` dans `next.config.ts` avec l'hôte de
   `JG_URL_PUBLIQUE`, reconstruire l'image et redémarrer (`jg systemctl --user restart joliment-app`).
-- [ ] **Vraie sauvegarde puis restauration avec age** : générer les clés (`jg age-keygen -o /home/joliment/.config/joliment/age-identite.txt`,
+- [x] **Vraie sauvegarde puis restauration avec age** : générer les clés (`jg age-keygen -o /home/joliment/.config/joliment/age-identite.txt`,
   `jg chmod 600 …`), renseigner `JG_NAS_MONTAGE`, `JG_AGE_DESTINATAIRE`, `JG_AGE_IDENTITE` dans `joliment.env`, installer
   les minuteries (section « Installation des minuteries » de `docs/exploitation.md`), puis :
   `jg systemctl --user start jg-sauvegarde.service` (un `.dump.age` apparaît sur le NAS) ;
   `jg systemctl --user start jg-restauration-test.service` → « Restauration OK : 2 utilisateurs, N tables ».
   Vérifier que `pg_restore --exit-on-error` passe sur le vrai dump.
+  Fait le 28/11/2026 : `/api/sante` OK via l'URL ts.net (testé depuis clawhost), `127.0.0.1:3010` seul en écoute,
+  trois unités actives, comptes Jeff et Morgane créés, sauvegarde écrite sur le NAS puis « Restauration OK :
+  2 utilisateurs, 5 tables » (`pg_restore --exit-on-error` passé). Montage NAS : sous-dossier dédié du partage
+  `backups`, créé par SMB depuis clawhost (un dossier créé en root côté Unraid n'est pas inscriptible par SMB).
 - [ ] **Journal visible** : `sudo journalctl _SYSTEMD_USER_UNIT=joliment-app.service -n 30` (idem `joliment-worker.service`,
   `joliment-db.service`, `jg-sauvegarde.service`) affiche bien des lignes.
 
@@ -92,10 +96,10 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
     (`sudo journalctl _SYSTEMD_USER_UNIT=jg-sauvegarde.service -n 30`) montre « Attente du partage NAS … » puis
     « Sauvegarde terminée. » (attente bornée : 600 s pour le NAS, 300 s pour la base ; au-delà, code 2 ou 1).
     Sessions toujours valides (aucune reconnexion demandée).
-- [ ] **Step 5 : restauration testée** : `jg systemctl --user start jg-restauration-test.service` (script
+- [x] **Step 5 : restauration testée** : `jg systemctl --user start jg-restauration-test.service` (script
   `/home/joliment/joliment-gere/deploy/scripts/jg-restauration-test.sh`, qui lance `pg_restore ... --no-owner --exit-on-error`
   dans un `postgres:16` jetable), puis `sudo journalctl _SYSTEMD_USER_UNIT=jg-restauration-test.service -n 30`. Consigner ici la date :
-  date : ____ / ____ / ________ ; résultat affiché : « Restauration OK : 2 utilisateurs, N tables ».
+  date : 28 / 11 / 2026 ; résultat affiché : « Restauration OK : 2 utilisateurs, 5 tables ».
 - [ ] **Step 6 : journal d'audit** : les connexions et déconnexions des deux comptes sont présentes dans la table
   `journal_audit` (actions `connexion.reussie`, `deconnexion`) :
   `jg podman exec -it systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" -c "select cree_at, action, utilisateur_id from journal_audit order by id desc limit 20;"`.
