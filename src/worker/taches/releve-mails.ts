@@ -9,8 +9,8 @@
 import { ImapFlow } from "imapflow";
 import { configImap } from "@/lib/connecteurs/config";
 import { analyserMail } from "@/lib/mails/analyse";
-import { prochainLot, type CurseurImap } from "@/lib/mails/curseur";
-import { enregistrerLot, type MailRecu } from "@/lib/mails/stockage";
+import { curseurApres, prochainLot, type CurseurImap } from "@/lib/mails/curseur";
+import { enregistrerLotTolerant, type MailRecu } from "@/lib/mails/stockage";
 import { db } from "@/lib/db";
 import { curseurImap } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
@@ -48,7 +48,10 @@ async function releverMails(signal: AbortSignal): Promise<void> {
     const verrou = await client.getMailboxLock(boite, { readOnly: true });
     try {
       const uidValidity = Number(client.mailbox ? client.mailbox.uidValidity : 0);
-      const uidSuivant = client.mailbox ? client.mailbox.uidNext : 1;
+      const uidSuivant = client.mailbox ? client.mailbox.uidNext : undefined;
+      if (!Number.isInteger(uidSuivant) || uidSuivant === undefined || uidSuivant < 1) {
+        throw new Error("Le serveur n'a pas fourni UIDNEXT pour la boîte.");
+      }
       const [existant] = await db.select().from(curseurImap).where(eq(curseurImap.boite, boite));
       let curseur: CurseurImap | null = existant
         ? {
@@ -81,12 +84,8 @@ async function releverMails(signal: AbortSignal): Promise<void> {
         }
         if (signal.aborted) return; // arrêt demandé : on n'écrit pas ce lot, il sera relu
 
-        const reprise = curseur !== null && curseur.uidValidity === uidValidity;
-        const suivant: CurseurImap =
-          lot.mode === "nouveaux" && curseur !== null && reprise
-            ? { ...curseur, uidHaut: lot.a, totalBoite }
-            : { uidValidity, uidHaut: reprise && curseur ? curseur.uidHaut : lot.de, uidBas: lot.a, totalBoite };
-        await enregistrerLot(boite, suivant, recus);
+        const suivant = curseurApres(curseur, lot, uidValidity, totalBoite);
+        await enregistrerLotTolerant(boite, suivant, recus);
         curseur = suivant;
         traites += Math.abs(lot.de - lot.a) + 1;
         console.log(`[releve-mails] lot enregistré : ${recus.length} mail(s)`);

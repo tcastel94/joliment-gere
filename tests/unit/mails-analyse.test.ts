@@ -55,3 +55,12 @@ test("sans corps : texte vide sans erreur", async () => {
   expect(m.texte).toBe("");
   expect(m.pieces).toEqual([]);
 });
+
+test("les NUL sont retirés de tous les champs texte", async () => {
+  const src = Buffer.from(
+    "From: a\u0000b@exemple.test\r\nTo: c@exemple.test\r\nSubject: x\u0000y\r\nPrecedence: bu\u0000lk\r\nContent-Type: text/plain\r\n\r\ncorps\r\n",
+  );
+  const m = await analyserMail(src);
+  expect(JSON.stringify(m)).not.toContain("\\u0000");
+  expect(m.entetes.precedence).toBe("bulk");
+});

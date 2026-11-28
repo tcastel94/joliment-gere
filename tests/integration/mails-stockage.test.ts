@@ -5,7 +5,7 @@ import { beforeEach, expect, test } from "vitest";
 import { db } from "@/lib/db";
 import { curseurImap, mail, pieceJointe } from "@/lib/db/schema";
 import type { MailAnalyse } from "@/lib/mails/analyse";
-import { enregistrerLot, type MailRecu } from "@/lib/mails/stockage";
+import { enregistrerLot, enregistrerLotTolerant, type MailRecu } from "@/lib/mails/stockage";
 
 const BOITE = "[Gmail]/Tous les messages";
 const curseur = (uidBas: number, uidHaut = 100) => ({ uidValidity: 7, uidHaut, uidBas, totalBoite: 42 });
@@ -104,4 +104,18 @@ test("une erreur au milieu du lot : rien d'écrit, curseur inchangé", async () 
   expect(m.map((x) => x.gmMsgid)).toEqual(["g5"]);
   const [c] = await db.select().from(curseurImap);
   expect(c!.uidBas).toBe(50);
+});
+
+test("lot tolérant : le mail refusé par la base devient une ligne erreur, les autres sont stockés, le curseur avance", async () => {
+  await enregistrerLot(BOITE, curseur(50), [recu("g5", 50, analyse())]);
+  const mauvais = recu("g6", 49, { ...analyse([piece("x.pdf", Buffer.from("x"))]), expediteur: "a\u0000@exemple.test" });
+  await enregistrerLotTolerant(BOITE, curseur(1), [recu("g7", 48, analyse()), mauvais, recu("g8", 47, analyse())]);
+  const m = await db.select().from(mail);
+  expect(m.map((x) => x.gmMsgid).sort()).toEqual(["g5", "g6", "g7", "g8"]);
+  const g6 = m.find((x) => x.gmMsgid === "g6")!;
+  expect(g6.statut).toBe("erreur");
+  expect(g6.erreur).not.toContain("exemple");
+  expect(await db.select().from(pieceJointe)).toHaveLength(0);
+  const [c] = await db.select().from(curseurImap);
+  expect(c!.uidBas).toBe(1);
 });

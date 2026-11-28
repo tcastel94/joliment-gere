@@ -21,3 +21,16 @@ export function prochainLot(
   }
   return historiqueDepuis(c.uidBas - 1);
 }
+
+/** Curseur à enregistrer une fois `lot` écrit : « nouveaux » relève `uidHaut`, « historique » abaisse `uidBas`. */
+export function curseurApres(
+  c: CurseurImap | null,
+  lot: Exclude<LotImap, { mode: "fini" }>,
+  uidValidity: number,
+  totalBoite: number,
+): CurseurImap {
+  // Curseur absent ou UID renumérotés : on repart de zéro, le haut est le premier UID lu.
+  if (!c || c.uidValidity !== uidValidity) return { uidValidity, uidHaut: lot.de, uidBas: lot.a, totalBoite };
+  if (lot.mode === "nouveaux") return { ...c, uidHaut: lot.a, totalBoite };
+  return { ...c, uidBas: lot.a, totalBoite };
+}

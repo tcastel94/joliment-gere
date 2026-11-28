@@ -18,7 +18,7 @@ const nettoyer = (s: string) => s.replaceAll("\u0000", "");
 
 function adresses(champ: AddressObject | AddressObject[] | undefined): string[] {
   const liste = champ === undefined ? [] : Array.isArray(champ) ? champ : [champ];
-  return liste.flatMap((o) => o.value.map((a) => a.address?.toLowerCase() ?? "").filter((a) => a !== ""));
+  return liste.flatMap((o) => o.value.map((a) => nettoyer(a.address?.toLowerCase() ?? "")).filter((a) => a !== ""));
 }
 
 export async function analyserMail(source: Buffer): Promise<MailAnalyse> {
@@ -32,7 +32,7 @@ export async function analyserMail(source: Buffer): Promise<MailAnalyse> {
     texte: nettoyer((p.text ?? "").trim()),
     pieces: p.attachments.map((a, i) => ({
       nom: nettoyer(a.filename ?? `piece-${i + 1}`),
-      type: a.contentType,
+      type: nettoyer(a.contentType),
       taille: a.content.length,
       sha256: createHash("sha256").update(a.content).digest("hex"),
       contenu: a.content,
@@ -41,7 +41,7 @@ export async function analyserMail(source: Buffer): Promise<MailAnalyse> {
     entetes: {
       // mailparser range List-Unsubscribe sous la clé structurée « list ».
       listUnsubscribe: p.headers.has("list") || p.headers.has("list-unsubscribe"),
-      precedence: typeof precedence === "string" ? precedence : null,
+      precedence: typeof precedence === "string" ? nettoyer(precedence) : null,
     },
   };
 }
