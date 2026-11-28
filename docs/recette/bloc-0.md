@@ -1,0 +1,80 @@
+# Recette du bloc 0 : Joliment Géré
+
+Fonction `jg` à définir une fois dans le shell de Jeff (voir `docs/exploitation.md`) :
+
+```bash
+jg() { sudo -iu joliment env XDG_RUNTIME_DIR="/run/user/$(id -u joliment)" "$@"; }
+```
+
+URL d'accès : `https://clawhost.<tailnet>.ts.net` (à remplacer par l'adresse réelle). Port local : `3010`.
+Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni secret dans ce fichier.
+
+> Le tag git `bloc-0` n'est **pas** posé par la partie automatique. Il ne sera posé qu'après validation de la
+> recette manuelle ci-dessous par Jeff et Morgane.
+
+## Partie automatique (poste de dev)
+
+- [x] **Step 1 : tout est vert** (28/11/2026, commit `e2cf9be`, enchaînés dans cet ordre, jamais en parallèle)
+  - `pnpm verifier` : lint + typecheck OK ; Vitest 14 fichiers, 114 tests passés.
+  - `pnpm test:e2e` : 36 passés, 2 ignorés (le test « PC : barre latérale » est ignoré sur le projet téléphone, par conception).
+  - `pnpm test:bats` : 21 tests sur 21 OK (shellcheck sans avertissement inclus).
+  - Remarque : lors de la toute première exécution de `pnpm test:bats`, juste après l'e2e, la commande est sortie en
+    erreur (sortie tronquée, test fautif non identifié). Elle n'a pas pu être reproduite : 4 relances ensuite
+    (dont une juste après un e2e complet) sont toutes à 21/21. À garder à l'œil (possible test instable).
+
+## Vérifications sur clawhost avant la recette
+
+À faire par Jeff, dans l'ordre de `docs/exploitation.md` (installation pas à pas).
+
+- [ ] **Podman et quadlets** : `sudo apt install podman uidmap slirp4netns`, copie du code et des quadlets (étape 3),
+  construction de l'image (étape 5), puis
+  `jg systemctl --user daemon-reload && jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh`
+  → « Joliment Géré est démarré » ; `jg systemctl --user status 'joliment-*'` : trois unités actives.
+- [ ] **Écoute locale uniquement** : `ss -ltnp | grep 3010` → uniquement `127.0.0.1:3010` (jamais `0.0.0.0` ni `[::]`).
+- [ ] **Les 2 comptes créés avec le script fourni** (adresses saisies à ce moment-là, jamais dans le dépôt) :
+  `jg podman exec -it systemd-joliment-app node dist/creer-utilisateur.js --email <adresse> --nom Jeff`
+  puis la même commande avec `--nom Morgane`.
+- [ ] **Accès Tailscale** : `sudo bash deploy/scripts/jg-tailscale.sh` ;
+  `curl -s https://clawhost.<tailnet>.ts.net/api/sante` depuis un autre appareil → `{"etat":"ok","base":"ok","worker":"ok"}`.
+- [ ] **Vraie connexion par l'URL ts.net** : se connecter réellement sur `https://clawhost.<tailnet>.ts.net/connexion`.
+  Cela prouve que les actions serveur passent le contrôle d'`Origin` derrière `tailscale serve`. Si la connexion
+  échoue (erreur d'origine), ajouter `experimental.serverActions.allowedOrigins` dans `next.config.ts` avec l'hôte de
+  `JG_URL_PUBLIQUE`, reconstruire l'image et redémarrer (`jg systemctl --user restart joliment-app`).
+- [ ] **Vraie sauvegarde puis restauration avec age** : générer les clés (`jg age-keygen -o /home/joliment/.config/joliment/age-identite.txt`,
+  `jg chmod 600 …`), renseigner `JG_NAS_MONTAGE`, `JG_AGE_DESTINATAIRE`, `JG_AGE_IDENTITE` dans `joliment.env`, installer
+  les minuteries (section « Installation des minuteries » de `docs/exploitation.md`), puis :
+  `jg systemctl --user start jg-sauvegarde.service` (un `.dump.age` apparaît sur le NAS) ;
+  `jg systemctl --user start jg-restauration-test.service` → « Restauration OK : 2 utilisateurs, N tables ».
+  Vérifier que `pg_restore --exit-on-error` passe sur le vrai dump.
+- [ ] **Journal visible** : `sudo journalctl _SYSTEMD_USER_UNIT=joliment-app.service -n 30` (idem `joliment-worker.service`,
+  `joliment-db.service`, `jg-sauvegarde.service`) affiche bien des lignes.
+
+## Recette manuelle (Jeff et Morgane)
+
+- [ ] **Step 2 : téléphone de Morgane en 4G** (Wi-Fi coupé), Tailscale actif : ouvrir `https://clawhost.<tailnet>.ts.net`,
+  installer sur l'écran d'accueil, se connecter → « Rien à faire pour l'instant. Tout est joliment géré. »
+- [ ] **Step 3 : connexions simultanées** : Jeff sur PC **et** Morgane sur téléphone connectés en même temps ;
+  les thèmes différents choisis par chacun sont conservés.
+- [ ] **Step 4 : simulation jour rouge**
+  - [ ] Éteindre : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-arreter.sh` → le téléphone affiche
+    « Joliment Géré fait une pause ».
+  - [ ] Reculer `derniere_reussite_at` de 26 h (avant de rallumer, base démarrée le temps de la requête, ou après
+    redémarrage de la seule base) :
+    `jg podman exec -it systemd-joliment-db psql -U <utilisateur_base> -d <nom_base> -c "UPDATE execution_tache SET derniere_reussite_at = derniere_reussite_at - interval '26 hours';"`
+    (utilisateur et base : valeurs de `joliment.env`, ex. `POSTGRES_USER` / `POSTGRES_DB`).
+  - [ ] Rallumer : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh` → `battement` rattrapé une seule
+    fois (vérifier `derniere_reussite_at` mis à jour et les journaux du worker), sauvegarde rattrapée par le timer
+    (`Persistent=true`, `jg systemctl --user list-timers 'jg-*'`), sessions toujours valides (aucune reconnexion demandée).
+- [ ] **Step 5 : restauration testée** (voir ci-dessus) consignée ici avec la date :
+  date : ____ / ____ / ________ ; résultat affiché : « Restauration OK : 2 utilisateurs, N tables ».
+- [ ] **Step 6 : journal d'audit** : les connexions et déconnexions des deux comptes sont présentes ;
+  `sudo journalctl _SYSTEMD_USER_UNIT=joliment-app.service | grep -i -E "mot de passe|password"` → vide
+  (alternative : `jg journalctl --user -u joliment-app | grep -i -E "mot de passe|password"`).
+
+## Clôture
+
+- [ ] **Step 7 : validation** : tout ce qui précède est coché. Alors seulement, Jeff pose le tag :
+  `git commit` éventuel de ce fichier mis à jour (`docs: recette du bloc 0 validée`), puis `git tag bloc-0`.
+  Le tag n'existe pas encore.
+
+Date de la recette manuelle : ____ / ____ / ________ ; validée par : Jeff ☐ Morgane ☐
