@@ -22,6 +22,7 @@
     "test:bats": "bats tests/bats"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@date-fns/tz": "^1.5.0",
     "@node-rs/argon2": "^2.2.2",
     "class-variance-authority": "^0.7.1",

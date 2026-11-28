@@ -9,3 +9,4 @@ export * from "./mails";
 export * from "./documents";
 export * from "./drive";
 export * from "./fragments";
+export * from "./assistant";
