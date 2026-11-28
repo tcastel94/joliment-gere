@@ -18,11 +18,24 @@ export class ErreurDrive extends Error {
     /** Réseau, délai, 5xx, 429, 401 : on peut réessayer plus tard sans que le fichier soit en cause. */
     public readonly temporaire: boolean,
     public readonly statut?: number,
+    /** Motif renvoyé par l'API (`error.errors[0].reason`), ex. « exportSizeLimitExceeded » ; jamais de contenu. */
+    public readonly raison?: string,
   ) {
     super(message);
     this.name = "ErreurDrive";
   }
 }
+
+/** Échec de l'échange du jeton OAuth : ce n'est jamais la faute d'un fichier, le passage entier doit s'arrêter. */
+export class ErreurJetonDrive extends ErreurDrive {
+  constructor(message: string, temporaire: boolean, statut?: number) {
+    super(message, temporaire, statut);
+    this.name = "ErreurJetonDrive";
+  }
+}
+
+/** Motifs de limitation de débit : Drive répond 403 mais il suffit de réessayer plus tard. */
+const RAISONS_DEBIT = new Set(["rateLimitExceeded", "userRateLimitExceeded", "sharingRateLimitExceeded", "dailyLimitExceeded"]);
 
 export type ClientDrive = {
   listerFichiers(signal?: AbortSignal): AsyncIterable<FichierDrive>;
@@ -84,7 +97,7 @@ export function creerClientDrive(
     try {
       signature = createSign("RSA-SHA256").update(`${entete}.${charge}`).sign(c.private_key);
     } catch {
-      throw new ErreurDrive("La clé du compte de service Drive est illisible.", false);
+      throw new ErreurJetonDrive("La clé du compte de service Drive est illisible.", false);
     }
     const rep = await appeler(
       urlJeton,
@@ -100,10 +113,10 @@ export function creerClientDrive(
     );
     if (!rep.ok) {
       const temporaire = rep.status >= 500 || rep.status === 429;
-      throw new ErreurDrive(`Google refuse le compte de service Drive (HTTP ${rep.status}).`, temporaire, rep.status);
+      throw new ErreurJetonDrive(`Google refuse le compte de service Drive (HTTP ${rep.status}).`, temporaire, rep.status);
     }
     const j = (await rep.json().catch(() => null)) as { access_token?: string; expires_in?: number } | null;
-    if (!j?.access_token) throw new ErreurDrive("Réponse de jeton Google inattendue.", true);
+    if (!j?.access_token) throw new ErreurJetonDrive("Réponse de jeton Google inattendue.", true);
     jeton = { valeur: j.access_token, expireAt: Date.now() + (j.expires_in ?? 3600) * 1000 };
     return jeton.valeur;
   }
@@ -112,10 +125,16 @@ export function creerClientDrive(
   async function lire(chemin: string, signal?: AbortSignal): Promise<Response> {
     const rep = await appeler(`${base}${chemin}`, { method: "GET", headers: { authorization: `Bearer ${await obtenirJeton(signal)}` } }, signal);
     if (rep.ok) return rep;
-    await rep.body?.cancel().catch(() => {});
+    let raison: string | undefined;
+    try {
+      const j = (await rep.json()) as { error?: { errors?: { reason?: string }[] } };
+      raison = j.error?.errors?.[0]?.reason;
+    } catch {
+      /* corps absent ou illisible : le code HTTP suffit */
+    }
     if (rep.status === 401) jeton = null; // jeton révoqué ou horloge décalée : on en redemande un au prochain appel
-    const temporaire = rep.status >= 500 || rep.status === 429 || rep.status === 401;
-    throw new ErreurDrive(`Google Drive a répondu HTTP ${rep.status}.`, temporaire, rep.status);
+    const temporaire = rep.status >= 500 || rep.status === 429 || rep.status === 401 || (raison !== undefined && RAISONS_DEBIT.has(raison));
+    throw new ErreurDrive(`Google Drive a répondu HTTP ${rep.status}.`, temporaire, rep.status, raison);
   }
 
   return {

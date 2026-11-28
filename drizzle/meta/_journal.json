@@ -50,6 +50,13 @@
       "when": 1795904747857,
       "tag": "0006_even_blue_shield",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795905012602,
+      "tag": "0007_fast_gamma_corps",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,7 @@ import { createPublicKey, createVerify, generateKeyPairSync } from "node:crypto"
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { creerClientDrive, ErreurDrive, PORTEE_DRIVE, URL_JETON } from "@/lib/drive/client";
+import { creerClientDrive, ErreurDrive, ErreurJetonDrive, PORTEE_DRIVE, URL_JETON } from "@/lib/drive/client";
 import type { FichierDrive } from "@/lib/drive/decision";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
@@ -17,6 +17,8 @@ let serveur: Server;
 let url: string;
 let requetes: { methode: string; chemin: string; auth?: string; corps: string }[] = [];
 let statutApi = 200;
+let corpsApi = "{}";
+let statutJeton = 200;
 
 const brut = (id: string, extra: object = {}) => ({ id, name: `${id}.pdf`, mimeType: "application/pdf", version: "4", modifiedTime: "2026-02-01T08:00:00.000Z", size: "12", parents: ["P"], ...extra });
 
@@ -28,10 +30,14 @@ beforeAll(async () => {
     requetes.push({ methode: req.method ?? "", chemin: req.url ?? "", auth: req.headers.authorization, corps });
     const u = new URL(req.url ?? "", url);
     res.setHeader("content-type", "application/json");
+    if (u.pathname === "/token" && statutJeton !== 200) {
+      res.statusCode = statutJeton;
+      return res.end("{}");
+    }
     if (u.pathname === "/token") return res.end(JSON.stringify({ access_token: "AT", expires_in: 3600 }));
     if (statutApi !== 200) {
       res.statusCode = statutApi;
-      return res.end("{}");
+      return res.end(corpsApi);
     }
     if (u.pathname === "/drive/v3/files") {
       return res.end(
@@ -58,6 +64,8 @@ afterAll(() => new Promise<void>((ok) => serveur.close(() => ok())));
 beforeEach(() => {
   requetes = [];
   statutApi = 200;
+  corpsApi = "{}";
+  statutJeton = 200;
 });
 
 const client = () => creerClientDrive(COMPTE, url, `${url}/token`);
@@ -130,4 +138,24 @@ test("lireDossier : 404 → null ; 500 → erreur temporaire ; 403 sur un fichie
   const e = await c.telecharger(f).catch((x: unknown) => x);
   expect(e).toBeInstanceOf(ErreurDrive);
   expect(e).toMatchObject({ temporaire: false, statut: 403 });
+});
+
+const fichierTest = { id: "bin1", nom: "a", typeMime: "application/pdf", md5: null, version: "1", modifieAt: new Date(), taille: null, parents: [] };
+const corpsRaison = (reason: string) => JSON.stringify({ error: { errors: [{ reason }] } });
+
+test("403 de limitation de débit : temporaire ; exportSizeLimitExceeded : raison exposée, non temporaire", async () => {
+  statutApi = 403;
+  corpsApi = corpsRaison("userRateLimitExceeded");
+  await expect(client().telecharger(fichierTest)).rejects.toMatchObject({ temporaire: true, statut: 403, raison: "userRateLimitExceeded" });
+  corpsApi = corpsRaison("exportSizeLimitExceeded");
+  await expect(client().telecharger(fichierTest)).rejects.toMatchObject({ temporaire: false, statut: 403, raison: "exportSizeLimitExceeded" });
+  corpsApi = corpsRaison("forbidden");
+  await expect(client().telecharger(fichierTest)).rejects.toMatchObject({ temporaire: false, raison: "forbidden" });
+});
+
+test("échec de l'échange de jeton : classe ErreurJetonDrive distincte", async () => {
+  statutJeton = 400;
+  const e = await client().telecharger(fichierTest).catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(ErreurJetonDrive);
+  expect(e).toMatchObject({ temporaire: false, statut: 400 });
 });

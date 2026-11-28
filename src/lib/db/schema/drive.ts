@@ -19,6 +19,8 @@ export const fichierDrive = pgTable("fichier_drive", {
   taille: bigint("taille", { mode: "number" }),
   statut: text("statut", { enum: STATUTS_FICHIER_DRIVE }).notNull(),
   erreur: text("erreur"),
+  /** Instant de la dernière erreur de téléchargement (nouvel essai au bout de 24 h). */
+  erreurAt: timestamp("erreur_at", { withTimezone: true }),
   televersementId: uuid("televersement_id").references(() => televersement.id),
   documentId: uuid("document_id").references(() => document.id),
   vuAt: timestamp("vu_at", { withTimezone: true }).notNull(),

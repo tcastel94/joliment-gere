@@ -39,19 +39,31 @@ export function formatExport(mime: string): { mime: string; extension: string } 
   }
 }
 
-function nonPrisEnCharge(f: FichierDrive): boolean {
+/** Raison fixe (affichable) pour laquelle un fichier n'est pas copié, ou `null` s'il l'est. */
+export function raisonNonPrisEnCharge(f: FichierDrive): string | null {
   const m = f.typeMime;
-  if (m.startsWith("video/") || m.startsWith("audio/") || MIME_ARCHIVES.has(m)) return true;
-  if (/\.(zip|rar|7z)$/i.test(f.nom)) return true;
-  if (m.startsWith(PREFIXE_GOOGLE) && !formatExport(m)) return true;
-  return f.taille !== null && f.taille > TAILLE_MAX_OCTETS;
+  if (m.startsWith("video/") || m.startsWith("audio/") || MIME_ARCHIVES.has(m) || /\.(zip|rar|7z)$/i.test(f.nom)) {
+    return "Format non pris en charge (vidéo, audio ou archive).";
+  }
+  if (m.startsWith(PREFIXE_GOOGLE) && !formatExport(m)) return "Format Google sans export possible.";
+  if (f.taille !== null && f.taille > TAILLE_MAX_OCTETS) return "Fichier trop volumineux (plus de 100 Mo).";
+  return null;
 }
+
+/** Délai avant de retenter un fichier resté en erreur pour la même version. */
+export const DELAI_NOUVEL_ESSAI_MS = 24 * 3600_000;
 
 export function decisionFichier(
   f: FichierDrive,
-  existant: { version: string; statut: string } | null,
+  existant: { version: string; statut: string; erreurAt?: Date | null } | null,
+  maintenant: Date = new Date(),
 ): "ignorer" | "nouveau" | "nouvelle_version" | "non_pris_en_charge" {
-  if (existant && existant.version === f.version) return "ignorer";
-  if (nonPrisEnCharge(f)) return "non_pris_en_charge";
+  if (existant && existant.version === f.version) {
+    // Une erreur de téléchargement est retentée une fois par jour (le même fichier peut redevenir accessible).
+    const retenter =
+      existant.statut === "erreur" && !!existant.erreurAt && maintenant.getTime() - existant.erreurAt.getTime() > DELAI_NOUVEL_ESSAI_MS;
+    if (!retenter) return "ignorer";
+  }
+  if (raisonNonPrisEnCharge(f) !== null) return "non_pris_en_charge";
   return existant ? "nouvelle_version" : "nouveau";
 }
