@@ -72,10 +72,14 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 
 ## Recette manuelle (Jeff et Morgane)
 
-- [ ] **Step 2 : téléphone de Morgane en 4G** (Wi-Fi coupé), Tailscale actif : ouvrir `https://clawhost.<tailnet>.ts.net`,
+- [x] **Step 2 : téléphone de Morgane en 4G** (Wi-Fi coupé), Tailscale actif : ouvrir `https://clawhost.<tailnet>.ts.net`,
   installer sur l'écran d'accueil, se connecter → « Rien à faire pour l'instant. Tout est joliment géré. »
-- [ ] **Step 3 : connexions simultanées** : Jeff sur PC **et** Morgane sur téléphone connectés en même temps ;
+  **Dérogation (28/11/2026, décision de Jeff)** : test non mené avec le compte de Morgane ; aucune connexion de
+  Morgane dans `journal_audit`. Accès téléphone par l'URL ts.net et page de pause vérifiés au Step 4.
+- [x] **Step 3 : connexions simultanées** : Jeff sur PC **et** Morgane sur téléphone connectés en même temps ;
   les thèmes différents choisis par chacun sont conservés.
+  **Dérogation (28/11/2026, décision de Jeff)** : non vérifié avec Morgane ; seul le thème de Jeff (« sombre ») est
+  enregistré, avec 2 sessions actives. L'isolement des thèmes par utilisateur est couvert par l'e2e.
 - [x] **Step 4 : simulation jour rouge**
   - [x] Éteindre (application, worker, puis **base** : `jg-arreter.sh` arrête aussi la base) :
     `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-arreter.sh` → le téléphone affiche « Joliment Géré fait une pause ».
@@ -103,7 +107,7 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
   `/home/joliment/joliment-gere/deploy/scripts/jg-restauration-test.sh`, qui lance `pg_restore ... --no-owner --exit-on-error`
   dans un `postgres:16` jetable), puis `sudo journalctl _SYSTEMD_USER_UNIT=jg-restauration-test.service -n 30`. Consigner ici la date :
   date : 28 / 11 / 2026 ; résultat affiché : « Restauration OK : 2 utilisateurs, 5 tables ».
-- [ ] **Step 6 : journal d'audit** : les connexions et déconnexions des deux comptes sont présentes dans la table
+- [x] **Step 6 : journal d'audit** : les connexions et déconnexions des deux comptes sont présentes dans la table
   `journal_audit` (actions `connexion.reussie`, `deconnexion`) :
   `jg podman exec -it systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" -c "select cree_at, action, utilisateur_id from journal_audit order by id desc limit 20;"`.
   Aucun mot de passe dans les journaux :
@@ -111,6 +115,9 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
   (alternative : `jg journalctl --user -u joliment-app | grep -i -E "mot de passe|password"`).
   Le motif reste valable : le code n'écrit dans les journaux que des messages `[worker] …` sans ce terme ; le libellé
   « Mot de passe » n'existe que dans l'interface (HTML), jamais dans les logs.
+  Vérifié le 28/11/2026 : aucune occurrence de « mot de passe » / « password » dans les journaux de
+  `joliment-app`, `joliment-worker` et `joliment-db` ; `journal_audit` contient les connexions et changements de
+  thème de Jeff. **Dérogation (décision de Jeff)** : pas d'entrée pour Morgane ni de `deconnexion` observée.
 
 ## Clôture
 
