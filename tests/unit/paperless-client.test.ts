@@ -110,11 +110,13 @@ test("un 502 donne une erreur temporaire, un 403 une erreur définitive, sans ja
   const e1 = await client().lireDocument(1).catch((e: unknown) => e);
   expect(e1).toBeInstanceOf(ErreurPaperless);
   expect((e1 as ErreurPaperless).temporaire).toBe(true);
+  expect((e1 as ErreurPaperless).statut).toBe(502);
   expect((e1 as ErreurPaperless).message).not.toContain(JETON);
 
   reponse = { statut: 403, corps: { detail: "interdit" } };
   const e2 = await client().lireDocument(1).catch((e: unknown) => e);
   expect((e2 as ErreurPaperless).temporaire).toBe(false);
+  expect((e2 as ErreurPaperless).statut).toBe(403);
   expect((e2 as ErreurPaperless).message).not.toContain(JETON);
 });
 

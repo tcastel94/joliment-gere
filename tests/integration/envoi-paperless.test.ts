@@ -73,31 +73,20 @@ test("deux fichiers identiques (doublon Paperless) : un seul document, deux tél
   await lancer(client); // les interroge
   const docs = await db.select().from(document);
   expect(docs).toHaveLength(1);
-  const ts = await db.select().from(televersement);
+  const ts = await db.select().from(televersement).orderBy(televersement.origineId);
   expect(ts.map((t) => t.statut)).toEqual(["termine", "termine"]);
   expect(ts.map((t) => t.documentId)).toEqual([docs[0]!.id, docs[0]!.id]);
   expect([a, b]).toHaveLength(2);
 });
 
-test("erreur temporaire : statut inchangé, essais = 1, erreur renseignée, aucun document", async () => {
+test("erreur temporaire : statut inchangé, essais = 0, erreur renseignée, aucun document", async () => {
   const id = await ajouter("d1");
   await lancer(fauxClient({ erreurEnvoi: new ErreurPaperless("réseau", true) }).client);
   const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
-  expect(t).toMatchObject({ statut: "a_envoyer", essais: 1 });
+  expect(t).toMatchObject({ statut: "a_envoyer", essais: 0 });
   expect(t!.erreur).toBeTruthy();
   expect(t!.contenu).not.toBeNull();
   expect(await db.select().from(document)).toHaveLength(0);
-});
-
-test("10e échec temporaire : le téléversement passe en echec, contenu conservé", async () => {
-  const id = await ajouter("d1");
-  const { client } = fauxClient({ erreurEnvoi: new ErreurPaperless("réseau", true) });
-  for (let i = 0; i < 9; i++) await lancer(client);
-  expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "a_envoyer", essais: 9 });
-  await lancer(client);
-  const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
-  expect(t).toMatchObject({ statut: "echec", essais: 10 });
-  expect(t!.contenu).not.toBeNull();
 });
 
 test("erreur définitive : echec immédiat", async () => {
@@ -106,12 +95,67 @@ test("erreur définitive : echec immédiat", async () => {
   expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "echec", essais: 1 });
 });
 
-test("Paperless signale un échec de traitement : echec", async () => {
-  await ajouter("d1");
+test("tâche Paperless en échec 10 fois : retour à a_envoyer puis echec au 10e, contenu conservé", async () => {
+  const id = await ajouter("d1");
   const { client } = fauxClient({ etat: () => ({ etat: "echec", raison: "illisible" }) });
+  for (let i = 0; i < 9; i++) {
+    await lancer(client); // envoi (ou renvoi)
+    await lancer(client); // interrogation : échec
+  }
+  expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "a_envoyer", essais: 9 });
   await lancer(client);
   await lancer(client);
-  expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "echec" });
+  const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
+  expect(t).toMatchObject({ statut: "echec", essais: 10 });
+  expect(t!.contenu).not.toBeNull();
+});
+
+test("panne 502 sur 12 passages : toujours a_envoyer, essais 0, erreur notée, un seul appel par passage", async () => {
+  await ajouter("d1");
+  await ajouter("d2");
+  let appels = 0;
+  const { client } = fauxClient();
+  client.televerser = async () => {
+    appels++;
+    throw new ErreurPaperless("Paperless a répondu 502.", true, 502);
+  };
+  for (let i = 0; i < 12; i++) await lancer(client);
+  expect(appels).toBe(12);
+  const ts = await db.select().from(televersement);
+  for (const t of ts) {
+    expect(t).toMatchObject({ statut: "a_envoyer", essais: 0 });
+    expect(t.contenu).not.toBeNull();
+  }
+  expect(ts.filter((t) => t.erreur).length).toBe(1); // le second n'a pas été touché : passage arrêté
+});
+
+test("403 (configuration) : même comportement, jamais d'echec", async () => {
+  await ajouter("d1");
+  const { client } = fauxClient({ erreurEnvoi: new ErreurPaperless("Paperless a répondu 403.", false, 403) });
+  for (let i = 0; i < 12; i++) await lancer(client);
+  const [t] = await db.select().from(televersement);
+  expect(t).toMatchObject({ statut: "a_envoyer", essais: 0 });
+  expect(t!.erreur).toContain("configuration");
+});
+
+test("panne pendant l'interrogation : reste en_cours, erreur notée, maj_at inchangé, passage arrêté", async () => {
+  const id = await ajouter("d1");
+  await lancer(fauxClient({ etat: () => ({ etat: "en_cours" }) }).client);
+  const [avant] = await db.select().from(televersement).where(eq(televersement.id, id));
+  const { client } = fauxClient();
+  let interrogations = 0;
+  client.etatTeleversement = async () => {
+    interrogations++;
+    throw new ErreurPaperless("Paperless a répondu 503.", true, 503);
+  };
+  await ajouter("d2");
+  await lancer(client);
+  const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
+  expect(interrogations).toBe(1);
+  expect(t).toMatchObject({ statut: "en_cours", essais: 0 });
+  expect(t!.erreur).toBeTruthy();
+  expect(t!.majAt).toEqual(avant!.majAt);
+  expect((await db.select().from(televersement).where(eq(televersement.origineId, "d2")))[0]!.statut).toBe("a_envoyer");
 });
 
 test("client null : rien ne change", async () => {
@@ -141,21 +185,6 @@ test("ajouterTeleversement est un upsert sur (origine, origine_id)", async () =>
   expect(await db.select().from(televersement)).toHaveLength(1);
 });
 
-test("une panne sur un élément n'empêche pas les autres", async () => {
-  await ajouter("d1");
-  await ajouter("d2");
-  let appels = 0;
-  const { client } = fauxClient();
-  client.televerser = async () => {
-    appels++;
-    if (appels === 1) throw new ErreurPaperless("réseau", true);
-    return "tache-ok";
-  };
-  await lancer(client);
-  const statuts = (await db.select().from(televersement)).map((t) => t.statut).sort();
-  expect(statuts).toEqual(["a_envoyer", "en_cours"]);
-});
-
 test("en_cours depuis plus d'une heure sans réponse définitive : retour à a_envoyer, essais + 1", async () => {
   const id = await ajouter("d1");
   const t0 = new Date("2026-11-28T10:00:00Z");
@@ -168,6 +197,31 @@ test("en_cours depuis plus d'une heure sans réponse définitive : retour à a_e
   const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
   expect(t).toMatchObject({ statut: "a_envoyer", essais: 1, tachePaperless: null });
   expect(t!.erreur).toBeTruthy();
+});
+
+test("tâche inconnue de Paperless (réponse en_cours) : traitée par le délai d'une heure, pas d'echec immédiat", async () => {
+  await ajouter("d1");
+  const t0 = new Date("2026-11-28T10:00:00Z");
+  const { client } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  await lancer(client, () => t0);
+  await lancer(client, () => new Date(t0.getTime() + 5 * 60_000));
+  expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "en_cours", essais: 0 });
+});
+
+test("une erreur de base sur un élément n'empêche pas les autres", async () => {
+  await ajouter("d1");
+  await ajouter("d2");
+  const { client } = fauxClient({ etat: () => ({ etat: "reussi", documentId: 1 }) });
+  await lancer(client); // les deux passent en_cours
+  // Le document 1 est déjà pris par un titre trop... : on simule en supprimant d1 pendant l'interrogation.
+  const vrai = client.etatTeleversement;
+  client.etatTeleversement = async (u, s) => {
+    if (u === "tache-1") await db.delete(televersement).where(eq(televersement.origineId, "d1"));
+    return vrai(u, s);
+  };
+  await lancer(client);
+  const restants = await db.select().from(televersement);
+  expect(restants.map((t) => t.statut)).toEqual(["termine"]);
 });
 
 test("signal déjà déclenché : rien n'est envoyé", async () => {

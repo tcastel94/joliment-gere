@@ -1,13 +1,16 @@
 // Tâche « envoi-paperless » : file d'envoi unique vers Paperless-ngx. Tout fichier (pièce jointe, Drive, dépôt) y est
 // déposé par `ajouterTeleversement`. À chaque passage (2 min) la tâche :
 //  1. interroge les téléversements `en_cours` : réussite ou doublon → ligne `document` (upsert sur paperless_id),
-//     téléversement `termine` (contenu effacé), pièce jointe `envoyee` ; échec de Paperless → `echec` ;
-//     toujours en cours depuis plus d'une heure (y compris tâche inconnue de Paperless) → retour à `a_envoyer`
-//     avec un essai de plus : rien ne reste bloqué en silence ;
-//  2. envoie jusqu'à 20 téléversements `a_envoyer` : erreur temporaire → reste `a_envoyer` (essais + 1), erreur
-//     définitive ou 10e essai → `echec` (le contenu est conservé pour une reprise manuelle).
-// Chaque élément a sa propre petite transaction (un appel externe par élément) : la panne d'un élément n'arrête pas
-// les autres. Idempotente : un envoi dont l'enregistrement échoue est rejoué et Paperless le signale comme doublon.
+//     téléversement `termine` (contenu effacé), pièce jointe `envoyee` ; tâche en échec côté Paperless → retour à
+//     `a_envoyer` avec un essai de plus (`echec` au 10e) ; toujours en cours depuis plus d'une heure (y compris
+//     tâche inconnue de Paperless) → même retour, rien ne reste bloqué en silence ;
+//  2. envoie jusqu'à 20 téléversements `a_envoyer` : refus définitif de Paperless (autre 4xx) → `echec` (contenu
+//     conservé pour une reprise manuelle).
+// Règle R8 : une panne (réseau, 5xx, 429, délai) ou une erreur d'autorisation (401/403) n'est jamais un échec du
+// fichier : l'élément garde son état, seul `erreur` est renseignée, et le passage S'ARRÊTE (on ne martèle pas le NAS).
+// `essais` et le plafond de 10 ne comptent que les cas où Paperless a réellement répondu sur le fond.
+// Chaque écriture d'élément est isolée : une erreur de base sur un élément est journalisée (identifiant seul) et
+// les autres continuent. Idempotente : un envoi dont l'enregistrement échoue est rejoué (Paperless : doublon).
 // Aucun nom de fichier ni contenu dans les journaux ou les messages d'erreur : uniquement des textes fixes.
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -74,54 +77,111 @@ async function terminer(t: Ligne, paperlessId: number, m: Date): Promise<void> {
   });
 }
 
+type Depuis = "a_envoyer" | "en_cours";
+
+/** Écriture gardée : ne touche la ligne que si elle est encore dans l'état attendu (pas de course entre passages). */
+function etatAttendu(t: Ligne, depuis: Depuis) {
+  return and(eq(televersement.id, t.id), eq(televersement.statut, depuis));
+}
+
 /** Échec définitif (ou essais épuisés) : on garde le contenu pour permettre une reprise manuelle. */
-async function echouer(t: Ligne, message: string, m: Date): Promise<void> {
+async function echouer(t: Ligne, message: string, m: Date, depuis: Depuis): Promise<void> {
   await db
     .update(televersement)
     .set({ statut: "echec", essais: t.essais + 1, erreur: message, majAt: m })
-    .where(eq(televersement.id, t.id));
+    .where(etatAttendu(t, depuis));
 }
 
-/** Retour à `a_envoyer` avec un essai de plus (ou `echec` au 10e). */
-async function reessayerPlusTard(t: Ligne, message: string, m: Date): Promise<void> {
-  if (t.essais + 1 >= ESSAIS_MAX) return echouer(t, message, m);
+/** Paperless a répondu par un échec : retour à `a_envoyer` avec un essai de plus (ou `echec` au 10e). */
+async function reessayerPlusTard(t: Ligne, message: string, m: Date, depuis: Depuis): Promise<void> {
+  if (t.essais + 1 >= ESSAIS_MAX) return echouer(t, message, m, depuis);
   await db
     .update(televersement)
     .set({ statut: "a_envoyer", tachePaperless: null, essais: t.essais + 1, erreur: message, majAt: m })
-    .where(eq(televersement.id, t.id));
+    .where(etatAttendu(t, depuis));
 }
 
-async function interroger(t: Ligne, client: ClientPaperless, m: Date, signal: AbortSignal): Promise<void> {
-  const expire = m.getTime() - t.majAt.getTime() > DELAI_EN_COURS_MAX_MS;
-  const delaiDepasse = () => reessayerPlusTard(t, "Paperless n'a pas terminé le traitement dans l'heure.", m);
+/** Paperless n'a pas répondu (panne, autorisation) : on note seulement le message ; ni essai, ni changement d'état. */
+async function noterPanne(t: Ligne, message: string, depuis: Depuis): Promise<void> {
+  await db.update(televersement).set({ erreur: message }).where(etatAttendu(t, depuis));
+}
+
+/** Panne ou problème d'autorisation (401/403) : Paperless n'a pas pu répondre sur le fond. */
+function estPanne(e: unknown): boolean {
+  if (!(e instanceof ErreurPaperless)) return true; // erreur inattendue : prudence, on ne compte pas d'essai
+  return e.temporaire || e.statut === 401 || e.statut === 403;
+}
+
+function messagePanne(e: unknown): string {
+  if (e instanceof ErreurPaperless && (e.statut === 401 || e.statut === 403)) {
+    return "Paperless refuse l'accès : vérifier la configuration.";
+  }
+  return "Paperless est injoignable ou occupé ; nouvel essai prévu.";
+}
+
+/** Exécute une écriture d'un élément ; une erreur de base est journalisée (identifiant seul) sans arrêter les autres. */
+async function ecrireSansPropager(t: Ligne, ecriture: () => Promise<void>): Promise<void> {
   try {
-    const etat = await client.etatTeleversement(t.tachePaperless ?? "", signal);
-    if (signal.aborted) return;
-    if (etat.etat === "reussi" || etat.etat === "doublon") return await terminer(t, etat.documentId, m);
-    if (etat.etat === "echec") return await echouer(t, "Paperless n'a pas pu traiter le fichier.", m);
-    if (expire) await delaiDepasse();
-  } catch (e) {
-    if (signal.aborted) return;
-    if (e instanceof ErreurPaperless && !e.temporaire) return await echouer(t, "Paperless a refusé la demande.", m);
-    if (expire) await delaiDepasse();
-    // Erreur temporaire avant le délai : on réinterrogera au prochain passage.
+    await ecriture();
+  } catch {
+    console.error(`[envoi-paperless] écriture impossible pour le téléversement ${t.id}`);
   }
 }
 
-async function envoyer(t: Ligne, client: ClientPaperless, m: Date, signal: AbortSignal): Promise<void> {
-  if (!t.contenu) return echouer(t, "Contenu du fichier absent.", m);
+/** Interroge Paperless pour un téléversement en cours. Renvoie `true` si le passage doit s'arrêter (panne). */
+async function interroger(t: Ligne, client: ClientPaperless, m: Date, signal: AbortSignal): Promise<boolean> {
+  const expire = m.getTime() - t.majAt.getTime() > DELAI_EN_COURS_MAX_MS;
+  let etat: Awaited<ReturnType<ClientPaperless["etatTeleversement"]>>;
   try {
-    const uuid = await client.televerser({ nom: t.nom, type: t.typeMime, contenu: t.contenu }, signal);
-    if (signal.aborted) return;
+    etat = await client.etatTeleversement(t.tachePaperless ?? "", signal);
+  } catch (e) {
+    if (signal.aborted) return true;
+    if (estPanne(e)) {
+      await ecrireSansPropager(t, () => noterPanne(t, messagePanne(e), "en_cours"));
+      return true; // on ne martèle pas le NAS
+    }
+    await ecrireSansPropager(t, () => echouer(t, "Paperless a refusé la demande.", m, "en_cours"));
+    return false;
+  }
+  if (signal.aborted) return true;
+  if (etat.etat === "reussi" || etat.etat === "doublon") {
+    const documentId = etat.documentId;
+    await ecrireSansPropager(t, () => terminer(t, documentId, m));
+  } else if (etat.etat === "echec") {
+    await ecrireSansPropager(t, () => reessayerPlusTard(t, "Paperless n'a pas pu traiter le fichier.", m, "en_cours"));
+  } else if (expire) {
+    // Paperless répond « en cours » (ou ne connaît plus la tâche) depuis plus d'une heure : on renvoie le fichier.
+    await ecrireSansPropager(t, () => reessayerPlusTard(t, "Paperless n'a pas terminé le traitement dans l'heure.", m, "en_cours"));
+  }
+  return false;
+}
+
+/** Envoie un téléversement. Renvoie `true` si le passage doit s'arrêter (panne). */
+async function envoyer(t: Ligne, client: ClientPaperless, m: Date, signal: AbortSignal): Promise<boolean> {
+  if (!t.contenu) {
+    await ecrireSansPropager(t, () => echouer(t, "Contenu du fichier absent.", m, "a_envoyer"));
+    return false;
+  }
+  let uuid: string;
+  try {
+    uuid = await client.televerser({ nom: t.nom, type: t.typeMime, contenu: t.contenu }, signal);
+  } catch (e) {
+    if (signal.aborted) return true;
+    if (estPanne(e)) {
+      await ecrireSansPropager(t, () => noterPanne(t, messagePanne(e), "a_envoyer"));
+      return true;
+    }
+    await ecrireSansPropager(t, () => echouer(t, "Paperless a refusé le fichier.", m, "a_envoyer"));
+    return false;
+  }
+  if (signal.aborted) return true;
+  await ecrireSansPropager(t, async () => {
     await db
       .update(televersement)
       .set({ statut: "en_cours", tachePaperless: uuid, erreur: null, majAt: m })
-      .where(and(eq(televersement.id, t.id), eq(televersement.statut, "a_envoyer")));
-  } catch (e) {
-    if (signal.aborted) return;
-    if (e instanceof ErreurPaperless && !e.temporaire) return echouer(t, "Paperless a refusé le fichier.", m);
-    await reessayerPlusTard(t, "Paperless est injoignable ou occupé ; nouvel essai prévu.", m);
-  }
+      .where(etatAttendu(t, "a_envoyer"));
+  });
+  return false;
 }
 
 export function creerTacheEnvoiPaperless(deps: {
@@ -153,12 +213,12 @@ export function creerTacheEnvoiPaperless(deps: {
       for (const t of enCours) {
         if (signal.aborted) return;
         // `maintenant` est lu à chaque élément : les appels externes peuvent être longs.
-        await interroger(t, client, maintenant(), signal);
+        if (await interroger(t, client, maintenant(), signal)) return;
       }
 
       for (const t of aEnvoyer) {
         if (signal.aborted) return;
-        await envoyer(t, client, maintenant(), signal);
+        if (await envoyer(t, client, maintenant(), signal)) return;
       }
     },
   };

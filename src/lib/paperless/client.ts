@@ -8,6 +8,8 @@ export class ErreurPaperless extends Error {
   constructor(
     message: string,
     public readonly temporaire: boolean,
+    /** Code HTTP de la réponse de Paperless, quand il y en a une (absent pour une panne réseau ou un délai). */
+    public readonly statut?: number,
   ) {
     super(message);
     this.name = "ErreurPaperless";
@@ -106,7 +108,7 @@ export function creerClientPaperless(
       if (!reponse.ok) {
         await reponse.body?.cancel().catch(() => undefined);
         const temporaire = reponse.status >= 500 || reponse.status === 429;
-        throw new ErreurPaperless(`Paperless a répondu ${reponse.status}.`, temporaire);
+        throw new ErreurPaperless(`Paperless a répondu ${reponse.status}.`, temporaire, reponse.status);
       }
       if (flux) clearTimeout(minuteur);
       try {
