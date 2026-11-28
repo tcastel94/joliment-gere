@@ -19,6 +19,11 @@ export class ErreurAudit extends Error {
   }
 }
 
+/**
+ * Sous-chaînes interdites dans les clés des détails (insensible à la casse, à toute profondeur). Règle volontairement
+ * large, imposée par le plan : « mot » (pour mot_de_passe, motDePasse…) rejette aussi des clés anodines comme `motif`
+ * ou `moteur`. Choisir un autre nom de clé (`raison`, `moteurRecherche` → `recherche`) plutôt que d'assouplir la règle.
+ */
 const MOTIFS_INTERDITS = ["mot", "password", "secret", "jeton", "token"];
 
 /** Cherche récursivement une clé interdite ; renvoie son nom ou undefined. */

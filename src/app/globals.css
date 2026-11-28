@@ -41,7 +41,9 @@
   --muted-foreground: light-dark(#5b5f66, #a6abb3);
   --destructive: light-dark(#b42318, #ff8a80);
   --border: light-dark(#d9dce1, #33363d);
-  --input: light-dark(#8a8f98, #565a63);
+  /* Bord des champs (élément d'interface : au moins 3:1, WCAG 1.4.11). Sombre #7a7f89 : 4,62:1 sur le fond #121316
+     et 4,19:1 sur les cartes #1b1d22. */
+  --input: light-dark(#8a8f98, #7a7f89);
   --ring: #4a9eff;
   --radius: 0.75rem;
 }
