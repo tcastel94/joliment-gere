@@ -5,11 +5,14 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 import { afterAll, beforeAll } from "vitest";
+import { verifierBaseDeTest } from "../garde-base-test";
 
 const urlTest = process.env.DATABASE_URL_TEST;
 if (!urlTest) {
   throw new Error("DATABASE_URL_TEST est absente : renseignez-la dans .env (voir .env.exemple).");
 }
+// Les schémas sont supprimés plus bas : jamais sur une base qui n'est pas une base de test distincte de DATABASE_URL.
+verifierBaseDeTest(urlTest, process.env.DATABASE_URL);
 // Le code applicatif (db, env) doit viser la base de test, avec un environnement minimal valide.
 process.env.DATABASE_URL = urlTest;
 process.env.JG_CLE_MAITRE ??= Buffer.alloc(32, 7).toString("base64");
