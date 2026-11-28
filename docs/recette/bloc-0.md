@@ -121,8 +121,8 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 
 ## Clôture
 
-- [ ] **Step 7 : validation** : tout ce qui précède est coché. Alors seulement, Jeff pose le tag :
+- [x] **Step 7 : validation** : tout ce qui précède est coché. Alors seulement, Jeff pose le tag :
   `git commit` éventuel de ce fichier mis à jour (`docs: recette du bloc 0 validée`), puis `git tag bloc-0`.
-  Le tag n'existe pas encore.
+  Tag `bloc-0` posé le 28/11/2026.
 
-Date de la recette manuelle : ____ / ____ / ________ ; validée par : Jeff ☐ Morgane ☐
+Date de la recette manuelle : 28 / 11 / 2026 ; validée par : Jeff ☑ Morgane ☐ (dérogation, voir steps 2, 3 et 6)
