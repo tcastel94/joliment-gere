@@ -1,7 +1,7 @@
 // Tests e2e de l'authentification : connexion, redirections sans session, cookie, déconnexion, verrou, redémarrage serveur.
 import { spawn, type ChildProcess } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { COMPTE_VERROU, COMPTES_TEST, seConnecter } from "./comptes";
+import { compteDuProjet, COMPTES_TEST, seConnecter } from "./comptes";
 
 test("connexion OK → accueil", async ({ page }) => {
   await seConnecter(page, "a");
@@ -37,16 +37,22 @@ test("identifiants incorrects : message unique", async ({ page }) => {
   await expect(page.locator("form").getByRole("alert")).toHaveText("Identifiants incorrects");
 });
 
-test("5 échecs → « Trop de tentatives »", async ({ page }) => {
+test("5 échecs → « Trop de tentatives »", async ({ page }, info) => {
+  // Compte propre au projet : les échecs de l'autre projet, en parallèle, ne le verrouillent jamais en avance.
+  const compte = compteDuProjet("verrou", info.project.name);
   await page.goto("/connexion");
-  for (let i = 0; i < 5; i++) {
-    await page.getByLabel("E-mail").fill(COMPTE_VERROU.email);
+  for (let i = 1; i <= 5; i++) {
+    await page.getByLabel("E-mail").fill(compte.email);
     await page.getByLabel("Mot de passe").fill(`mauvais-${i}`);
+    // On attend la réponse de l'action serveur : le message affiché est bien celui de CETTE tentative.
+    const reponse = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/connexion");
     await page.getByRole("button", { name: "Se connecter" }).click();
-    await expect(page.locator("form").getByRole("alert")).toBeVisible();
+    await reponse;
+    await expect(page.locator("form").getByRole("alert")).toHaveText(
+      i < 5 ? "Identifiants incorrects" : "Trop de tentatives. Réessayez dans 15 minutes.",
+    );
     await expect(page.getByRole("button", { name: "Se connecter" })).toBeEnabled();
   }
-  await expect(page.locator("form").getByRole("alert")).toHaveText("Trop de tentatives. Réessayez dans 15 minutes.");
 });
 
 test("se déconnecter → /connexion, cookie effacé, l'accueil redevient inaccessible", async ({ page, context }) => {

@@ -1,6 +1,6 @@
 // Tests e2e de l'interface : navigation PC/téléphone, thème propre à chaque utilisateur, accueil vide.
 import { expect, test } from "@playwright/test";
-import { seConnecter } from "./comptes";
+import { compteDuProjet, seConnecter } from "./comptes";
 
 test("téléphone : navigation en bas", async ({ page }, info) => {
   test.skip(info.project.name !== "telephone");
@@ -22,27 +22,22 @@ test("PC : barre latérale", async ({ page }, info) => {
   await expect(page.getByTestId("nav-bas")).toBeHidden();
 });
 
-test("le thème est propre à chaque utilisateur et persiste", async ({ page, context }) => {
-  await seConnecter(page, "a");
-  try {
-    await page.goto("/reglages");
-    await page.getByLabel("Sombre").check();
-    await expect(page.getByText("Thème enregistré")).toBeVisible();
-    await page.reload();
-    await expect(page.locator("html")).toHaveClass(/dark/);
-    await expect(page.getByLabel("Sombre")).toBeChecked();
-    // Autre utilisateur : on se déconnecte d'abord (cookies effacés), son thème est « systeme » (appareil clair).
-    await context.clearCookies();
-    await seConnecter(page, "b");
-    await expect(page.locator("html")).not.toHaveClass(/dark/);
-  } finally {
-    // Remet le thème de a comme au départ pour ne pas influencer les autres tests.
-    await context.clearCookies();
-    await seConnecter(page, "a");
-    await page.goto("/reglages");
-    await page.getByLabel("Comme l'appareil").check();
-    await expect(page.getByText("Thème enregistré")).toBeVisible();
-  }
+test("le thème est propre à chaque utilisateur et persiste", async ({ page }, info) => {
+  // Compte propre au projet : pc et telephone tournent en parallèle et ne partagent jamais ce thème.
+  await seConnecter(page, compteDuProjet("theme", info.project.name));
+  await page.goto("/reglages");
+  // État de départ attendu : sans cela, « Sombre » déjà coché ne déclencherait aucun enregistrement.
+  await expect(page.getByLabel("Comme l'appareil")).toBeChecked();
+  await page.getByLabel("Sombre").check();
+  await expect(page.getByText("Thème enregistré")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.getByLabel("Sombre")).toBeChecked();
+  // Autre utilisateur après une vraie déconnexion : son thème est « systeme » (appareil clair).
+  await page.getByRole("button", { name: "Se déconnecter", exact: true }).click();
+  await expect(page).toHaveURL(/\/connexion$/);
+  await seConnecter(page, "b");
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
 });
 
 test("« Comme l'appareil » suit le mode sombre de l'appareil, sans classe dark", async ({ page }) => {

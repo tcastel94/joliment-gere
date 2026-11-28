@@ -4,6 +4,16 @@ import { NextResponse, type NextRequest } from "next/server";
 import { estCheminPublic } from "@/lib/auth/chemins-publics";
 import { DUREE_SESSION_MS, NOM_COOKIE_SESSION, optionsCookieSession } from "@/lib/auth/constantes";
 
+/** Requête de préchargement : en-tête de Next (`next-router-prefetch`) ou des navigateurs (`purpose`, `sec-purpose`). */
+function estPrechargement(requete: NextRequest): boolean {
+  const h = requete.headers;
+  return (
+    h.has("next-router-prefetch") ||
+    h.get("purpose")?.toLowerCase() === "prefetch" ||
+    (h.get("sec-purpose") ?? "").toLowerCase().startsWith("prefetch")
+  );
+}
+
 export function middleware(requete: NextRequest) {
   const { pathname } = requete.nextUrl;
   if (estCheminPublic(pathname)) return NextResponse.next();
@@ -19,7 +29,9 @@ export function middleware(requete: NextRequest) {
   const reponse = NextResponse.next();
   // Session glissante côté navigateur : chaque navigation (GET) repousse l'expiration du cookie à 30 jours.
   // Jamais sur POST : une action de déconnexion efface le cookie et ne doit pas être contredite.
-  if (requete.method === "GET") {
+  // Jamais sur un préchargement (<Link> de Next, prefetch du navigateur) : sa réponse peut arriver après une
+  // déconnexion et recréer le cookie qui vient d'être effacé.
+  if (requete.method === "GET" && !estPrechargement(requete)) {
     reponse.cookies.set(NOM_COOKIE_SESSION, jeton, optionsCookieSession(DUREE_SESSION_MS / 1000));
   }
   return reponse;

@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
-import { COMPTE_VERROU, COMPTES_TEST } from "./comptes";
+import { TOUS_LES_COMPTES } from "./comptes";
 
 export default async function preparationGlobale(): Promise<void> {
   const url = process.env.DATABASE_URL_TEST;
@@ -17,7 +17,7 @@ export default async function preparationGlobale(): Promise<void> {
     await d.execute(sql`drop schema if exists drizzle cascade`);
     await d.execute(sql`create schema public`);
     await migrate(d, { migrationsFolder: path.resolve(__dirname, "../../drizzle") });
-    for (const c of [...Object.values(COMPTES_TEST), COMPTE_VERROU]) {
+    for (const c of TOUS_LES_COMPTES) {
       await d.execute(
         sql`insert into utilisateur (email, nom_affiche, hash_mdp) values (${c.email}, ${c.nom}, ${await hacherMotDePasse(c.mdp)})`,
       );
