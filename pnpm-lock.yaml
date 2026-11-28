@@ -87,6 +87,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
+      bats:
+        specifier: ^1.13.0
+        version: 1.13.0
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -2577,6 +2580,10 @@ packages:
   baseline-browser-mapping@2.11.40:
     resolution: {integrity: sha512-WJhaQ3kW5+5BpOduI64ewvykhCyK/IHHG5jCIzivmW2nkYPRowUjs0DbBXY4CAr1LLrN7QEzZGL9727aXH9sJA==}
     engines: {node: '>=6.0.0'}
+    hasBin: true
+
+  bats@1.13.0:
+    resolution: {integrity: sha512-giSYKGTOcPZyJDbfbTtzAedLcNWdjCLbXYU3/MwPnjyvDXzu6Dgw8d2M+8jHhZXSmsCMSQqCp+YBsJ603UO4vQ==}
     hasBin: true
 
   brace-expansion@1.1.22:
@@ -6929,6 +6936,8 @@ snapshots:
   balanced-match@4.0.4: {}
 
   baseline-browser-mapping@2.11.40: {}
+
+  bats@1.13.0: {}
 
   brace-expansion@1.1.22:
     dependencies:

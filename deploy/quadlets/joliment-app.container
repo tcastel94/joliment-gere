@@ -1,0 +1,24 @@
+# Application Joliment Géré (Next.js autonome) : migrations puis serveur. Publiée UNIQUEMENT sur 127.0.0.1 ;
+# l'accès distant passe par « tailscale serve » (deploy/scripts/jg-tailscale.sh).
+# Port hôte : 3010 (le 3000 est pris sur clawhost). Pour le changer, modifier la ligne PublishPort ci-dessous ET
+# exporter la même valeur dans JG_PORT pour les scripts (voir docs/exploitation.md).
+[Unit]
+Description=Joliment Géré - application
+Requires=joliment-db.service
+After=joliment-db.service
+
+[Container]
+Image=localhost/joliment-gere:latest
+Network=joliment.network
+PublishPort=127.0.0.1:3010:3000
+EnvironmentFile=%h/.config/joliment/joliment.env
+# Migrations (dist/migrer.js) puis serveur ; commande par défaut de l'image, rappelée ici pour mémoire.
+Exec=sh -c "node dist/migrer.js && exec node web/server.js"
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

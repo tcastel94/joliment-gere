@@ -4,9 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack --hostname 127.0.0.1 --port 3100",
-    "build": "next build && pnpm build:worker",
+    "build": "next build && pnpm build:assets && pnpm build:worker",
+    "build:assets": "rm -rf .next/standalone/.next/static .next/standalone/public && cp -r .next/static .next/standalone/.next/static && cp -r public .next/standalone/public",
     "build:worker": "tsup",
-    "start": "next start --hostname 127.0.0.1",
+    "start": "HOSTNAME=127.0.0.1 node --env-file-if-exists=.env .next/standalone/server.js",
     "worker": "node --env-file-if-exists=.env dist/worker.js",
     "worker:dev": "tsx --env-file-if-exists=.env src/worker/index.ts",
     "lint": "eslint .",
@@ -16,7 +17,8 @@
     "verifier": "pnpm lint && pnpm typecheck && pnpm test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "jg:utilisateur": "tsx scripts/creer-utilisateur.ts"
+    "jg:utilisateur": "tsx scripts/creer-utilisateur.ts",
+    "test:bats": "bats tests/bats"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
@@ -47,6 +49,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitest/coverage-v8": "^5.1.2",
+    "bats": "^1.13.0",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",

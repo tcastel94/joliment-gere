@@ -1,0 +1,21 @@
+# Worker Joliment Géré (tâches planifiées, rattrapage au redémarrage). Arrêt propre : SIGTERM, jusqu'à 60 s côté
+# worker, d'où TimeoutStopSec=90. Redémarrage automatique : au tout premier démarrage le worker peut devancer les
+# migrations de l'application, il échoue alors puis repart tout seul.
+[Unit]
+Description=Joliment Géré - worker
+Requires=joliment-db.service
+After=joliment-db.service
+
+[Container]
+Image=localhost/joliment-gere:latest
+Network=joliment.network
+EnvironmentFile=%h/.config/joliment/joliment.env
+Exec=node dist/worker.js
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

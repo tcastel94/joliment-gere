@@ -1,0 +1,3 @@
+# Réseau privé de Joliment Géré (Podman rootless) : la base n'est joignable que par l'application et le worker.
+[Network]
+NetworkName=systemd-joliment
