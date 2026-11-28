@@ -1,0 +1,1 @@
+ALTER TABLE "mail" ADD COLUMN "essais_tri" integer DEFAULT 0 NOT NULL;

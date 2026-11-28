@@ -35,10 +35,13 @@ Réponds uniquement par un objet JSON : {"categorie": "foyer" ou "publicite", "c
 - "publicite" : publicités, promotions, soldes, newsletters, démarchage commercial, notifications de réseaux sociaux, enquêtes de satisfaction.
 "confiance" exprime ta certitude : 1 si tu es sûr, moins de 0,85 si tu hésites.`;
 
-/** Adresse nue en minuscules, extraite d'un en-tête From (« Nom <a@b.c> » ou « a@b.c »). */
+/** Adresse nue en minuscules, extraite d'un en-tête From (« Nom <a@b.c> », « Nom a@b.c » ou « a@b.c »). */
 export function adresseNue(expediteur: string): string {
   const entre = /<([^<>]*)>/.exec(expediteur);
-  return (entre ? entre[1]! : expediteur).trim().toLowerCase();
+  if (entre) return entre[1]!.trim().toLowerCase();
+  // Sans chevrons (« Nom adresse@x ») : dernier mot contenant « @ ».
+  const mots = expediteur.trim().split(/\s+/).filter((w) => w.includes("@"));
+  return (mots.at(-1) ?? expediteur).trim().toLowerCase();
 }
 
 /** Domaine d'une adresse en minuscules, ou chaîne vide. */
@@ -65,6 +68,14 @@ function decisionDesRegles(adresse: string, regles: RegleTri[]): "foyer" | "ecar
   return candidates[0]?.d ?? null;
 }
 
+/** Décision sans IA (boîte du foyer, règles expéditeur puis domaine) ou null. */
+export function decisionParRegles(expediteur: string, regles: RegleTri[], boite: string | null): DecisionTri | null {
+  const adresse = adresseNue(expediteur);
+  if (boite && adresse === boite.trim().toLowerCase()) return { statut: "foyer", par: "regle" };
+  const parRegle = decisionDesRegles(adresse, regles);
+  return parRegle ? { statut: parRegle, par: "regle" } : null;
+}
+
 export async function classerMail(
   m: MailATrier,
   regles: RegleTri[],
@@ -72,10 +83,8 @@ export async function classerMail(
   boite: string | null,
   signal?: AbortSignal,
 ): Promise<DecisionTri> {
-  const adresse = adresseNue(m.expediteur);
-  if (boite && adresse === boite.trim().toLowerCase()) return { statut: "foyer", par: "regle" };
-  const parRegle = decisionDesRegles(adresse, regles);
-  if (parRegle) return { statut: parRegle, par: "regle" };
+  const parRegle = decisionParRegles(m.expediteur, regles, boite);
+  if (parRegle) return parRegle;
 
   const utilisateur = [
     `Expéditeur : ${m.expediteur}`,

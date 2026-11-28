@@ -7,7 +7,7 @@ import { mail, pieceJointe, regleTri, televersement } from "@/lib/db/schema";
 import { clientIaFactice } from "@/lib/ia/factices";
 import { ErreurIaReponseInvalide, type ClientIa } from "@/lib/ia/ollama";
 import { appliquerDecision } from "@/lib/mails/tri";
-import { creerTacheTriMails } from "@/worker/taches/tri-mails";
+import { creerTacheTriMails, MESSAGE_IA_INJOIGNABLE } from "@/worker/taches/tri-mails";
 
 let n = 0;
 async function creerMail(o: { expediteur?: string; texte?: string; pieces?: number } = {}) {
@@ -55,11 +55,52 @@ test("mail écarté (règle) : aucun téléversement, contenu conservé", async 
   expect(p!.contenu?.toString()).toBe("abc");
 });
 
-test("IA en panne : les mails restent a_classer", async () => {
+test("IA en panne : mails IA restent a_classer, l'exécution échoue avec le message fixe", async () => {
   const id = await creerMail({ texte: "[panne]", pieces: 1 });
-  await lancer();
-  expect((await statutDe(id)).statut).toBe("a_classer");
+  await expect(lancer()).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);
+  expect(await statutDe(id)).toMatchObject({ statut: "a_classer", essaisTri: 1 });
   expect(await db.select().from(televersement)).toHaveLength(0);
+});
+
+test("IA qui expire toujours : les mails décidables par règle derrière sont tranchés, le mail fautif finit a_verifier au 3e essai", async () => {
+  await db.insert(regleTri).values({ type: "domaine", valeur: "pub.exemple.test", decision: "ecarte" });
+  const fautif = await creerMail({ texte: "[panne]" });
+  const autreIa = await creerMail({ texte: "tout va bien" });
+  const parRegle = await creerMail({ expediteur: "x@pub.exemple.test" });
+  await expect(lancer()).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);
+  expect(await statutDe(parRegle)).toMatchObject({ statut: "ecarte", statutPar: "regle" });
+  expect((await statutDe(autreIa)).statut).toBe("a_classer");
+  await expect(lancer()).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);
+  await expect(lancer()).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);
+  expect(await statutDe(fautif)).toMatchObject({ statut: "a_verifier", statutPar: null, essaisTri: 3 });
+  await lancer(); // le fautif ne bloque plus : l'IA traite le suivant
+  expect(await statutDe(autreIa)).toMatchObject({ statut: "foyer", statutPar: "ia" });
+});
+
+test("mail empoisonné en tête de file : les suivants sont tranchés, lui finit a_verifier au 3e passage", async () => {
+  const ia: ClientIa = {
+    ...clientIaFactice,
+    async discuterJson(p) {
+      if (p.utilisateur.includes("[poison]")) throw new Error("boum");
+      return clientIaFactice.discuterJson(p);
+    },
+  };
+  const poison = await creerMail({ texte: "[poison]" });
+  const suivant = await creerMail();
+  await lancer(ia);
+  expect(await statutDe(suivant)).toMatchObject({ statut: "foyer" });
+  expect(await statutDe(poison)).toMatchObject({ statut: "a_classer", essaisTri: 1 });
+  await lancer(ia);
+  await lancer(ia);
+  expect(await statutDe(poison)).toMatchObject({ statut: "a_verifier", statutPar: null, essaisTri: 3 });
+});
+
+test("signal déclenché : aucun mail n'est traité", async () => {
+  const id = await creerMail();
+  const c = new AbortController();
+  c.abort();
+  await creerTacheTriMails({ ia: () => clientIaFactice }).executer({ signal: c.signal });
+  expect((await statutDe(id)).statut).toBe("a_classer");
 });
 
 test("réponse IA invalide : à vérifier, pièces intactes", async () => {

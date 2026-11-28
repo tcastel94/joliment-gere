@@ -39,6 +39,7 @@ test("seuil de confiance : 0,85", () => expect(SEUIL_CONFIANCE_TRI).toBe(0.85));
 test("adresseNue extrait et passe en minuscules", () => {
   expect(adresseNue("Jeff <Jeff@Exemple.TEST>")).toBe("jeff@exemple.test");
   expect(adresseNue(" a@b.test ")).toBe("a@b.test");
+  expect(adresseNue("Jean Dupont Jean@Exemple.test")).toBe("jean@exemple.test");
 });
 
 test("règle domaine « ecarte » gagne sans appel à l'IA, sous-domaine compris", async () => {
@@ -84,4 +85,14 @@ test("l'IA ne reçoit que les 300 premiers mots", async () => {
 test("réponse invalide → à vérifier ; IA indisponible → l'erreur remonte", async () => {
   expect(await classerMail(mailType(), [], fauxIa(new ErreurIaReponseInvalide()), null)).toEqual({ statut: "a_verifier", par: "ia" });
   await expect(classerMail(mailType(), [], fauxIa(new ErreurIaIndisponible()), null)).rejects.toBeInstanceOf(ErreurIaIndisponible);
+});
+
+test("confiance exactement 0,85 : accepté", async () => {
+  expect(await classerMail(mailType(), [], fauxIa({ categorie: "foyer", confiance: 0.85 }), null)).toEqual({ statut: "foyer", par: "ia" });
+});
+
+test("expéditeur vide : ni règle ni plantage, l'IA décide", async () => {
+  const ia = fauxIa({ categorie: "publicite", confiance: 0.9 });
+  expect(await classerMail(mailType(""), [regle("domaine", "exemple.test", "foyer")], ia, "foyer@exemple.test")).toEqual({ statut: "ecarte", par: "ia" });
+  expect(ia.appels).toHaveLength(1);
 });

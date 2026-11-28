@@ -30,6 +30,8 @@ export const mail = pgTable("mail", {
   statut: text("statut", { enum: STATUTS_MAIL }).notNull().default("a_classer"),
   statutPar: text("statut_par", { enum: AUTEURS_STATUT_MAIL }),
   erreur: text("erreur"),
+  /** Essais de tri automatique échoués (3 → « à vérifier »). */
+  essaisTri: integer("essais_tri").notNull().default(0),
   indexeAt: timestamp("indexe_at", { withTimezone: true }),
   creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
   majAt: timestamp("maj_at", { withTimezone: true }).notNull().defaultNow(),
