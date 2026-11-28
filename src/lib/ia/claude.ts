@@ -41,6 +41,7 @@ export class ErreurClaudeFacturee extends Error {
     readonly sortie: number,
   ) {
     super(message);
+    this.name = "ErreurClaudeFacturee";
   }
 }
 /** Claude a refusé de répondre (stop_reason « refusal »). */

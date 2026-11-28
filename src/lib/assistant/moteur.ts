@@ -27,7 +27,8 @@ import {
 import { ErreurIaIndisponible, ErreurIaReponseInvalide, obtenirClientIa, type ClientIa } from "@/lib/ia/ollama";
 import { reserverIaPourQuestion } from "@/lib/ia/priorite";
 import { rechercher, type FragmentTrouve, type SourceFragment } from "@/lib/index/recherche";
-import { chiffresNonJustifies } from "./garde-chiffres";
+import { resumerErreur } from "@/worker/resume-erreur";
+import { chiffresNonJustifies, numerosCites } from "./garde-chiffres";
 import { ajouterConsommation, consommationDuMois, moisParis, plafondMensuel, SEUIL_ALERTE } from "./consommation";
 
 /** Fragments donnés à Ollama (petite fenêtre de contexte) et à Claude (recherche élargie). */
@@ -89,12 +90,12 @@ function promptUtilisateur(texte: string, fragments: FragmentTrouve[]): string {
 
 /**
  * Numéros cités par une réponse jugée fiable, ou null : statut « reponse », texte non vide, au moins une citation,
- * toutes entre 1 et n (dans « citations » comme dans le texte), et aucun chiffre absent des extraits cités.
+ * toutes entre 1 et n (dans « citations » comme dans les marqueurs du texte, « [1] », « [1, 2] », « [1-3] »), et
+ * aucun chiffre absent (par valeur) des extraits cités.
  */
 function citationsFiables(r: ReponseIa, fragments: FragmentTrouve[]): number[] | null {
   if (r.statut !== "reponse" || r.reponse.trim() === "") return null;
-  const dansTexte = [...r.reponse.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]));
-  const numeros = [...new Set([...r.citations, ...dansTexte])].sort((a, b) => a - b);
+  const numeros = [...new Set([...r.citations, ...numerosCites(r.reponse)])].sort((a, b) => a - b);
   if (r.citations.length === 0 || numeros.some((x) => !Number.isInteger(x) || x < 1 || x > fragments.length)) return null;
   const cites = numeros.map((x) => texteExtrait(fragments[x - 1]!));
   return chiffresNonJustifies(r.reponse, cites).length === 0 ? numeros : null;
@@ -111,6 +112,18 @@ const sourcesEnregistrees = (numeros: number[], fragments: FragmentTrouve[]): So
     const f = fragments[x - 1]!;
     return { fragmentId: f.fragmentId, type: f.source.type, id: f.source.id };
   });
+
+/**
+ * Libère l'IA sans jamais masquer le résultat ni l'erreur en cours : en cas d'échec, la réservation expire seule
+ * (120 s) et seul un résumé sans données est journalisé.
+ */
+async function libererSansMasquer(liberer: () => Promise<void>): Promise<void> {
+  try {
+    await liberer();
+  } catch (e) {
+    console.error(`[assistant] libération de l'IA impossible : ${resumerErreur(e)}`);
+  }
+}
 
 const estErreurIa = (e: unknown) => e instanceof ErreurIaIndisponible || e instanceof ErreurIaReponseInvalide;
 
@@ -130,6 +143,8 @@ async function secoursClaude(p: {
   client: ClientClaude;
   ia: ClientIa;
   auto: boolean;
+  /** Libère la réservation de l'IA locale (idempotent) : appelé après la recherche, avant l'appel distant. */
+  libererIa: () => Promise<void>;
 }): Promise<ResultatQuestion> {
   const { questionId } = p;
   // Recherche élargie, uniquement des fragments pertinents (jamais de réponse « de mémoire »).
@@ -141,6 +156,8 @@ async function secoursClaude(p: {
     await majQuestion(questionId, { etat: "erreur" });
     return { type: "indisponible", questionId, raison: "ollama_indisponible" };
   }
+  // La carte graphique n'a plus rien à faire : le travail de fond peut reprendre pendant l'appel distant.
+  await libererSansMasquer(p.libererIa);
   if (trouves.length === 0) {
     await majQuestion(questionId, { etat: "rien_trouve", repondueAt: new Date() });
     return { type: "rien_trouve", questionId };
@@ -210,7 +227,13 @@ async function secoursClaude(p: {
 type Deps = { ia: ClientIa; claude: () => Promise<ClientClaude | null> };
 
 /** Réponse locale (Ollama), puis secours Claude seulement si l'utilisateur l'a autorisé d'avance. */
-async function repondre(questionId: string, utilisateurId: string, texte: string, deps: Deps): Promise<{ resultat: ResultatQuestion; fragments: number }> {
+async function repondre(
+  questionId: string,
+  utilisateurId: string,
+  texte: string,
+  deps: Deps,
+  libererIa: () => Promise<void>,
+): Promise<{ resultat: ResultatQuestion; fragments: number }> {
   let trouves: FragmentTrouve[];
   try {
     trouves = (await rechercher(texte, { limite: FRAGMENTS_OLLAMA, ia: deps.ia })).filter((f) => f.pertinent);
@@ -262,7 +285,7 @@ async function repondre(questionId: string, utilisateurId: string, texte: string
   }
   const [u] = await db.select({ auto: utilisateur.secoursClaudeAuto }).from(utilisateur).where(eq(utilisateur.id, utilisateurId));
   if (u?.auto) {
-    return { resultat: await secoursClaude({ questionId, utilisateurId, texte, client, ia: deps.ia, auto: true }), fragments: trouves.length };
+    return { resultat: await secoursClaude({ questionId, utilisateurId, texte, client, ia: deps.ia, auto: true, libererIa }), fragments: trouves.length };
   }
   await majQuestion(questionId, { etat: "secours_propose" });
   return { resultat: { type: "secours_propose", questionId, raison }, fragments: trouves.length };
@@ -276,24 +299,29 @@ export async function poserQuestion(utilisateurId: string, texte: string, deps: 
   let issue: { resultat: ResultatQuestion; fragments: number } | undefined;
   const liberer = await reserverIaPourQuestion();
   try {
-    issue = await repondre(questionId, utilisateurId, texteQ, deps);
+    issue = await repondre(questionId, utilisateurId, texteQ, deps, liberer);
     return issue.resultat;
   } finally {
-    await liberer();
+    // Ni la libération ni l'audit ne masquent le résultat ou l'erreur d'origine ; l'audit est toujours tenté.
+    await libererSansMasquer(liberer);
     // Chaque question est tracée, même interrompue par une erreur inattendue (la ligne reste alors « erreur »).
     const r = issue?.resultat;
-    await journaliser({
-      utilisateurId,
-      action: "assistant.question",
-      cible: questionId,
-      details: {
-        questionId,
-        resultat: r?.type ?? "erreur",
-        modele: r?.type === "reponse" ? r.modele : null,
-        externe: r?.type === "reponse" ? r.externe : false,
-        fragments: issue?.fragments ?? 0,
-      },
-    });
+    try {
+      await journaliser({
+        utilisateurId,
+        action: "assistant.question",
+        cible: questionId,
+        details: {
+          questionId,
+          resultat: r?.type ?? "erreur",
+          modele: r?.type === "reponse" ? r.modele : null,
+          externe: r?.type === "reponse" ? r.externe : false,
+          fragments: issue?.fragments ?? 0,
+        },
+      });
+    } catch (e) {
+      console.error(`[assistant] audit de la question impossible : ${resumerErreur(e)}`);
+    }
   }
 }
 
@@ -315,9 +343,17 @@ export async function demanderAClaude(
   if (!client) return { type: "indisponible", questionId, raison: "claude_indisponible" };
   const liberer = await reserverIaPourQuestion();
   try {
-    return await secoursClaude({ questionId, utilisateurId, texte: q.texte, client, ia: deps.ia ?? obtenirClientIa(), auto: false });
+    return await secoursClaude({
+      questionId,
+      utilisateurId,
+      texte: q.texte,
+      client,
+      ia: deps.ia ?? obtenirClientIa(),
+      auto: false,
+      libererIa: liberer,
+    });
   } finally {
-    await liberer();
+    await libererSansMasquer(liberer);
   }
 }
 

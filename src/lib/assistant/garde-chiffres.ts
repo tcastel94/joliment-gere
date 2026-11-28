@@ -1,39 +1,138 @@
-// Garde des chiffres de l'assistant : l'IA ne calcule jamais un chiffre affiché. Chaque nombre d'une réponse (montant,
-// date, entier d'au moins deux chiffres) doit figurer dans au moins un des fragments que la réponse cite ; sinon il est
-// renvoyé comme « non justifié » et la réponse est écartée (pas de réponse fiable). Comparaison sur les seuls chiffres
-// (espaces, points, virgules et barres retirés) : « 1 234,56 » est trouvé dans « 1234,56 ».
+// Garde des chiffres de l'assistant : l'IA ne calcule jamais un chiffre affiché. Chaque nombre d'une réponse doit
+// figurer, avec la même VALEUR, dans au moins un des fragments que la réponse cite ; sinon il est renvoyé comme
+// « non justifié » et la réponse est écartée (pas de réponse fiable).
+// Comparaison par valeur typée, jamais par morceaux de chiffres (« 20 € » n'est pas justifié par « 84,20 € ») :
+// - montant (décimale « , » ou « . », ou suivi de €/EUR/euros ; milliers séparés par espace, espace insécable ou
+//   point) : valeur décimale exacte (« 84,2 € » ≡ « 84,20 » ≡ « 84.20 ») ;
+// - pourcentage (« 3,5 % ») : valeur décimale ;
+// - date : (année, mois, jour), écrite « 12/03/2026 », « 12-03-2026 », « 2026-03-12 », « 12 mars 2026 », « 1er avril
+//   2026 » ; aussi « 12 mars » (jour, mois) et « mars 2026 » (mois, année) ;
+// - année seule (1900 à 2100) : acceptée seulement si elle figure comme année dans un fragment cité ;
+// - autre entier (référence, nombre de factures…) : chaîne de chiffres sans zéros de tête, chiffres isolés compris.
+// Les marqueurs de citation (« [1] », « [1, 2] », « [1-3] ») ne sont pas des chiffres affirmés.
+
+const MOIS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
+/** Noms de mois avec ou sans accents (février/fevrier, août/aout, décembre/decembre). */
+const MOTIF_MOIS = "janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre";
+
+/** Marqueur de citation : un ou plusieurs numéros ou plages entre crochets. */
+const MOTIF_CITATION = /\[\s*\d+(?:\s*[-–]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–]\s*\d+)?)*\s*\]/g;
 
 /**
- * Un nombre tel qu'écrit : date jj/mm/aaaa, nombre avec séparateurs de milliers (espace, espace insécable, point),
- * ou nombre simple avec décimales facultatives. L'ordre des alternatives compte (la date d'abord).
+ * Jetons reconnus, dans l'ordre de priorité (à une même position, la première alternative qui convient l'emporte).
+ * Les bornes (?<![\p{L}\d]) et (?![\p{L}\d]) évitent de prendre un morceau de mot ou de nombre.
  */
-const MOTIF_NOMBRE = /\d{1,2}\/\d{1,2}\/\d{2,4}|\d{1,3}(?:[   .]\d{3})+(?:,\d+)?|\d+(?:[,.]\d+)?/g;
-/** Numéro de citation « [n] » : ce n'est pas un chiffre affirmé. */
-const MOTIF_CITATION = /\[\d+\]/g;
+const MOTIF_JETON = new RegExp(
+  [
+    // Date ISO aaaa-mm-jj.
+    String.raw`(?<iso>(?<![\p{L}\d])(?<isoA>\d{4})-(?<isoM>\d{1,2})-(?<isoJ>\d{1,2})(?![\p{L}\d]))`,
+    // Date jj/mm/aaaa, jj-mm-aaaa, jj.mm.aaaa (année sur 2 ou 4 chiffres).
+    String.raw`(?<num>(?<![\p{L}\d])(?<numJ>\d{1,2})(?<sep>[/.-])(?<numM>\d{1,2})\k<sep>(?<numA>\d{4}|\d{2})(?![\p{L}\d]))`,
+    // Date en lettres « 12 mars 2026 », « 1er avril », année facultative.
+    String.raw`(?<ecrite>(?<![\p{L}\d])(?<ecJ>\d{1,2})(?:er)?\s+(?<ecM>${MOTIF_MOIS})(?:\s+(?<ecA>\d{4}))?(?![\p{L}\d]))`,
+    // Mois et année « mars 2026 ».
+    String.raw`(?<moisAnnee>(?<![\p{L}\d])(?<maM>${MOTIF_MOIS})\s+(?<maA>\d{4})(?![\p{L}\d]))`,
+    // Nombre : milliers groupés par 3, ou suite de chiffres ; décimales « ,x » ou « .xx » ; unité facultative.
+    String.raw`(?<nombre>(?<![\p{L}\d])(?<valeur>(?<entier>\d{1,3}(?:[   .]\d{3})+(?!\d)|\d+)(?:,(?<decV>\d+)|\.(?<decP>\d{1,2})(?!\d))?)(?:\s*(?<unite>%|€|EUR(?![\p{L}])|euros?(?![\p{L}])))?)`,
+  ].join("|"),
+  "giu",
+);
 
-const chiffresSeuls = (s: string) => s.replace(/\D/g, "");
+type Jeton = { ecrit: string; cle: string; cles: string[] };
 
-/** Formes normalisées acceptées dans un fragment : chaque nombre écrit, et chaque suite de chiffres isolée. */
-function formesDuFragment(texte: string): Set<string> {
-  const formes = new Set<string>();
-  for (const m of texte.matchAll(MOTIF_NOMBRE)) formes.add(chiffresSeuls(m[0]));
-  // Suites brutes : « 12 mars 2026 » dans une réponse est justifié par « 12/03/2026 » (12 et 2026 y figurent).
-  for (const m of texte.matchAll(/\d+/g)) formes.add(m[0]);
-  return formes;
+const sansAccents = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const numeroMois = (nom: string) => MOIS.indexOf(sansAccents(nom)) + 1;
+const deux = (n: number) => String(n).padStart(2, "0");
+const sansZerosDeTete = (s: string) => s.replace(/^0+(?=\d)/, "");
+const estAnnee = (s: string) => /^\d{4}$/.test(s) && Number(s) >= 1900 && Number(s) <= 2100;
+
+/** Valeur décimale exacte normalisée : « 1 234,50 » → « 1234.5 », « 84,00 » → « 84 ». */
+function valeurDecimale(entier: string, decimales = ""): string {
+  const e = sansZerosDeTete(entier.replace(/\D/g, ""));
+  const d = decimales.replace(/0+$/, "");
+  return d ? `${e}.${d}` : e;
 }
 
-/** Nombres de `reponse` absents de tous les `fragmentsCites`, tels qu'écrits dans la réponse, sans doublon. */
-export function chiffresNonJustifies(reponse: string, fragmentsCites: string[]): string[] {
-  const formes = new Set<string>();
-  for (const f of fragmentsCites) for (const x of formesDuFragment(f)) formes.add(x);
+/** Clés d'une date complète : elle justifie aussi « 12 mars », « mars 2026 » et l'année seule. */
+function clesDate(a: number, m: number, j: number): string[] {
+  return [`D:${a}-${deux(m)}-${deux(j)}`, `J:${deux(m)}-${deux(j)}`, `M:${a}-${deux(m)}`, `A:${a}`];
+}
 
-  const absents: string[] = [];
-  for (const m of reponse.replace(MOTIF_CITATION, " ").matchAll(MOTIF_NOMBRE)) {
-    const ecrit = m[0];
-    const chiffres = chiffresSeuls(ecrit);
-    // Un chiffre isolé (« 3 factures ») n'est pas vérifié ; un décimal ou une date l'est toujours.
-    if (chiffres.length < 2 && /^\d+$/.test(ecrit)) continue;
-    if (!formes.has(chiffres) && !absents.includes(ecrit)) absents.push(ecrit);
+/**
+ * Découpe un texte en jetons typés. `cle` = clé que doit trouver un nombre de la RÉPONSE ; `cles` = clés qu'un
+ * nombre d'un FRAGMENT met à disposition (un entier « 84 » justifie aussi « 84 € » : même valeur).
+ */
+function jetons(texte: string): Jeton[] {
+  const resultat: Jeton[] = [];
+  for (const m of texte.replace(MOTIF_CITATION, " ").matchAll(MOTIF_JETON)) {
+    const g = m.groups!;
+    const ecrit = m[0].trim();
+    if (g.iso || g.num) {
+      const a = Number(g.iso ? g.isoA : g.numA!.length === 2 ? `20${g.numA}` : g.numA);
+      const mo = Number(g.iso ? g.isoM : g.numM);
+      const j = Number(g.iso ? g.isoJ : g.numJ);
+      if (mo >= 1 && mo <= 12 && j >= 1 && j <= 31) {
+        const cles = clesDate(a, mo, j);
+        resultat.push({ ecrit, cle: cles[0]!, cles });
+        continue;
+      }
+      // Date impossible (ex. 45/13/2026) : on la vérifie comme une suite de chiffres.
+      const cle = `I:${sansZerosDeTete(ecrit.replace(/\D/g, ""))}`;
+      resultat.push({ ecrit, cle, cles: [cle] });
+    } else if (g.ecrite) {
+      const mo = numeroMois(g.ecM!);
+      const j = Number(g.ecJ);
+      if (g.ecA) {
+        const cles = clesDate(Number(g.ecA), mo, j);
+        resultat.push({ ecrit, cle: cles[0]!, cles });
+      } else {
+        const cle = `J:${deux(mo)}-${deux(j)}`;
+        resultat.push({ ecrit, cle, cles: [cle] });
+      }
+    } else if (g.moisAnnee) {
+      const cle = `M:${g.maA}-${deux(numeroMois(g.maM!))}`;
+      resultat.push({ ecrit, cle, cles: [cle, `A:${g.maA}`] });
+    } else if (g.nombre) {
+      // Le nombre rendu est celui écrit, sans son unité (« 168,40 € » → « 168,40 »).
+      const decimales = g.decV ?? g.decP;
+      const chiffres = g.valeur!;
+      const v = valeurDecimale(g.entier!, decimales);
+      if (g.unite === "%") {
+        resultat.push({ ecrit: chiffres, cle: `P:${v}`, cles: [`P:${v}`] });
+      } else if (decimales !== undefined || g.unite) {
+        // Montant ; un montant rond justifie aussi l'entier de même valeur (« 84,00 € » → « 84 »).
+        resultat.push({ ecrit: chiffres, cle: `E:${v}`, cles: v.includes(".") ? [`E:${v}`] : [`E:${v}`, `I:${v}`] });
+      } else {
+        const brut = g.entier!;
+        const cles = [`I:${v}`, `E:${v}`];
+        if (estAnnee(brut)) cles.push(`A:${brut}`);
+        resultat.push({ ecrit: chiffres, cle: estAnnee(brut) ? `A:${brut}` : `I:${v}`, cles });
+      }
+    }
   }
+  return resultat;
+}
+
+/** Numéros cités dans le texte, toutes formes de marqueurs (« [1] », « [1, 2] », « [1-3] »), triés, sans doublon. */
+export function numerosCites(texte: string): number[] {
+  const numeros = new Set<number>();
+  for (const marqueur of texte.matchAll(MOTIF_CITATION)) {
+    for (const partie of marqueur[0].slice(1, -1).split(/[,;]/)) {
+      const [a, b] = partie.split(/[-–]/).map((x) => Number(x.trim()));
+      if (b === undefined) numeros.add(a!);
+      // Plage inversée ou démesurée (> 50 numéros) : seules les bornes, qui seront jugées hors de 1..n.
+      else if (b < a! || b - a! > 50) [a!, b].forEach((x) => numeros.add(x));
+      else for (let x = a!; x <= b; x++) numeros.add(x);
+    }
+  }
+  return [...numeros].sort((x, y) => x - y);
+}
+
+/** Nombres de `reponse` absents (par valeur) de tous les `fragmentsCites`, tels qu'écrits dans la réponse, sans doublon. */
+export function chiffresNonJustifies(reponse: string, fragmentsCites: string[]): string[] {
+  const disponibles = new Set<string>();
+  for (const f of fragmentsCites) for (const j of jetons(f)) for (const c of j.cles) disponibles.add(c);
+  const absents: string[] = [];
+  for (const j of jetons(reponse)) if (!disponibles.has(j.cle) && !absents.includes(j.ecrit)) absents.push(j.ecrit);
   return absents;
 }

@@ -21,8 +21,13 @@ let jeff: string;
 let morgane: string;
 
 /** Faux Claude : compte ses appels et renvoie la réponse donnée (par défaut, une réponse citant [1]). */
+/** Réservations de l'IA locale observées pendant chaque appel à Claude (doit rester vide : appel distant). */
+let reservationsPendantClaude: number[] = [];
 function fauxClaude(reponse: ReponseIa = { statut: "reponse", reponse: "D'après l'extrait [1], 84,20 €.", citations: [1] }) {
-  const repondre = vi.fn<ClientClaude["repondre"]>(async () => ({ reponse, entree: 1000, sortie: 100 }));
+  const repondre = vi.fn<ClientClaude["repondre"]>(async () => {
+    reservationsPendantClaude.push((await db.select().from(occupationIa)).length);
+    return { reponse, entree: 1000, sortie: 100 };
+  });
   const client: ClientClaude = { modele: "claude-test", repondre };
   return { client, repondre, deps: { claude: async () => client } };
 }
@@ -59,6 +64,7 @@ async function ligneQuestion(id: string) {
 }
 
 beforeEach(async () => {
+  reservationsPendantClaude = [];
   await db.delete(question);
   await db.delete(fragment);
   await db.delete(document);
@@ -131,6 +137,23 @@ test("réponse sans citation → secours_propose", async () => {
   expect(await poserQuestion(jeff, "facture EDF mars", { ia, ...fauxClaude().deps })).toMatchObject({ type: "secours_propose" });
 });
 
+test("un marqueur [3] dans le texte avec 2 fragments → pas de réponse fiable, même si « citations » est correct", async () => {
+  await ajouterFragments(["facture EDF de mars", "facture EDF d'avril"]);
+  const ia = iaQuiRepond({ statut: "reponse", reponse: "Voir [1, 3].", citations: [1] });
+  expect(await poserQuestion(jeff, "facture EDF", { ia, ...fauxClaude().deps })).toMatchObject({
+    type: "secours_propose",
+    raison: "pas_de_reponse_fiable",
+  });
+});
+
+test("marqueurs groupés [1, 2] dans les bornes → réponse avec les deux sources", async () => {
+  await ajouterFragments(["facture EDF de mars", "facture EDF d'avril"]);
+  const ia = iaQuiRepond({ statut: "reponse", reponse: "Deux factures selon [1, 2].", citations: [1] });
+  const r = await poserQuestion(jeff, "facture EDF", { ia, ...fauxClaude().deps });
+  expect(r.type).toBe("reponse");
+  if (r.type === "reponse") expect(r.sources.map((x) => x.numero)).toEqual([1, 2]);
+});
+
 test("réponse avec un chiffre inventé → secours_propose", async () => {
   await ajouterFragments(["Facture EDF de mars : 84,20 €", "Facture EDF d'avril : 84,20 €"]);
   const c = fauxClaude();
@@ -175,6 +198,8 @@ test("après accord → 1 appel, envoi_externe = true, consommation augmentée ;
   expect(q).toMatchObject({ etat: "repondue", envoiExterne: true, modele: "claude-test", coutMicrodollars: 6000 });
   const apres = await etatConsommation();
   expect(apres.coutMicrodollars - avant.coutMicrodollars).toBe(6000);
+  // La carte graphique est libérée avant l'appel distant.
+  expect(reservationsPendantClaude).toEqual([0]);
   await expect(demanderAClaude(r.questionId, jeff, { ...c.deps, ia: clientIaFactice })).rejects.toBeInstanceOf(ErreurAssistant);
   expect(c.repondre).toHaveBeenCalledTimes(1);
 });
@@ -211,6 +236,7 @@ test("secours_claude_auto = true → appel direct", async () => {
   const r = await poserQuestion(jeff, "facture EDF mars", { ia: iaEnPanne, ...c.deps });
   expect(r).toMatchObject({ type: "reponse", externe: true });
   expect(c.repondre).toHaveBeenCalledTimes(1);
+  expect(reservationsPendantClaude).toEqual([0]);
 });
 
 test("Claude non configuré → indisponible, jamais un secours impossible", async () => {
