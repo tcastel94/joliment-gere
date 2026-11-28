@@ -83,3 +83,38 @@ test("un nombre n'est justifié que par un fragment cité : la liste vide n'en j
 test("chaque nombre non justifié n'apparaît qu'une fois", () => {
   expect(chiffresNonJustifies("99,00 puis encore 99,00.", ["x"])).toEqual(["99,00"]);
 });
+
+test("références collées à des lettres : le mot entier est comparé exactement", () => {
+  expect(chiffresNonJustifies("Facture FA12346.", ["Facture FA12345"])).toEqual(["FA12346"]);
+  expect(chiffresNonJustifies("Facture FA12345.", ["facture fa12345 du mois"])).toEqual([]);
+  expect(chiffresNonJustifies("Appartement F2.", ["Appartement F3"])).toEqual(["F2"]);
+  expect(chiffresNonJustifies("Appartement F2.", ["Appartement F2"])).toEqual([]);
+  expect(chiffresNonJustifies("Rendez-vous à 12h30.", ["rendez-vous à 12h45"])).toEqual(["12h30"]);
+});
+
+test("IBAN : forme collée et forme espacée sont vérifiées", () => {
+  const iban = "IBAN FR76 3000 6000 0112 3456 7890 189";
+  expect(chiffresNonJustifies("Votre IBAN : FR76 3000 6000 0112 3456 7890 189.", [iban])).toEqual([]);
+  expect(chiffresNonJustifies("Votre IBAN : FR76 3000 6000 0112 3456 7890 188.", [iban])).toEqual(["188"]);
+  expect(chiffresNonJustifies("Votre IBAN : FR77 3000 6000 0112 3456 7890 189.", [iban])).toEqual(["FR77"]);
+  const colle = "IBAN FR7630006000011234567890189";
+  expect(chiffresNonJustifies("IBAN FR7630006000011234567890189.", [colle])).toEqual([]);
+  expect(chiffresNonJustifies("IBAN FR7630006000011234567890188.", [colle])).toEqual(["FR7630006000011234567890188"]);
+});
+
+test("le signe d'un montant compte", () => {
+  expect(chiffresNonJustifies("Solde : -84,20 €.", ["solde 84,20 €"])).toEqual(["-84,20"]);
+  expect(chiffresNonJustifies("Solde : −84,20 €.", ["solde 84,20 €"])).toEqual(["−84,20"]);
+  expect(chiffresNonJustifies("Solde : 84,20 €.", ["solde -84,20 €"])).toEqual(["84,20"]);
+  expect(chiffresNonJustifies("Solde : -84,20 €.", ["solde − 84,20 €"])).toEqual([]);
+  // Un tiret entre deux nombres reste une plage, pas un signe.
+  expect(chiffresNonJustifies("Pages 10-12.", ["pages 10 à 12"])).toEqual([]);
+});
+
+test("multiplicateur k€ / k EUR", () => {
+  expect(chiffresNonJustifies("Budget 85 k€.", ["budget de 85 000 €"])).toEqual([]);
+  expect(chiffresNonJustifies("Budget 85 000 €.", ["budget de 85k€"])).toEqual([]);
+  expect(chiffresNonJustifies("Budget 1,5 k EUR.", ["budget de 1 500 euros"])).toEqual([]);
+  expect(chiffresNonJustifies("Budget 85 €.", ["budget de 85 k€"])).toEqual(["85"]);
+  expect(chiffresNonJustifies("Budget 85 k€.", ["budget de 85 €"])).toEqual(["85"]);
+});

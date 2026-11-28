@@ -8,7 +8,10 @@
 // - date : (année, mois, jour), écrite « 12/03/2026 », « 12-03-2026 », « 2026-03-12 », « 12 mars 2026 », « 1er avril
 //   2026 » ; aussi « 12 mars » (jour, mois) et « mars 2026 » (mois, année) ;
 // - année seule (1900 à 2100) : acceptée seulement si elle figure comme année dans un fragment cité ;
-// - autre entier (référence, nombre de factures…) : chaîne de chiffres sans zéros de tête, chiffres isolés compris.
+// - autre entier (nombre de factures, groupe d'un IBAN espacé…) : chiffres sans zéros de tête, chiffres isolés compris ;
+// - mot mêlant lettres et chiffres (« FA12345 », « F2 », IBAN collé, « 12h30 ») : le mot entier, comparé exactement
+//   (casse ignorée) ; un fragment « FA12345 » ne justifie donc pas « 12345 » seul (choix strict) ;
+// - signe d'un montant conservé (« -84,20 € » ≠ « 84,20 € ») ; « 85 k€ » ≡ « 85 000 € ».
 // Les marqueurs de citation (« [1] », « [1, 2] », « [1-3] ») ne sont pas des chiffres affirmés.
 
 const MOIS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
@@ -32,8 +35,11 @@ const MOTIF_JETON = new RegExp(
     String.raw`(?<ecrite>(?<![\p{L}\d])(?<ecJ>\d{1,2})(?:er)?\s+(?<ecM>${MOTIF_MOIS})(?:\s+(?<ecA>\d{4}))?(?![\p{L}\d]))`,
     // Mois et année « mars 2026 ».
     String.raw`(?<moisAnnee>(?<![\p{L}\d])(?<maM>${MOTIF_MOIS})\s+(?<maA>\d{4})(?![\p{L}\d]))`,
-    // Nombre : milliers groupés par 3, ou suite de chiffres ; décimales « ,x » ou « .xx » ; unité facultative.
-    String.raw`(?<nombre>(?<![\p{L}\d])(?<valeur>(?<entier>\d{1,3}(?:[   .]\d{3})+(?!\d)|\d+)(?:,(?<decV>\d+)|\.(?<decP>\d{1,2})(?!\d))?)(?:\s*(?<unite>%|€|EUR(?![\p{L}])|euros?(?![\p{L}])))?)`,
+    // Nombre : signe facultatif, milliers groupés par 3 ou suite de chiffres, décimales « ,x » ou « .xx », puis unité
+    // (%, €, EUR, euros, avec « k » = milliers) ; sans unité, il ne doit pas être collé à une lettre (sinon : alnum).
+    String.raw`(?<nombre>(?<![\p{L}\d])(?<valeur>(?<signe>[-−]\s?)?(?<entier>\d{1,3}(?:[   .]\d{3})+(?!\d)|\d+)(?:,(?<decV>\d+)|\.(?<decP>\d{1,2})(?!\d))?)(?:\s*(?<unite>%|(?<kilo>k\s*)?(?:€|EUR(?![\p{L}])|euros?(?![\p{L}])))|(?![\p{L}\d])))`,
+    // Mot mêlant lettres et chiffres (référence « FA12345 », « F2 », IBAN collé, « 12h30 ») : comparé tel quel.
+    String.raw`(?<alnum>(?<![\p{L}\d])[\p{L}\d]*(?:\p{L}\d|\d\p{L})[\p{L}\d]*)`,
   ].join("|"),
   "giu",
 );
@@ -51,6 +57,13 @@ function valeurDecimale(entier: string, decimales = ""): string {
   const e = sansZerosDeTete(entier.replace(/\D/g, ""));
   const d = decimales.replace(/0+$/, "");
   return d ? `${e}.${d}` : e;
+}
+
+/** Valeur décimale normalisée multipliée par 1 000 (« 1.5 » → « 1500 »), sans flottant. */
+function foisMille(v: string): string {
+  const [e, d = ""] = v.split(".");
+  const dec = d.padEnd(3, "0");
+  return valeurDecimale(`${e}${dec.slice(0, 3)}`, dec.slice(3));
 }
 
 /** Clés d'une date complète : elle justifie aussi « 12 mars », « mars 2026 » et l'année seule. */
@@ -96,7 +109,9 @@ function jetons(texte: string): Jeton[] {
       // Le nombre rendu est celui écrit, sans son unité (« 168,40 € » → « 168,40 »).
       const decimales = g.decV ?? g.decP;
       const chiffres = g.valeur!;
-      const v = valeurDecimale(g.entier!, decimales);
+      const absolue = g.kilo !== undefined ? foisMille(valeurDecimale(g.entier!, decimales)) : valeurDecimale(g.entier!, decimales);
+      // Le signe ne compte que pour un montant ou un pourcentage (« -84,20 € » ≠ « 84,20 € ») ; « 0 » n'a pas de signe.
+      const v = g.signe && absolue !== "0" && (decimales !== undefined || g.unite) ? `-${absolue}` : absolue;
       if (g.unite === "%") {
         resultat.push({ ecrit: chiffres, cle: `P:${v}`, cles: [`P:${v}`] });
       } else if (decimales !== undefined || g.unite) {
@@ -104,10 +119,15 @@ function jetons(texte: string): Jeton[] {
         resultat.push({ ecrit: chiffres, cle: `E:${v}`, cles: v.includes(".") ? [`E:${v}`] : [`E:${v}`, `I:${v}`] });
       } else {
         const brut = g.entier!;
+        const v = absolue;
         const cles = [`I:${v}`, `E:${v}`];
         if (estAnnee(brut)) cles.push(`A:${brut}`);
         resultat.push({ ecrit: chiffres, cle: estAnnee(brut) ? `A:${brut}` : `I:${v}`, cles });
       }
+    } else if (g.alnum) {
+      // Référence alphanumérique : clé exacte (casse ignorée) ; un seul chiffre différent la rend non justifiée.
+      const cle = `R:${g.alnum.toUpperCase()}`;
+      resultat.push({ ecrit, cle, cles: [cle] });
     }
   }
   return resultat;
