@@ -1,27 +1,98 @@
-/* Styles globaux : Tailwind, couleurs de base (thème clair/sombre) et accent #4A9EFF. */
+/*
+ * Styles globaux : Tailwind, jetons de couleur clair/sombre et accent #4A9EFF.
+ * Les couleurs utilisent light-dark() : c'est `color-scheme` qui choisit la valeur.
+ *  - html.dark                 → sombre (choix de l'utilisateur, posé côté serveur)
+ *  - html sans classe          → clair
+ *  - html[data-theme="systeme"] → suit l'appareil (prefers-color-scheme) sans scintillement
+ * Contrastes : texte sombre sur l'accent (≥ 4,5:1) ; le texte de lien utilise --lien, plus foncé que l'accent en clair.
+ */
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Le variant `dark:` de Tailwind suit la classe .dark, ou l'appareil quand le thème est « systeme ». */
+@custom-variant dark {
+  &:where(.dark, .dark *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-theme="systeme"], [data-theme="systeme"] *) {
+      @slot;
+    }
+  }
+}
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
   --accent: #4a9eff;
+  --accent-foreground: #0a1a2e;
+  --lien: light-dark(#0b57b7, #4a9eff);
+  --background: light-dark(#ffffff, #121316);
+  --foreground: light-dark(#171717, #ededed);
+  --card: light-dark(#ffffff, #1b1d22);
+  --card-foreground: light-dark(#171717, #ededed);
+  --popover: light-dark(#ffffff, #1b1d22);
+  --popover-foreground: light-dark(#171717, #ededed);
+  --primary: #4a9eff;
+  --primary-foreground: #0a1a2e;
+  --secondary: light-dark(#f1f2f4, #2a2d34);
+  --secondary-foreground: light-dark(#171717, #ededed);
+  --muted: light-dark(#f1f2f4, #2a2d34);
+  --muted-foreground: light-dark(#5b5f66, #a6abb3);
+  --destructive: light-dark(#b42318, #ff8a80);
+  --border: light-dark(#d9dce1, #33363d);
+  --input: light-dark(#8a8f98, #565a63);
+  --ring: #4a9eff;
+  --radius: 0.75rem;
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+:root[data-theme="systeme"] {
+  color-scheme: light dark;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-lien: var(--lien);
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-heading: var(--font-sans);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
   }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: system-ui, sans-serif;
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
 }

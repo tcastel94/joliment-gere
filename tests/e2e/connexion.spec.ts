@@ -51,7 +51,8 @@ test("5 échecs → « Trop de tentatives »", async ({ page }) => {
 
 test("se déconnecter → /connexion, cookie effacé, l'accueil redevient inaccessible", async ({ page, context }) => {
   await seConnecter(page, "a");
-  await page.getByRole("button", { name: "Se déconnecter" }).click();
+  await page.goto("/reglages");
+  await page.getByRole("button", { name: "Se déconnecter", exact: true }).click();
   await expect(page).toHaveURL(/\/connexion$/);
   expect((await context.cookies()).find((c) => c.name === "jg_session")).toBeUndefined();
   await page.goto("/");

@@ -1,5 +1,7 @@
-// Gabarit racine de l'application : document HTML en français et feuille de style globale.
+// Gabarit racine : document HTML en français ; le thème de l'utilisateur est posé ici, côté serveur, avant tout affichage.
 import type { Metadata } from "next";
+import { Toaster } from "@/components/ui/sonner";
+import { sessionCourante } from "@/lib/auth/cookie";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -7,14 +9,19 @@ export const metadata: Metadata = {
   description: "Tout est joliment géré chez nous",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Sans session (page de connexion), le thème suit l'appareil.
+  const theme = (await sessionCourante())?.utilisateur.theme ?? "systeme";
   return (
-    <html lang="fr">
-      <body>{children}</body>
+    <html lang="fr" className={theme === "sombre" ? "dark" : undefined} data-theme={theme}>
+      <body>
+        {children}
+        <Toaster theme={theme === "sombre" ? "dark" : theme === "clair" ? "light" : "system"} />
+      </body>
     </html>
   );
 }

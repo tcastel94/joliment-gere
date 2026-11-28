@@ -10,6 +10,7 @@ export default async function PageConnexion() {
       <div className="flex flex-col items-center gap-2">
         <h1 className="text-3xl font-semibold">Joliment Géré</h1>
         <p>Tout est joliment géré chez nous</p>
+        <p className="text-sm tracking-widest text-muted-foreground">J·O·L·I·M·E·N·T</p>
       </div>
       <FormulaireConnexion />
     </main>
