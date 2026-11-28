@@ -74,3 +74,19 @@ test("texteIndexableMail : en-tête De / Objet / Date (heure de Paris) puis text
   expect(t).toBe("De : Banque <a@exemple.test> | Objet : Relevé | Date : 15/03/2026\n\nBonjour");
   expect(texteIndexableMail({ expediteur: "a", objet: "b", date: null, texte: "c" })).toBe("De : a | Objet : b\n\nc");
 });
+
+test("borne stricte : fragment <= cible + chevauchement pour toute longueur de mot", () => {
+  for (let longueur = 1; longueur <= 40; longueur++) {
+    const texte = Array.from({ length: 1200 }, () => "a".repeat(longueur)).join(" ");
+    for (const f of fragmenter(texte)) expect(f.length).toBeLessThanOrEqual(1400);
+  }
+});
+
+test("borne stricte : textes aléatoires reproductibles aux mots de longueurs variées", () => {
+  let graine = 12345;
+  const alea = () => (graine = (graine * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let essai = 0; essai < 3000; essai++) {
+    const texte = Array.from({ length: 700 }, () => "a".repeat(1 + Math.floor(alea() * 4))).join(" ");
+    for (const f of fragmenter(texte)) expect(f.length).toBeLessThanOrEqual(1400);
+  }
+});

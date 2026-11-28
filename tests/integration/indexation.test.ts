@@ -195,6 +195,19 @@ test("au plus 50 sources par exécution, plus récentes d'abord ; incorporation 
   expect(incorporer.mock.calls.length).toBeGreaterThan(1);
 });
 
+test("Paperless non configuré : 60 documents récents n'affament pas les 10 mails plus anciens", async () => {
+  const ancien = new Date(Date.now() - 86_400_000 * 30);
+  const ids: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const id = await creerMail({ texte: "court" });
+    await db.update(mail).set({ dateMail: ancien }).where(eq(mail.id, id));
+    ids.push(id);
+  }
+  for (let i = 0; i < 60; i++) await creerDocument();
+  await lancer({ paperless: null });
+  for (const id of ids) expect((await mailDe(id)).indexeAt).not.toBeNull();
+});
+
 test("signal déclenché : la tâche s'arrête sans rien indexer", async () => {
   const id = await creerMail();
   const c = new AbortController();

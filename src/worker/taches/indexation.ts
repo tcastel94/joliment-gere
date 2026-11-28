@@ -1,5 +1,5 @@
 // Tâche « indexation » : fragmente et vectorise les mails « foyer » et les documents Paperless pour l'assistant.
-// Toutes les 5 min, 50 sources au plus (mails foyer et documents non remplacés sans `indexe_at`, plus récents d'abord).
+// Toutes les 5 min, 50 mails foyer et 50 documents non remplacés au plus (sans `indexe_at`, plus récents d'abord ; sans Paperless, aucun document).
 // Ordre d'une exécution :
 //  1. nettoyage (sans IA) : un mail qui n'est plus « foyer » (écarté depuis) perd ses fragments et son `indexe_at` ;
 //     un document remplacé perd ses fragments ;
@@ -51,29 +51,29 @@ async function nettoyer(): Promise<void> {
   });
 }
 
-/** Sources à indexer : les plus récentes d'abord, 50 au plus, mails et documents confondus. */
-async function selectionner(): Promise<SourceAIndexer[]> {
+/**
+ * Sources à indexer : 50 mails et 50 documents au plus (plus récents d'abord dans chaque famille), pour qu'une
+ * famille bloquée (Paperless absent ou en panne) n'occupe jamais les places de l'autre. Sans Paperless, aucun
+ * document n'est sélectionné. Les mails passent en premier.
+ */
+async function selectionner(avecDocuments: boolean): Promise<SourceAIndexer[]> {
   const cleMail = sql<Date>`coalesce(${mail.dateMail}, ${mail.creeAt})`;
   const cleDoc = sql<Date>`coalesce(${document.dateDocument}, ${document.creeAt})`;
   const mails = await db
-    .select({ id: mail.id, cle: cleMail })
+    .select({ id: mail.id })
     .from(mail)
     .where(and(eq(mail.statut, "foyer"), isNull(mail.indexeAt), isNull(mail.erreurIndex)))
     .orderBy(desc(cleMail), asc(mail.id))
     .limit(SOURCES_MAX_PAR_PASSAGE);
-  const documents = await db
-    .select({ id: document.id, cle: cleDoc })
-    .from(document)
-    .where(and(isNull(document.remplacePar), isNull(document.indexeAt), isNull(document.erreurIndex)))
-    .orderBy(desc(cleDoc), asc(document.id))
-    .limit(SOURCES_MAX_PAR_PASSAGE);
-  return [
-    ...mails.map((m) => ({ type: "mail" as const, id: m.id, cle: new Date(m.cle).getTime() })),
-    ...documents.map((d) => ({ type: "document" as const, id: d.id, cle: new Date(d.cle).getTime() })),
-  ]
-    .sort((a, b) => b.cle - a.cle)
-    .slice(0, SOURCES_MAX_PAR_PASSAGE)
-    .map(({ type, id }) => ({ type, id }));
+  const documents = avecDocuments
+    ? await db
+        .select({ id: document.id })
+        .from(document)
+        .where(and(isNull(document.remplacePar), isNull(document.indexeAt), isNull(document.erreurIndex)))
+        .orderBy(desc(cleDoc), asc(document.id))
+        .limit(SOURCES_MAX_PAR_PASSAGE)
+    : [];
+  return [...mails.map((m) => ({ type: "mail" as const, id: m.id })), ...documents.map((d) => ({ type: "document" as const, id: d.id }))];
 }
 
 export function creerTacheIndexation(
@@ -85,10 +85,10 @@ export function creerTacheIndexation(
     async executer({ signal }) {
       await nettoyer();
       if (signal.aborted) return;
-      const sources = await selectionner();
+      const paperless = await (opts.paperless ?? obtenirClientPaperless)();
+      const sources = await selectionner(paperless !== null);
       if (sources.length === 0) return;
       const ia = (opts.ia ?? obtenirClientIa)();
-      const paperless = await (opts.paperless ?? obtenirClientPaperless)();
       let iaInjoignable = false;
       let paperlessInjoignable = false;
       for (const s of sources) {
@@ -97,7 +97,7 @@ export function creerTacheIndexation(
         if (s.type === "document" && paperlessInjoignable) continue;
         try {
           const r = await indexerSource(s, { ia, paperless }, signal);
-          if (r === "reporte" && paperless) paperlessInjoignable = true;
+          if (r === "reporte") paperlessInjoignable = true;
         } catch (e) {
           if (signal.aborted) return;
           if (e instanceof ErreurIaIndisponible) {

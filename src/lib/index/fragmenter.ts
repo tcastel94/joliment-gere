@@ -2,7 +2,7 @@
 // On coupe d'abord aux paragraphes, puis aux phrases, puis aux mots ; jamais au milieu d'un mot, sauf pour un
 // « mot » plus long qu'un fragment entier (chaîne sans espace) qu'il faut bien couper en dernier recours.
 // Un paragraphe court n'est jamais scindé. Chaque fragment (sauf le premier) reprend en tête la fin du précédent
-// (au plus `chevauchement` caractères, alignés sur un début de mot) : il peut donc atteindre cible + chevauchement.
+// (au plus `chevauchement` caractères, alignés sur un début de mot) : la queue reprise est limitée à chevauchement - 1 pour que, avec l'espace de jonction, un fragment ne dépasse jamais cible + chevauchement.
 import { formaterDateParis } from "@/lib/dates";
 
 export const CIBLE_FRAGMENT = 1200;
@@ -75,7 +75,7 @@ export function fragmenter(texte: string, o: { cible?: number; chevauchement?: n
   }
   if (courant) corps.push(courant);
   return corps.map((c, i) => {
-    const queue = i === 0 ? "" : queueDe(corps[i - 1]!, chevauchement);
+    const queue = i === 0 ? "" : queueDe(corps[i - 1]!, chevauchement - 1);
     return queue ? `${queue} ${c}` : c;
   });
 }
