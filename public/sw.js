@@ -1,8 +1,30 @@
 // Service worker : affiche la page de pause quand le serveur est éteint (jours rouges).
 // Ne met en cache QUE /hors-ligne.html et les icônes ; jamais une page connectée, jamais /api/*.
-const CACHE = "jg-hors-ligne-v1";
+// Modifier la page de pause (ou les icônes) exige d'incrémenter la version de CACHE : sinon les appareils déjà
+// installés gardent l'ancienne copie.
+const CACHE = "jg-hors-ligne-v2";
 const PAGE_PAUSE = "/hors-ligne.html";
 const A_PRECACHER = [PAGE_PAUSE, "/icones/icone-192.png", "/icones/icone-512.png", "/icones/icone-maskable-512.png"];
+// Derrière `tailscale serve`, une appli arrêtée ne fait pas échouer le réseau : le proxy répond 502 (ou 503/504).
+const STATUTS_SERVEUR_ARRETE = new Set([502, 503, 504]);
+// Machine éteinte : la connexion peut rester pendante très longtemps (délai TCP) ; on abandonne au bout de 8 s.
+const DELAI_NAVIGATION_MS = 8000;
+
+/** Navigation : réseau d'abord ; échec réseau, délai dépassé ou 502/503/504 → page de pause (rien n'est mis en cache). */
+async function naviguer(request) {
+  const abandon = new AbortController();
+  const minuteur = setTimeout(() => abandon.abort(), DELAI_NAVIGATION_MS);
+  try {
+    const reponse = await fetch(request, { signal: abandon.signal });
+    if (!STATUTS_SERVEUR_ARRETE.has(reponse.status)) return reponse;
+  } catch {
+    // Réseau en échec ou délai dépassé : page de pause ci-dessous.
+  } finally {
+    // Les en-têtes sont arrivés (ou l'échec est acquis) : le corps n'est jamais interrompu par le délai.
+    clearTimeout(minuteur);
+  }
+  return (await caches.match(PAGE_PAUSE)) ?? Response.error();
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -29,11 +51,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
-  // Navigation : réseau d'abord ; seul un échec réseau (serveur éteint) affiche la page de pause.
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(async () => (await caches.match(PAGE_PAUSE)) ?? Response.error()),
-    );
+    event.respondWith(naviguer(request));
     return;
   }
 
