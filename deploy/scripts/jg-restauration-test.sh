@@ -5,12 +5,14 @@
 #
 # Variables : JG_NAS_MONTAGE, JG_AGE_IDENTITE (chemin de la clé privée age, 0600, hors du NAS), POSTGRES_USER, POSTGRES_DB,
 #   lues dans l'environnement (EnvironmentFile) ou dans JG_ENV_FICHIER (défaut ~/.config/joliment/joliment.env), sans export.
-# Facultatives : JG_ATTENTE_DB (60 s), JG_PAS (1 s), TMPDIR.
+# Facultatives : JG_ATTENTE_NAS (600 s, attente du montage NAS, utile au rattrapage après un jour rouge),
+#   JG_ATTENTE_DB (60 s, attente du PostgreSQL temporaire), JG_PAS (1 s), TMPDIR.
 # Le conteneur temporaire n'a aucun port publié, un nom aléatoire et --rm ; conteneur et fichier déchiffré sont toujours
 # supprimés (trap). Codes de sortie : 0 OK, 1 échec (message explicite).
 set -euo pipefail
 
 JG_ENV_FICHIER="${JG_ENV_FICHIER:-$HOME/.config/joliment/joliment.env}"
+JG_ATTENTE_NAS="${JG_ATTENTE_NAS:-600}"
 JG_ATTENTE_DB="${JG_ATTENTE_DB:-60}"
 JG_PAS="${JG_PAS:-1}"
 IMAGE="docker.io/library/postgres:16"
@@ -18,6 +20,16 @@ TABLES_ATTENDUES=(utilisateur session journal_audit secret execution_tache)
 
 journal() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 echec() { journal "ÉCHEC de la restauration : $1" >&2; exit 1; }
+
+# Rejoue la commande « $2… » toutes les $JG_PAS s jusqu'à ce qu'elle réussisse, pendant au plus $1 s (code 1 sinon).
+attendre() {
+  local delai="$1" debut=$SECONDS
+  shift
+  until "$@" >/dev/null 2>&1; do
+    ((SECONDS - debut < delai)) || return 1
+    sleep "$JG_PAS"
+  done
+}
 
 charger_var() {
   local nom="$1" ligne
@@ -44,6 +56,12 @@ trap nettoyer EXIT
 [ -r "$JG_AGE_IDENTITE" ] || echec "clé privée age illisible : $JG_AGE_IDENTITE"
 if [ -z "${POSTGRES_USER:-}" ] || [ -z "${POSTGRES_DB:-}" ]; then echec "POSTGRES_USER et POSTGRES_DB doivent être définis."; fi
 
+# Le NAS peut être monté après le démarrage du minuteur (rattrapage) : attente bornée avant de chercher la sauvegarde.
+if ! mountpoint -q "$JG_NAS_MONTAGE"; then
+  journal "Attente du partage NAS $JG_NAS_MONTAGE (max ${JG_ATTENTE_NAS} s)…"
+  attendre "$JG_ATTENTE_NAS" mountpoint -q "$JG_NAS_MONTAGE" || echec "partage NAS non monté (attendu ${JG_ATTENTE_NAS} s)."
+fi
+
 # Sauvegarde la plus récente (le nom contient la date : le tri lexicographique est chronologique).
 sauvegarde="$(LC_ALL=C find "$JG_NAS_MONTAGE/sauvegardes" -maxdepth 1 -type f -name 'joliment-*.dump.age' 2>/dev/null | LC_ALL=C sort | tail -n 1)"
 [ -n "$sauvegarde" ] || echec "aucune sauvegarde .dump.age trouvée dans $JG_NAS_MONTAGE/sauvegardes"
@@ -60,11 +78,8 @@ podman run -d --rm --name "$conteneur" \
   -e POSTGRES_USER="$POSTGRES_USER" -e POSTGRES_DB="$POSTGRES_DB" -e POSTGRES_PASSWORD="$(head -c 18 /dev/urandom | base64)" \
   "$IMAGE" >/dev/null || echec "impossible de démarrer le conteneur $IMAGE."
 
-debut=$SECONDS
-until podman exec "$conteneur" pg_isready -h 127.0.0.1 >/dev/null 2>&1; do
-  ((SECONDS - debut < JG_ATTENTE_DB)) || echec "PostgreSQL temporaire muet après ${JG_ATTENTE_DB} s."
-  sleep "$JG_PAS"
-done
+attendre "$JG_ATTENTE_DB" podman exec "$conteneur" pg_isready -h 127.0.0.1 ||
+  echec "PostgreSQL temporaire muet après ${JG_ATTENTE_DB} s."
 
 sql() { podman exec "$conteneur" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$1"; }
 

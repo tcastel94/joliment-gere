@@ -2,6 +2,10 @@
 # Installer dans ~joliment/.config/systemd/user/ (voir docs/exploitation.md).
 [Unit]
 Description=Joliment Géré - sauvegarde chiffrée vers le NAS
+# Rattrapage (Persistent=true) au démarrage après un jour rouge : la base est démarrée si besoin et passe avant.
+# Le script attend en plus, de façon bornée, le montage du NAS et PostgreSQL (JG_ATTENTE_NAS, JG_ATTENTE_DB).
+Wants=joliment-db.service
+After=joliment-db.service
 
 [Service]
 Type=oneshot

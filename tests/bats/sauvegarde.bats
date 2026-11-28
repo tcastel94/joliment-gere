@@ -13,11 +13,20 @@ setup() {
   export TMPDIR="$BATS_TEST_TMPDIR/tmp"
   export JG_ENV_FICHIER="$BATS_TEST_TMPDIR/absent.env"
   export JG_NAS_MONTAGE="$NAS" JG_AGE_DESTINATAIRE="age1cleexemple" POSTGRES_USER=jg POSTGRES_DB=jg
-  export JG_AGE_IDENTITE="$BATS_TEST_TMPDIR/identite.txt" JG_PAS=0.1 JG_ATTENTE_DB=1
+  export JG_AGE_IDENTITE="$BATS_TEST_TMPDIR/identite.txt" JG_PAS=0.1 JG_ATTENTE_DB=1 JG_ATTENTE_NAS=1
   echo "AGE-SECRET-KEY-EXEMPLE" >"$JG_AGE_IDENTITE"
 
-  # mountpoint : code de $FAUX_MOUNTPOINT_CODE (0 = monté).
-  printf '#!/usr/bin/env bash\nexit "${FAUX_MOUNTPOINT_CODE:-0}"\n' >"$FAUX/mountpoint"
+  # mountpoint : code de $FAUX_MOUNTPOINT_CODE (0 = monté) ; avec $FAUX_MOUNTPOINT_APRES=N, « non monté » aux N
+  # premiers appels puis monté (NAS qui arrive après le démarrage de la box).
+  cat >"$FAUX/mountpoint" <<'FIN'
+#!/usr/bin/env bash
+echo "mountpoint $*" >>"$JOURNAL_APPELS"
+if [ -n "${FAUX_MOUNTPOINT_APRES:-}" ]; then
+  n=$(($(grep -c '^mountpoint' "$JOURNAL_APPELS")))
+  ((n > FAUX_MOUNTPOINT_APRES)) && exit 0 || exit 1
+fi
+exit "${FAUX_MOUNTPOINT_CODE:-0}"
+FIN
   # df -Pk : 5 Gio libres par défaut, ou $FAUX_DF_KIO.
   cat >"$FAUX/df" <<'FIN'
 #!/usr/bin/env bash
@@ -41,7 +50,12 @@ case "$1" in
   exec)
     case "$*" in
       *pg_dump*) [ -z "${FAUX_PGDUMP_CODE:-}" ] || exit "$FAUX_PGDUMP_CODE"; echo "DUMP-FACTICE" ;;
-      *pg_isready*) exit "${FAUX_PGISREADY_CODE:-0}" ;;
+      *pg_isready*)
+        # $FAUX_PGISREADY_APRES=N : base muette aux N premiers appels, puis prête.
+        if [ -n "${FAUX_PGISREADY_APRES:-}" ]; then
+          (($(grep -c 'pg_isready' "$JOURNAL_APPELS") > FAUX_PGISREADY_APRES)) && exit 0 || exit 1
+        fi
+        exit "${FAUX_PGISREADY_CODE:-0}" ;;
       *pg_restore*) cat >/dev/null; exit "${FAUX_PGRESTORE_CODE:-0}" ;;
       *to_regclass*) if [[ "$*" == *"public.${FAUX_TABLE_ABSENTE:-aucune}'"* ]]; then echo f; else echo t; fi ;;
       *"from utilisateur"*) echo "${FAUX_NB_UTILISATEURS:-2}" ;;
@@ -62,6 +76,39 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   [[ "$output" == *"Partage NAS non monté : aucune sauvegarde écrite"* ]]
   [ -z "$(find "$BATS_TEST_TMPDIR" -name '*.dump*')" ]
   ! grep -q '^podman' "$JOURNAL_APPELS"
+}
+
+@test "NAS monté avec retard (rattrapage au démarrage) : attente puis sauvegarde réussie" {
+  FAUX_MOUNTPOINT_APRES=3 JG_ATTENTE_NAS=10 JG_MAINTENANT="2026-11-28 03:15" run "$RACINE/deploy/scripts/jg-sauvegarde.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Attente du partage NAS"* ]]
+  [ "$(grep -c '^mountpoint' "$JOURNAL_APPELS")" -ge 4 ]
+  [ "$(ls "$NAS/sauvegardes")" = "joliment-2026-11-28_0315.dump.age" ]
+}
+
+@test "NAS jamais monté : code 2 après l'attente (délai réduit), aucun fichier écrit" {
+  debut=$SECONDS
+  FAUX_MOUNTPOINT_CODE=1 JG_ATTENTE_NAS=1 run "$RACINE/deploy/scripts/jg-sauvegarde.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Partage NAS non monté : aucune sauvegarde écrite (attendu 1 s)"* ]]
+  [ "$(grep -c '^mountpoint' "$JOURNAL_APPELS")" -ge 2 ]
+  ((SECONDS - debut < 10))
+  [ -z "$(ls -A "$NAS/sauvegardes")" ]
+}
+
+@test "base prête avec retard : attente de pg_isready puis sauvegarde réussie" {
+  FAUX_PGISREADY_APRES=3 JG_ATTENTE_DB=10 JG_MAINTENANT="2026-11-28 03:15" run "$RACINE/deploy/scripts/jg-sauvegarde.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^podman exec systemd-joliment-db pg_isready -h 127.0.0.1' "$JOURNAL_APPELS")" -ge 4 ]
+  [ "$(ls "$NAS/sauvegardes")" = "joliment-2026-11-28_0315.dump.age" ]
+}
+
+@test "base jamais prête : code 1 après l'attente, pg_dump jamais lancé, rien d'écrit" {
+  FAUX_PGISREADY_CODE=1 JG_ATTENTE_DB=1 run "$RACINE/deploy/scripts/jg-sauvegarde.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"La base ne répond pas : aucune sauvegarde écrite (attendu 1 s)"* ]]
+  ! grep -q 'pg_dump' "$JOURNAL_APPELS"
+  [ -z "$(ls -A "$NAS/sauvegardes")" ]
 }
 
 @test "moins de 1 Gio libre : code 4, message clair, rien d'écrit" {
@@ -147,6 +194,22 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   [[ "$output" == *"aucune sauvegarde"* ]]
   ! grep -q '^podman run' "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "restauration : NAS monté avec retard -> attente puis OK" {
+  fichier 2026-11-27
+  FAUX_MOUNTPOINT_APRES=3 JG_ATTENTE_NAS=10 run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^mountpoint' "$JOURNAL_APPELS")" -ge 4 ]
+  [[ "$output" == *"Restauration OK : 2 utilisateurs, 14 tables"* ]]
+}
+
+@test "restauration : NAS jamais monté -> échec après l'attente, aucun conteneur lancé" {
+  fichier 2026-11-27
+  FAUX_MOUNTPOINT_CODE=1 JG_ATTENTE_NAS=1 run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"partage NAS non monté (attendu 1 s)"* ]]
+  ! grep -q '^podman run' "$JOURNAL_APPELS"
 }
 
 @test "restauration : chemin nominal -> OK, conteneur sans port publié, nettoyage" {

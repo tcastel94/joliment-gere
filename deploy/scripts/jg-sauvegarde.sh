@@ -7,18 +7,33 @@
 # Variables : JG_NAS_MONTAGE (ex. /mnt/nas/joliment), JG_AGE_DESTINATAIRE (clé publique age), POSTGRES_USER, POSTGRES_DB.
 #   Elles viennent de l'environnement (EnvironmentFile de l'unité systemd) ou, à défaut, de JG_ENV_FICHIER
 #   (défaut ~/.config/joliment/joliment.env) dont seules ces quatre clés sont lues, jamais exportées.
-# Facultatives : JG_ESPACE_MIN_KIO (1048576 = 1 Gio), JG_MAINTENANT (date de référence pour le nom du fichier, tests).
-# Codes de sortie : 0 OK, 2 NAS non monté, 4 espace insuffisant, 1 autre échec (voir le message).
+# Facultatives : JG_ESPACE_MIN_KIO (1048576 = 1 Gio), JG_MAINTENANT (date de référence pour le nom du fichier, tests),
+#   JG_ATTENTE_NAS (600 s) et JG_ATTENTE_DB (300 s) : attente maximale du montage NAS et de PostgreSQL (rattrapage
+#   Persistent=true au démarrage après un jour rouge, quand le NAS ou la base ne sont pas encore prêts), JG_PAS (1 s).
+# Codes de sortie : 0 OK, 2 NAS non monté (après l'attente), 4 espace insuffisant, 1 autre échec (voir le message).
 # Rotation : union des 30 sauvegardes les plus récentes et de la 1re de chacun des 12 mois les plus récents (date Europe/Paris
 # lue dans le nom joliment-AAAA-MM-JJ_HHMM.dump.age). Les fichiers qui ne suivent pas ce motif ne sont jamais supprimés.
 set -euo pipefail
 
 JG_ENV_FICHIER="${JG_ENV_FICHIER:-$HOME/.config/joliment/joliment.env}"
 JG_ESPACE_MIN_KIO="${JG_ESPACE_MIN_KIO:-1048576}"
+JG_ATTENTE_NAS="${JG_ATTENTE_NAS:-600}"
+JG_ATTENTE_DB="${JG_ATTENTE_DB:-300}"
+JG_PAS="${JG_PAS:-1}"
 CONTENEUR_DB="systemd-joliment-db"
 
 journal() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 echec() { journal "ERREUR : $1" >&2; exit "${2:-1}"; }
+
+# Rejoue la commande « $2… » toutes les $JG_PAS s jusqu'à ce qu'elle réussisse, pendant au plus $1 s (code 1 sinon).
+attendre() {
+  local delai="$1" debut=$SECONDS
+  shift
+  until "$@" >/dev/null 2>&1; do
+    ((SECONDS - debut < delai)) || return 1
+    sleep "$JG_PAS"
+  done
+}
 
 # Lit la variable $1 depuis le fichier d'environnement si elle est absente de l'environnement (sans l'exporter).
 charger_var() {
@@ -69,9 +84,12 @@ rotation() {
 
 [ -n "${JG_NAS_MONTAGE:-}" ] || echec "JG_NAS_MONTAGE n'est pas défini (voir deploy/env/joliment.env.exemple)."
 
-# 1. Le NAS doit être réellement monté, sinon on écrirait dans le disque local.
+# 1. Le NAS doit être réellement monté, sinon on écrirait dans le disque local (attente bornée : montage tardif au démarrage).
 if ! mountpoint -q "$JG_NAS_MONTAGE"; then
-  echec "Partage NAS non monté : aucune sauvegarde écrite" 2
+  journal "Attente du partage NAS $JG_NAS_MONTAGE (max ${JG_ATTENTE_NAS} s)…"
+  if ! attendre "$JG_ATTENTE_NAS" mountpoint -q "$JG_NAS_MONTAGE"; then
+    echec "Partage NAS non monté : aucune sauvegarde écrite (attendu ${JG_ATTENTE_NAS} s)" 2
+  fi
 fi
 
 # 2. Au moins 1 Gio libre sur le NAS.
@@ -82,6 +100,11 @@ fi
 
 [ -n "${JG_AGE_DESTINATAIRE:-}" ] || echec "JG_AGE_DESTINATAIRE (clé publique age) n'est pas défini."
 if [ -z "${POSTGRES_USER:-}" ] || [ -z "${POSTGRES_DB:-}" ]; then echec "POSTGRES_USER et POSTGRES_DB doivent être définis."; fi
+
+# La base peut démarrer après le minuteur (rattrapage au démarrage) : attente bornée de PostgreSQL, rien d'écrit avant.
+if ! attendre "$JG_ATTENTE_DB" podman exec "$CONTENEUR_DB" pg_isready -h 127.0.0.1; then
+  echec "La base ne répond pas : aucune sauvegarde écrite (attendu ${JG_ATTENTE_DB} s)"
+fi
 
 dossier="$JG_NAS_MONTAGE/sauvegardes"
 mkdir -p -- "$dossier"
