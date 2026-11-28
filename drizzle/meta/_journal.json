@@ -15,6 +15,13 @@
       "when": 1795875063973,
       "tag": "0001_audit_inalterable",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795902764279,
+      "tag": "0002_pgvector",
+      "breakpoints": true
     }
   ]
 }

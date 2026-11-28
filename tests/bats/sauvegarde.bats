@@ -221,7 +221,7 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   [[ "$output" == *"Restauration OK : 2 utilisateurs, 14 tables"* ]]
   grep -q "^age -d -i $JG_AGE_IDENTITE" "$JOURNAL_APPELS"
   ligne="$(grep '^podman run' "$JOURNAL_APPELS")"
-  [[ "$ligne" == *"--rm"* ]] && [[ "$ligne" == *"--name jg-restauration-"* ]] && [[ "$ligne" == *"postgres:16"* ]]
+  [[ "$ligne" == *"--rm"* ]] && [[ "$ligne" == *"--name jg-restauration-"* ]] && [[ "$ligne" == *"pgvector/pgvector:0.8.0-pg16"* ]]
   [[ "$ligne" != *" -p "* ]] && [[ "$ligne" != *"--publish"* ]]
   grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]

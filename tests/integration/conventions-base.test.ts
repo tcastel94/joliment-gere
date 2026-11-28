@@ -35,3 +35,8 @@ test("l'e-mail doit être en minuscules et le thème valide", async () => {
 test("chargerEnv refuse une clé maître absente", () => {
   expect(() => chargerEnv({ DATABASE_URL: "postgres://x" })).toThrow(/JG_CLE_MAITRE/);
 });
+
+test("l'extension vector est installée", async () => {
+  const r = await db.execute(sql`select extversion from pg_extension where extname = 'vector'`);
+  expect(r.rows).toHaveLength(1);
+});

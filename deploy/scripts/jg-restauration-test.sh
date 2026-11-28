@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test de restauration mensuel : déchiffre la sauvegarde la plus récente du NAS, la restaure dans un postgres:16 jetable
+# Test de restauration mensuel : déchiffre la sauvegarde la plus récente du NAS, la restaure dans un pgvector/pgvector:0.8.0-pg16 jetable
 # et vérifie les tables de production et les 2 comptes. Une sauvegarde jamais restaurée n'est pas une sauvegarde.
 # @author : Jeff Pomponne
 #
@@ -15,7 +15,7 @@ JG_ENV_FICHIER="${JG_ENV_FICHIER:-$HOME/.config/joliment/joliment.env}"
 JG_ATTENTE_NAS="${JG_ATTENTE_NAS:-600}"
 JG_ATTENTE_DB="${JG_ATTENTE_DB:-60}"
 JG_PAS="${JG_PAS:-1}"
-IMAGE="docker.io/library/postgres:16"
+IMAGE="docker.io/pgvector/pgvector:0.8.0-pg16"
 TABLES_ATTENDUES=(utilisateur session journal_audit secret execution_tache)
 
 journal() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
