@@ -7,13 +7,14 @@ import { resumerErreur } from "@/worker/resume-erreur";
 import { battement } from "@/worker/taches/battement";
 import { creerTacheEnvoiPaperless } from "@/worker/taches/envoi-paperless";
 import { synchroDrive } from "@/worker/taches/synchro-drive";
+import { triMails } from "@/worker/taches/tri-mails";
 import { releveMails } from "@/worker/taches/releve-mails";
 
 const INTERVALLE_RATTRAPAGE_MS = 60_000;
 const DELAI_ARRET_MS = 60_000;
 
 /** Tâches planifiées connues du worker ; les blocs suivants ajoutent les leurs ici. */
-const TACHES = [battement, releveMails, creerTacheEnvoiPaperless({ client: obtenirClientPaperless }), synchroDrive];
+const TACHES = [battement, releveMails, creerTacheEnvoiPaperless({ client: obtenirClientPaperless }), synchroDrive, triMails];
 
 async function rattraper(): Promise<void> {
   try {

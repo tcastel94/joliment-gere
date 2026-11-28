@@ -1,7 +1,8 @@
 // Mails relevés dans la boîte du foyer (lecture seule), leurs pièces jointes et le curseur de reprise IMAP.
 // Les mails sont dédoublonnés sur X-GM-MSGID (`gm_msgid`) : un même mail présent sous plusieurs libellés n'est stocké qu'une fois.
 import { sql } from "drizzle-orm";
-import { bigint, customType, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { utilisateur } from "./utilisateurs";
+import { bigint, check, customType, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 
 /** Colonne bytea lue et écrite sous forme de Buffer. */
 const octets = customType<{ data: Buffer }>({
@@ -10,6 +11,8 @@ const octets = customType<{ data: Buffer }>({
 
 export const STATUTS_MAIL = ["a_classer", "foyer", "ecarte", "a_verifier", "erreur"] as const;
 export const AUTEURS_STATUT_MAIL = ["regle", "ia", "humain"] as const;
+export const TYPES_REGLE_TRI = ["expediteur", "domaine"] as const;
+export const DECISIONS_REGLE_TRI = ["foyer", "ecarte"] as const;
 export const STATUTS_PIECE_JOINTE = ["en_attente_tri", "a_envoyer", "envoyee", "ignoree"] as const;
 
 export const mail = pgTable("mail", {
@@ -58,3 +61,25 @@ export const curseurImap = pgTable("curseur_imap", {
   totalBoite: integer("total_boite").notNull(),
   majAt: timestamp("maj_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Règle de tri apprise des corrections humaines : un expéditeur ou un domaine (en minuscules) toujours « foyer » ou
+ * toujours « écarté ». Une règle de domaine couvre aussi ses sous-domaines. Unique par (type, valeur).
+ */
+export const regleTri = pgTable(
+  "regle_tri",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    type: text("type", { enum: TYPES_REGLE_TRI }).notNull(),
+    valeur: text("valeur").notNull(),
+    decision: text("decision", { enum: DECISIONS_REGLE_TRI }).notNull(),
+    creePar: uuid("cree_par").references(() => utilisateur.id),
+    creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("regle_tri_type_valeur_unique").on(t.type, t.valeur),
+    check("regle_tri_valeur_minuscules", sql`${t.valeur} = lower(${t.valeur})`),
+  ],
+);
+
+export type RegleTri = typeof regleTri.$inferSelect;
