@@ -1,0 +1,53 @@
+# Paperless-ngx sur le NAS Unraid (192.168.2.3) : moteur documentaire caché de Joliment Géré (OCR, archive).
+# Les utilisateurs ne voient jamais son interface. Installation : docs/exploitation.md, section « Paperless ».
+# Images figées : paperless-ngx 2.15.3 (dernière 2.x validée au moment de l'écriture ; ne monter qu'après lecture des notes
+# de version), Redis 7, Gotenberg 8 et Tika pour les formats bureautiques.
+# Variables obligatoires (fichier .env à côté de ce compose.yaml, jamais dans le dépôt) : PAPERLESS_SECRET_KEY.
+name: paperless
+
+services:
+  broker:
+    image: docker.io/library/redis:7
+    restart: unless-stopped
+    volumes:
+      - /mnt/user/appdata/paperless/redis:/data
+
+  gotenberg:
+    image: docker.io/gotenberg/gotenberg:8
+    restart: unless-stopped
+    # Pas de JavaScript ni de liens externes dans les conversions.
+    command:
+      - "gotenberg"
+      - "--chromium-disable-javascript=true"
+      - "--chromium-allow-list=file:///tmp/.*"
+
+  tika:
+    image: docker.io/apache/tika:3.0.0.0
+    restart: unless-stopped
+
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:2.15.3
+    restart: unless-stopped
+    depends_on:
+      - broker
+      - gotenberg
+      - tika
+    ports:
+      # Publié sur l'adresse LAN du NAS uniquement (jamais 0.0.0.0, jamais exposé hors du réseau local).
+      - "192.168.2.3:8010:8000"
+    volumes:
+      - /mnt/user/appdata/paperless/data:/usr/src/paperless/data
+      - /mnt/user/appdata/paperless/media:/usr/src/paperless/media
+      - /mnt/user/appdata/paperless/export:/usr/src/paperless/export
+      - /mnt/user/appdata/paperless/consume:/usr/src/paperless/consume
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      # Base SQLite interne de Paperless (aucune variable PAPERLESS_DBHOST : c'est le défaut).
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY:?définir PAPERLESS_SECRET_KEY dans le fichier .env}
+      PAPERLESS_URL: http://192.168.2.3:8010
+      PAPERLESS_TIME_ZONE: Europe/Paris
+      PAPERLESS_OCR_LANGUAGE: fra
+      PAPERLESS_OCR_LANGUAGES: fra
+      PAPERLESS_TIKA_ENABLED: "1"
+      PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000
+      PAPERLESS_TIKA_ENDPOINT: http://tika:9998
