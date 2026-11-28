@@ -40,7 +40,7 @@ FIN
   run bash "$RACINE/deploy/scripts/jg-demarrer.sh"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Joliment Géré est démarré"* ]]
-  grep -n "^podman exec systemd-joliment-db pg_isready" "$JOURNAL_APPELS"
+  grep -n "^podman exec systemd-joliment-db pg_isready -h 127.0.0.1" "$JOURNAL_APPELS"
   run grep '^systemctl' "$JOURNAL_APPELS"
   [ "${lines[0]}" = "systemctl --user start joliment-db.service" ]
   [ "${lines[1]}" = "systemctl --user start joliment-worker.service" ]

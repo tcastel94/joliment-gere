@@ -11,6 +11,7 @@ After=joliment-db.service
 Image=localhost/joliment-gere:latest
 Network=joliment.network
 PublishPort=127.0.0.1:3010:3000
+Environment=HOSTNAME=0.0.0.0
 EnvironmentFile=%h/.config/joliment/joliment.env
 # Migrations (dist/migrer.js) puis serveur ; commande par défaut de l'image, rappelée ici pour mémoire.
 Exec=sh -c "node dist/migrer.js && exec node web/server.js"

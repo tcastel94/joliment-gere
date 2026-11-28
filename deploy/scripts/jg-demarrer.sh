@@ -36,7 +36,7 @@ attendre() {
 
 demarrer_unite joliment-db.service
 journal "Attente de PostgreSQL (max ${JG_ATTENTE_DB} s)…"
-if ! attendre "podman exec systemd-joliment-db pg_isready" "$JG_ATTENTE_DB"; then
+if ! attendre "podman exec systemd-joliment-db pg_isready -h 127.0.0.1" "$JG_ATTENTE_DB"; then
   journal "La base ne répond pas après ${JG_ATTENTE_DB} s"
   exit 3
 fi
