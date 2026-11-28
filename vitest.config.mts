@@ -1,14 +1,35 @@
-// Configuration Vitest : tests unitaires et d'intégration (hors tests e2e Playwright).
+// Configuration Vitest : projet « unitaire » (parallèle) et projet « intégration » (base de test, fichiers en série).
+import "dotenv/config";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+const alias = { "@": fileURLToPath(new URL("./src", import.meta.url)) };
+
 export default defineConfig({
-  resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
-  },
   test: {
-    include: ["src/**/*.test.ts", "tests/unit/**/*.test.ts", "tests/integration/**/*.test.ts"],
     passWithNoTests: true,
     coverage: { provider: "v8" },
+    projects: [
+      {
+        resolve: { alias },
+        test: {
+          name: "unitaire",
+          include: ["src/**/*.test.ts", "tests/unit/**/*.test.ts"],
+          passWithNoTests: true,
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
+          name: "integration",
+          include: ["tests/integration/**/*.test.ts"],
+          setupFiles: ["tests/integration/setup.ts"],
+          // Une seule base de test partagée : jamais deux fichiers en parallèle.
+          fileParallelism: false,
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
+        },
+      },
+    ],
   },
 });
