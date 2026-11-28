@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Page de pause affichée hors ligne par le service worker : autonome (CSS en ligne, aucune ressource externe). -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Joliment Géré fait une pause</title>
+<style>
+  :root { --fond: #f5f8fc; --texte: #14202e; --discret: #4b5b6e; --accent: #4A9EFF; --sur-accent: #0a1a2e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fond: #0f1620; --texte: #eaf1f9; --discret: #a3b2c4; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: var(--fond); color: var(--texte); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 28rem; text-align: center; }
+  .pastille { width: 72px; height: 72px; margin: 0 auto 24px; border-radius: 20px; background: var(--accent);
+    color: var(--sur-accent); display: grid; place-items: center; font-size: 28px; font-weight: 700; }
+  h1 { font-size: 1.6rem; margin: 0 0 12px; }
+  p { color: var(--discret); line-height: 1.5; margin: 0 0 28px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 12px 28px; cursor: pointer;
+    background: var(--accent); color: var(--sur-accent); }
+  button:focus-visible { outline: 3px solid var(--texte); outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="pastille" aria-hidden="true">JG</div>
+  <h1>Joliment Géré fait une pause</h1>
+  <p>L'appli est éteinte pour le moment (jour rouge ou maintenance). Elle revient automatiquement au prochain démarrage. Rien n'est perdu.</p>
+  <button type="button" onclick="location.reload()">Réessayer</button>
+</main>
+</body>
+</html>
