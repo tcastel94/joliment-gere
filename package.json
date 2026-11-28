@@ -18,6 +18,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "jg:utilisateur": "tsx scripts/creer-utilisateur.ts",
+    "jg:secret": "tsx scripts/definir-secret.ts",
     "test:bats": "bats tests/bats"
   },
   "dependencies": {

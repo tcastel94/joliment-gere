@@ -22,3 +22,28 @@ test("refuse une clé qui ne fait pas 32 octets", () => {
   const court = Buffer.alloc(16).toString("base64");
   expect(() => chargerEnv({ ...valide, JG_CLE_MAITRE: court })).toThrow(/JG_CLE_MAITRE/);
 });
+
+test("l'environnement minimal du Bloc 0 reste valide et les connecteurs ont leurs défauts", () => {
+  const e = chargerEnv(valide);
+  expect(e.JG_OLLAMA_URL).toBe("http://192.168.2.3:11434");
+  expect(e.JG_OLLAMA_MODELE).toBe("qwen3.5:9b");
+  expect(e.JG_OLLAMA_MODELE_EMBED).toBe("bge-m3");
+  expect(e.JG_CLAUDE_MODELE).toBe("claude-opus-5-5");
+  expect(e.JG_PLAFOND_CLAUDE_MICRODOLLARS).toBe(20000000);
+  expect(e.JG_PAPERLESS_URL).toBeUndefined();
+  expect(e.JG_CONNECTEURS_FACTICES).toBeUndefined();
+});
+
+test("refuse les connecteurs factices hors base de test", () => {
+  expect(() => chargerEnv({ ...valide, JG_CONNECTEURS_FACTICES: "1" })).toThrow(/JG_CONNECTEURS_FACTICES/);
+});
+
+test("accepte les connecteurs factices sur une base se terminant par _test", () => {
+  const e = chargerEnv({ ...valide, DATABASE_URL: "postgres://x@127.0.0.1:5434/jg_test", JG_CONNECTEURS_FACTICES: "1" });
+  expect(e.JG_CONNECTEURS_FACTICES).toBe("1");
+});
+
+test("refuse un plafond Claude non entier", () => {
+  expect(() => chargerEnv({ ...valide, JG_PLAFOND_CLAUDE_MICRODOLLARS: "12.5" })).toThrow(/JG_PLAFOND_CLAUDE_MICRODOLLARS/);
+  expect(() => chargerEnv({ ...valide, JG_PLAFOND_CLAUDE_MICRODOLLARS: "abc" })).toThrow(/JG_PLAFOND_CLAUDE_MICRODOLLARS/);
+});

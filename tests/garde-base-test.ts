@@ -1,14 +1,6 @@
 // Garde des préparations de test destructives (tests/integration/setup.ts, tests/e2e/preparation-globale.ts) : avant tout
 // « drop schema », vérifie que la base visée est bien une base de test, jamais la base de dev ou de production.
-
-/** Nom de la base dans une URL PostgreSQL (`postgres://…/nom`), ou null si l'URL est illisible. */
-function nomBase(url: string): string | null {
-  try {
-    return decodeURIComponent(new URL(url).pathname.replace(/^\//, "")) || null;
-  } catch {
-    return null;
-  }
-}
+import { nomBase } from "../src/lib/nom-base";
 
 /** Lève une erreur si `urlTest` ne vise pas une base « *_test » distincte de la base principale (`urlPrincipale`). */
 export function verifierBaseDeTest(urlTest: string, urlPrincipale: string | undefined): void {
