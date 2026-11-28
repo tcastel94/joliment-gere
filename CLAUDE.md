@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## État du dépôt
 
-Aucun code pour l'instant (pas encore de dépôt git). Le dossier contient seulement les deux documents de référence :
+Le **Bloc 0 (socle)** est implémenté sur la branche `bloc-0`. Sa partie automatique est validée ; la recette manuelle sur clawhost et le téléphone reste à faire (`docs/recette/bloc-0.md`). Installation et exploitation : `docs/exploitation.md`. Documents de référence :
 
 - `docs/superpowers/specs/2026-11-28-joliment-gere-design.md` : la **spec**. On y trouve les objectifs, les anti-objectifs, l'architecture, les entités et les 7 blocs de livraison.
 - `docs/superpowers/plans/2026-11-28-joliment-gere-bloc0-socle.md` : le **plan du Bloc 0** (socle), découpé en 12 tâches TDD avec cases à cocher. Il doit être exécuté avec `superpowers:subagent-driven-development` ou `superpowers:executing-plans`.
@@ -13,30 +13,36 @@ Les blocs 1 à 6 auront chacun leur propre plan, écrit **après** la recette du
 
 Légende de la spec : **[Décidé]** = non négociable · **[Proposition]** = à valider avec Jeff · **[Builder]** = libre à l'implémenteur.
 
-## Commandes (prévues par le plan Bloc 0)
+## Commandes
 
 ```bash
-podman-compose -f compose.dev.yaml up -d   # Postgres 16 : dev sur 127.0.0.1:5433, test (tmpfs) sur :5434
-pnpm drizzle-kit generate                  # générer une migration depuis src/lib/db/schema
-pnpm drizzle-kit migrate
-pnpm dev                                   # appli Next.js
-pnpm worker                                # worker pg-boss (build tsup → dist/worker.js)
-pnpm verifier                              # lint + typecheck + tests Vitest : DOIT passer à la fin de chaque tâche
-pnpm test tests/unit/montants.test.ts      # un seul fichier Vitest
+docker compose -f compose.dev.yaml up -d   # (ou podman-compose) Postgres 16 : dev 127.0.0.1:5433, test (tmpfs) :5434
+cp .env.exemple .env && vi .env            # local, gitignoré (clé : openssl rand -base64 32)
+pnpm db:generate / pnpm db:migrate         # migrations drizzle-kit (drizzle/)
+pnpm dev                                   # appli Next.js (port 3100 : le 3000 est pris sur clawhost)
+pnpm build && pnpm start                   # serveur standalone sur 127.0.0.1
+pnpm worker                                # worker pg-boss (tsup → dist/worker.js)
+pnpm verifier                              # lint + typecheck + Vitest : DOIT passer à la fin de chaque tâche
+pnpm test tests/unit/montants.test.ts      # un seul fichier Vitest (projets "unitaire" et "integration")
 pnpm test -t "nom du test"                 # un seul test
-pnpm test:e2e                              # Playwright, projets "pc" (1440×900) et "telephone" (Pixel 7)
-bats tests/bats                            # tests des scripts de déploiement et de sauvegarde
-shellcheck deploy/scripts/*.sh             # aucun avertissement toléré
-pnpm jg:utilisateur --email <e> --nom <n>  # créer ou mettre à jour un des 2 comptes
+pnpm test:e2e                              # Playwright, projets "pc" et "telephone", port 3100, base de TEST
+pnpm exec playwright test tests/e2e/pwa.spec.ts --project pc   # un seul fichier e2e
+pnpm test:bats                             # scripts deploy/ (bats npm + stubs PATH), inclut shellcheck
+pnpm jg:utilisateur --email <e> --nom <n>  # créer/mettre à jour un compte (max 2 ; ferme les sessions au changement de mdp)
 ```
 
-Les tests d'intégration utilisent `DATABASE_URL_TEST`. Le schéma est recréé pour chaque fichier de test.
+- Les tests d'intégration et l'e2e **partagent la base de test** (`DATABASE_URL_TEST`, recréée à chaque fichier/run) : ne jamais les lancer en parallèle. Une garde refuse toute base dont le nom ne finit pas par `_test`.
+- En e2e, chaque projet (pc / telephone) a ses **propres comptes** pour les tests qui modifient l'état (`compteDuProjet` dans `tests/e2e/comptes.ts`) ; ne pas partager un compte entre projets parallèles.
+- Drizzle encapsule les erreurs PostgreSQL : le message d'origine (ex. trigger d'audit) est dans `error.cause`.
 
 ## Architecture
 
 - **Un seul dépôt pnpm** qui contient l'appli Next.js 15 (App Router, sortie `standalone`) et un **worker Node séparé** (`src/worker/`). Les deux partagent le code de `src/lib`.
 - **PostgreSQL 16** sert à la fois de base de l'appli et de file de tâches (**pg-boss**, schéma `pgboss`). Pas de Redis côté appli.
-- **Production** sur clawhost (192.168.2.5) : 3 conteneurs Podman **rootless** déclarés en quadlets systemd (`joliment-db`, `joliment-app`, `joliment-worker`) sous l'utilisateur `joliment`. L'appli écoute **uniquement sur `127.0.0.1:3000`** et n'est accessible de l'extérieur que par `tailscale serve` (HTTPS). Aucun port n'est ouvert sur la box.
+- **Production** sur clawhost (192.168.2.5) : 3 conteneurs Podman **rootless** déclarés en quadlets systemd (`joliment-db`, `joliment-app`, `joliment-worker`) sous l'utilisateur `joliment`. L'appli écoute sur 3000 dans le conteneur, publié **uniquement sur `127.0.0.1:3010`** (le 3000 de l'hôte est pris), et n'est accessible de l'extérieur que par `tailscale serve` (HTTPS obligatoire : le cookie `jg_session` est toujours `Secure`). Aucun port n'est ouvert sur la box. Les migrations tournent au démarrage de l'appli via `dist/migrer.js`.
+- **Authentification** : le middleware (Edge) ne vérifie que la présence du cookie ; la vérification qui fait foi est `exigerSession()` (`src/lib/auth/cookie.ts`), à appeler dans **chaque page protégée et chaque server action**. Ne jamais exporter d'helper non-action depuis un fichier `"use server"`.
+- **Worker** (`src/worker/planificateur.ts`, lire l'en-tête) : chaque exécution a son propre `AbortSignal` ; une exécution expirée ou interrompue n'est jamais comptée comme réussie, et une même tâche ne tourne jamais deux fois en même temps dans le processus. Les tâches doivent être idempotentes et écrire en une seule transaction finale.
+- **Service worker** (`public/sw.js`) : il ne met en cache que la page de pause et les icônes. Il affiche la pause sur erreur réseau, sur 502/503/504 (Tailscale répond 502 quand l'appli est arrêtée) ou après 8 s sans réponse. Modifier `hors-ligne.html` impose d'incrémenter la version du cache.
 - **NAS Unraid** (192.168.2.3) : il héberge Paperless-ngx (moteur documentaire, que les utilisateurs ne voient jamais : toute l'UI est maison), Ollama (IA locale pour l'extraction et la classification) et les sauvegardes chiffrées avec `age`.
 - **Partage du travail entre IA** : Ollama local lit et extrait ; l'API Claude rédige (courriers, analyses, conseils). **L'IA ne calcule jamais un chiffre affiché** : les chiffres viennent du SQL et du code, l'IA reçoit ces chiffres. Les sorties de l'IA sont validées par un JSON schema. En dessous du seuil de confiance, l'élément part dans la file « À vérifier ».
 - **Jours rouges Tempo** : tout est éteint. Le worker rattrape les tâches au démarrage (`rattraperTachesEnRetard`, une seule mise en file par tâche grâce à `singletonKey`). Les tâches doivent être idempotentes. **Un envoi en attente n'est jamais envoyé automatiquement au redémarrage** : il est re-présenté pour confirmation.
