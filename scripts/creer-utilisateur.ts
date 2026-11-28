@@ -1,13 +1,14 @@
 // Création ou mise à jour d'un compte (upsert sur l'e-mail) : pnpm jg:utilisateur --email <e> --nom <n>.
-// Le mot de passe est demandé deux fois, sans écho ; 12 caractères minimum.
+// Le mot de passe est demandé deux fois, sans écho ; 12 caractères minimum. Deux comptes au plus ; une mise à jour
+// ferme toutes les sessions du compte (voir src/lib/auth/comptes.ts).
 import "dotenv/config";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { enregistrerCompte } from "@/lib/auth/comptes";
 import { hacherMotDePasse, LONGUEUR_MIN_MDP } from "@/lib/auth/motdepasse";
-import { db, fermerDb } from "@/lib/db";
-import { utilisateur } from "@/lib/db/schema";
+import { fermerDb } from "@/lib/db";
 
 const USAGE = "Usage : pnpm jg:utilisateur --email <e-mail> --nom <nom affiché>";
 
@@ -46,18 +47,10 @@ async function principal(): Promise<void> {
   if (mdp !== confirmation) throw new Error("Les deux mots de passe ne correspondent pas.");
   if (mdp.length < LONGUEUR_MIN_MDP) throw new Error(`Le mot de passe doit contenir au moins ${LONGUEUR_MIN_MDP} caractères.`);
 
-  const hashMdp = await hacherMotDePasse(mdp);
-  const [u] = await db
-    .insert(utilisateur)
-    .values({ email: email.data, nomAffiche: nom, hashMdp })
-    .onConflictDoUpdate({
-      target: utilisateur.email,
-      // Nouveau mot de passe : le verrou éventuel est levé.
-      set: { nomAffiche: nom, hashMdp, echecsConsecutifs: 0, verrouilleJusqua: null, majAt: new Date() },
-    })
-    .returning({ creeAt: utilisateur.creeAt, majAt: utilisateur.majAt });
-  const cree = u && u.creeAt.getTime() === u.majAt.getTime();
-  console.log(`Compte ${email.data} ${cree ? "créé" : "mis à jour"}.`);
+  const r = await enregistrerCompte({ email: email.data, nom, hashMdp: await hacherMotDePasse(mdp) });
+  console.log(
+    r.cree ? `Compte ${email.data} créé.` : `Compte ${email.data} mis à jour. ${r.sessionsFermees} session(s) fermée(s).`,
+  );
 }
 
 principal()
