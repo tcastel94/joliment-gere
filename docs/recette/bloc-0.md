@@ -22,9 +22,19 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
     (sortie tronquée), non reproduite. 3 enchaînements `test:e2e` puis `test:bats` avec sortie complète conservée :
     bats 21/21 à chaque fois ; en revanche l'e2e a échoué 1 fois sur 3 (essai 2) sur « le thème est propre à chaque
     utilisateur et persiste » (projet pc : `getByLabel('E-mail')` introuvable après 30 s ; projet téléphone :
-    « Thème enregistré » non visible en 5 s), vraisemblablement une lenteur ponctuelle de la page de connexion ou un
-    état résiduel, non corrigé. Série finale propre ensuite : verifier 114/114, e2e 36 passés (2 ignorés), bats 21/21.
-    À surveiller : test e2e du thème potentiellement instable.
+    « Thème enregistré » non visible en 5 s).
+  - **Cause identifiée (revue finale)** : les projets `pc` et `telephone` tournent en parallèle et partageaient le
+    compte `a` dont le test modifie le thème (une seule ligne `utilisateur.theme`) : quand l'autre projet avait déjà
+    choisi « Sombre », cocher « Sombre » ne déclenchait aucun enregistrement, donc aucun message (échec téléphone).
+    Côté PC, le changement d'utilisateur se faisait par `context.clearCookies()` ; or le middleware reposait le cookie
+    `jg_session` sur chaque GET protégé, y compris les préchargements des liens Next : une réponse de préchargement
+    tardive recréait le cookie, la page de connexion renvoyait à l'accueil et le champ « E-mail » n'apparaissait pas.
+    Même partage pour le test du verrouillage (compte `verrou` commun aux deux projets).
+  - **Correction** : comptes dédiés par projet (`theme-pc@`, `theme-telephone@`, `verrou-pc@`, `verrou-telephone@`
+    `exemple.test`, créés par `tests/e2e/preparation-globale.ts`), état de départ vérifié (« Comme l'appareil » coché),
+    changement d'utilisateur par le vrai bouton « Se déconnecter », tentatives 1 à 4 vérifiées une à une
+    (« Identifiants incorrects »), et le middleware ne repousse plus le cookie sur une requête de préchargement
+    (`next-router-prefetch`, `purpose: prefetch`, `sec-purpose: prefetch`).
 
 ## Vérifications sur clawhost avant la recette
 
@@ -62,6 +72,9 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 - [ ] **Step 4 : simulation jour rouge**
   - [ ] Éteindre (application, worker, puis **base** : `jg-arreter.sh` arrête aussi la base) :
     `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-arreter.sh` → le téléphone affiche « Joliment Géré fait une pause ».
+    Ouvrir l'appli une fois après la mise à jour (le service worker passe en `jg-hors-ligne-v2`). Derrière
+    `tailscale serve`, l'appli arrêtée répond « 502 » : le service worker affiche alors la page de pause tout de suite ;
+    si la box entière est éteinte, la page de pause apparaît au bout d'environ 8 s.
   - [ ] Rallumer la seule base, puis attendre qu'elle réponde :
     `jg systemctl --user start joliment-db` puis, jusqu'à « accepting connections » :
     `jg podman exec systemd-joliment-db pg_isready -U "<POSTGRES_USER>" -d "<POSTGRES_DB>"`
@@ -71,8 +84,11 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
     `/home/joliment/.config/joliment/joliment.env` (modèle `deploy/env/joliment.env.exemple` : `jg` et `jg`).
   - [ ] Rallumer le tout : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh` → `battement` rattrapé une
     seule fois (`derniere_reussite_at` à jour, journaux du worker : `sudo journalctl _SYSTEMD_USER_UNIT=joliment-worker.service -n 50`),
-    sauvegarde rattrapée par le timer (`Persistent=true`, `jg systemctl --user list-timers 'jg-*'`), sessions toujours
-    valides (aucune reconnexion demandée).
+    sauvegarde rattrapée par le timer (`Persistent=true`, `jg systemctl --user list-timers 'jg-*'`) : si le NAS n'est
+    pas encore monté ou la base pas encore prête, le journal
+    (`sudo journalctl _SYSTEMD_USER_UNIT=jg-sauvegarde.service -n 30`) montre « Attente du partage NAS … » puis
+    « Sauvegarde terminée. » (attente bornée : 600 s pour le NAS, 300 s pour la base ; au-delà, code 2 ou 1).
+    Sessions toujours valides (aucune reconnexion demandée).
 - [ ] **Step 5 : restauration testée** : `jg systemctl --user start jg-restauration-test.service` (script
   `/home/joliment/joliment-gere/deploy/scripts/jg-restauration-test.sh`, qui lance `pg_restore ... --no-owner --exit-on-error`
   dans un `postgres:16` jetable), puis `sudo journalctl _SYSTEMD_USER_UNIT=jg-restauration-test.service -n 30`. Consigner ici la date :
