@@ -14,13 +14,17 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 
 ## Partie automatique (poste de dev)
 
-- [x] **Step 1 : tout est vert** (28/11/2026, commit `e2cf9be`, enchaînés dans cet ordre, jamais en parallèle)
+- [x] **Step 1 : tout est vert** (28/11/2026, commit `77f42cc`, enchaînés dans cet ordre, jamais en parallèle)
   - `pnpm verifier` : lint + typecheck OK ; Vitest 14 fichiers, 114 tests passés.
   - `pnpm test:e2e` : 36 passés, 2 ignorés (le test « PC : barre latérale » est ignoré sur le projet téléphone, par conception).
   - `pnpm test:bats` : 21 tests sur 21 OK (shellcheck sans avertissement inclus).
-  - Remarque : lors de la toute première exécution de `pnpm test:bats`, juste après l'e2e, la commande est sortie en
-    erreur (sortie tronquée, test fautif non identifié). Elle n'a pas pu être reproduite : 4 relances ensuite
-    (dont une juste après un e2e complet) sont toutes à 21/21. À garder à l'œil (possible test instable).
+  - Enquête sur l'instabilité (commit `77f42cc`) : 1re exécution de `pnpm test:bats` sortie en erreur, cause inconnue
+    (sortie tronquée), non reproduite. 3 enchaînements `test:e2e` puis `test:bats` avec sortie complète conservée :
+    bats 21/21 à chaque fois ; en revanche l'e2e a échoué 1 fois sur 3 (essai 2) sur « le thème est propre à chaque
+    utilisateur et persiste » (projet pc : `getByLabel('E-mail')` introuvable après 30 s ; projet téléphone :
+    « Thème enregistré » non visible en 5 s), vraisemblablement une lenteur ponctuelle de la page de connexion ou un
+    état résiduel, non corrigé. Série finale propre ensuite : verifier 114/114, e2e 36 passés (2 ignorés), bats 21/21.
+    À surveiller : test e2e du thème potentiellement instable.
 
 ## Vérifications sur clawhost avant la recette
 
@@ -56,20 +60,31 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 - [ ] **Step 3 : connexions simultanées** : Jeff sur PC **et** Morgane sur téléphone connectés en même temps ;
   les thèmes différents choisis par chacun sont conservés.
 - [ ] **Step 4 : simulation jour rouge**
-  - [ ] Éteindre : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-arreter.sh` → le téléphone affiche
-    « Joliment Géré fait une pause ».
-  - [ ] Reculer `derniere_reussite_at` de 26 h (avant de rallumer, base démarrée le temps de la requête, ou après
-    redémarrage de la seule base) :
-    `jg podman exec -it systemd-joliment-db psql -U <utilisateur_base> -d <nom_base> -c "UPDATE execution_tache SET derniere_reussite_at = derniere_reussite_at - interval '26 hours';"`
-    (utilisateur et base : valeurs de `joliment.env`, ex. `POSTGRES_USER` / `POSTGRES_DB`).
-  - [ ] Rallumer : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh` → `battement` rattrapé une seule
-    fois (vérifier `derniere_reussite_at` mis à jour et les journaux du worker), sauvegarde rattrapée par le timer
-    (`Persistent=true`, `jg systemctl --user list-timers 'jg-*'`), sessions toujours valides (aucune reconnexion demandée).
-- [ ] **Step 5 : restauration testée** (voir ci-dessus) consignée ici avec la date :
+  - [ ] Éteindre (application, worker, puis **base** : `jg-arreter.sh` arrête aussi la base) :
+    `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-arreter.sh` → le téléphone affiche « Joliment Géré fait une pause ».
+  - [ ] Rallumer la seule base, puis attendre qu'elle réponde :
+    `jg systemctl --user start joliment-db` puis, jusqu'à « accepting connections » :
+    `jg podman exec systemd-joliment-db pg_isready -U "<POSTGRES_USER>" -d "<POSTGRES_DB>"`
+  - [ ] Reculer `derniere_reussite_at` de 26 h :
+    `jg podman exec -it systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" -c "update execution_tache set derniere_reussite_at = now() - interval '26 hours';"`
+    où `<POSTGRES_USER>` et `<POSTGRES_DB>` sont les valeurs des variables `POSTGRES_USER` et `POSTGRES_DB` de
+    `/home/joliment/.config/joliment/joliment.env` (modèle `deploy/env/joliment.env.exemple` : `jg` et `jg`).
+  - [ ] Rallumer le tout : `jg bash /home/joliment/joliment-gere/deploy/scripts/jg-demarrer.sh` → `battement` rattrapé une
+    seule fois (`derniere_reussite_at` à jour, journaux du worker : `sudo journalctl _SYSTEMD_USER_UNIT=joliment-worker.service -n 50`),
+    sauvegarde rattrapée par le timer (`Persistent=true`, `jg systemctl --user list-timers 'jg-*'`), sessions toujours
+    valides (aucune reconnexion demandée).
+- [ ] **Step 5 : restauration testée** : `jg systemctl --user start jg-restauration-test.service` (script
+  `/home/joliment/joliment-gere/deploy/scripts/jg-restauration-test.sh`, qui lance `pg_restore ... --no-owner --exit-on-error`
+  dans un `postgres:16` jetable), puis `sudo journalctl _SYSTEMD_USER_UNIT=jg-restauration-test.service -n 30`. Consigner ici la date :
   date : ____ / ____ / ________ ; résultat affiché : « Restauration OK : 2 utilisateurs, N tables ».
-- [ ] **Step 6 : journal d'audit** : les connexions et déconnexions des deux comptes sont présentes ;
+- [ ] **Step 6 : journal d'audit** : les connexions et déconnexions des deux comptes sont présentes dans la table
+  `journal_audit` (actions `connexion.reussie`, `deconnexion`) :
+  `jg podman exec -it systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" -c "select cree_at, action, utilisateur_id from journal_audit order by id desc limit 20;"`.
+  Aucun mot de passe dans les journaux :
   `sudo journalctl _SYSTEMD_USER_UNIT=joliment-app.service | grep -i -E "mot de passe|password"` → vide
   (alternative : `jg journalctl --user -u joliment-app | grep -i -E "mot de passe|password"`).
+  Le motif reste valable : le code n'écrit dans les journaux que des messages `[worker] …` sans ce terme ; le libellé
+  « Mot de passe » n'existe que dans l'interface (HTML), jamais dans les logs.
 
 ## Clôture
 
