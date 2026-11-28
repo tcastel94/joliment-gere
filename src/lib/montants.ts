@@ -9,15 +9,14 @@ export class ErreurMontant extends Error {
   }
 }
 
-// Signe, entier (avec groupes de 3 chiffres séparés par un espace, ou sans séparateur), décimales 1 à 2 chiffres.
-const MOTIF = /^(-?)(\d{1,3}(?: \d{3})+|\d+)(?:[.,](\d{1,2}))?$/;
+// Un seul € facultatif (avant ou après), signe, entier (avec groupes de 3 chiffres séparés par un espace, ou sans séparateur), décimales 1 à 2 chiffres.
+const MOTIF = /^(?:€ ?)?(-?)(\d{1,3}(?: \d{3})+|\d+)(?:[.,](\d{1,2}))?(?: ?€)?$/;
 
 /** Convertit une saisie ("1 234,56 €", "-12,5", "1234.56") en centimes entiers. */
 export function parserEuros(texte: string): number {
   const nettoye = texte
-    .replace(/[  \s]+/g, " ") // espaces normaux, insécables, fines
-    .replace(/−/g, "-") // vrai signe moins typographique
-    .replace(/ ?€ ?/g, "") // symbole monétaire
+    .replace(/[\u00A0\u202F\s]+/g, " ") // espaces normaux, insécables, fines
+    .replace(/\u2212/g, "-") // vrai signe moins typographique
     .trim();
   const m = MOTIF.exec(nettoye);
   if (!m) throw new ErreurMontant(`Montant invalide : « ${texte} »`);
