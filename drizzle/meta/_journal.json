@@ -36,6 +36,13 @@
       "when": 1795903779302,
       "tag": "0004_mixed_jack_power",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795904198601,
+      "tag": "0005_glamorous_black_widow",
+      "breakpoints": true
     }
   ]
 }

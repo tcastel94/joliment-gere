@@ -6,3 +6,4 @@ export * from "./secrets";
 export * from "./taches";
 export * from "./ia";
 export * from "./mails";
+export * from "./documents";

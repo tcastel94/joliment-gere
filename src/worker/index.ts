@@ -1,16 +1,18 @@
 // Point d'entrée du worker (processus séparé de l'appli web) : enregistre les tâches, rattrape celles en retard
 // au démarrage puis chaque minute, et s'arrête proprement sur SIGTERM / SIGINT (jours rouges).
 import { fermerDb } from "@/lib/db";
+import { obtenirClientPaperless } from "@/lib/paperless/client";
 import { arreterPlanificateur, demarrerTraitement, enregistrerTache, rattraperTachesEnRetard } from "@/worker/planificateur";
 import { resumerErreur } from "@/worker/resume-erreur";
 import { battement } from "@/worker/taches/battement";
+import { creerTacheEnvoiPaperless } from "@/worker/taches/envoi-paperless";
 import { releveMails } from "@/worker/taches/releve-mails";
 
 const INTERVALLE_RATTRAPAGE_MS = 60_000;
 const DELAI_ARRET_MS = 60_000;
 
 /** Tâches planifiées connues du worker ; les blocs suivants ajoutent les leurs ici. */
-const TACHES = [battement, releveMails];
+const TACHES = [battement, releveMails, creerTacheEnvoiPaperless({ client: obtenirClientPaperless })];
 
 async function rattraper(): Promise<void> {
   try {
