@@ -1,0 +1,10 @@
+# Test de restauration le 1er de chaque mois à 05:00 (après la sauvegarde de 03:15) ; Persistent=true le rattrape.
+[Unit]
+Description=Joliment Géré - test de restauration mensuel
+
+[Timer]
+OnCalendar=*-*-01 05:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

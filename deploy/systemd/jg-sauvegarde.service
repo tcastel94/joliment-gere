@@ -1,0 +1,10 @@
+# Sauvegarde chiffrée de la base vers le NAS (une exécution, lancée par jg-sauvegarde.timer).
+# Installer dans ~joliment/.config/systemd/user/ (voir docs/exploitation.md).
+[Unit]
+Description=Joliment Géré - sauvegarde chiffrée vers le NAS
+
+[Service]
+Type=oneshot
+# JG_NAS_MONTAGE, JG_AGE_DESTINATAIRE, POSTGRES_USER, POSTGRES_DB : voir deploy/env/joliment.env.exemple.
+EnvironmentFile=%h/.config/joliment/joliment.env
+ExecStart=%h/joliment-gere/deploy/scripts/jg-sauvegarde.sh
