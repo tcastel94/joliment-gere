@@ -4,12 +4,13 @@ import { fermerDb } from "@/lib/db";
 import { arreterPlanificateur, demarrerTraitement, enregistrerTache, rattraperTachesEnRetard } from "@/worker/planificateur";
 import { resumerErreur } from "@/worker/resume-erreur";
 import { battement } from "@/worker/taches/battement";
+import { releveMails } from "@/worker/taches/releve-mails";
 
 const INTERVALLE_RATTRAPAGE_MS = 60_000;
 const DELAI_ARRET_MS = 60_000;
 
 /** Tâches planifiées connues du worker ; les blocs suivants ajoutent les leurs ici. */
-const TACHES = [battement];
+const TACHES = [battement, releveMails];
 
 async function rattraper(): Promise<void> {
   try {

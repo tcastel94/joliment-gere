@@ -1,0 +1,63 @@
+// Enregistrement d'un lot de mails relevés, en UNE transaction (contrat des tâches du worker) : mails, pièces jointes
+// et curseur de reprise avancent ensemble ou pas du tout. Idempotent : un mail déjà connu (même X-GM-MSGID, quel que
+// soit son UID ou ses libellés) n'est jamais réécrit.
+import { db } from "@/lib/db";
+import { curseurImap, mail, pieceJointe } from "@/lib/db/schema";
+import type { MailAnalyse } from "@/lib/mails/analyse";
+import type { CurseurImap } from "@/lib/mails/curseur";
+
+export type MailRecu = {
+  gmMsgid: string;
+  uid: number;
+  filId: string;
+  libelles: string[];
+  analyse: MailAnalyse | { erreur: string };
+};
+
+/** Une image en ligne plus petite que ceci (logo, pixel espion, signature) est ignorée et son contenu jeté. */
+export const TAILLE_MIN_IMAGE_EN_LIGNE = 20 * 1024;
+
+export async function enregistrerLot(boite: string, curseur: CurseurImap, mails: MailRecu[]): Promise<void> {
+  await db.transaction(async (tx) => {
+    for (const m of mails) {
+      const base = { gmMsgid: m.gmMsgid, uid: m.uid, filId: m.filId, libelles: m.libelles };
+      const valeurs =
+        "erreur" in m.analyse
+          ? { ...base, statut: "erreur" as const, erreur: m.analyse.erreur }
+          : {
+              ...base,
+              expediteur: m.analyse.expediteur,
+              destinataires: m.analyse.destinataires,
+              objet: m.analyse.objet,
+              dateMail: m.analyse.date,
+              texte: m.analyse.texte,
+              entetes: m.analyse.entetes,
+            };
+      const [cree] = await tx.insert(mail).values(valeurs).onConflictDoNothing({ target: mail.gmMsgid }).returning({ id: mail.id });
+      // Mail déjà connu : ses pièces jointes ont été écrites dans la même transaction que lui.
+      if (!cree || "erreur" in m.analyse) continue;
+      for (const p of m.analyse.pieces) {
+        const ignoree = p.enLigne && p.taille < TAILLE_MIN_IMAGE_EN_LIGNE;
+        await tx
+          .insert(pieceJointe)
+          .values({
+            mailId: cree.id,
+            nom: p.nom,
+            typeMime: p.type,
+            taille: p.taille,
+            sha256: p.sha256,
+            contenu: ignoree ? null : p.contenu,
+            statut: ignoree ? "ignoree" : "en_attente_tri",
+          })
+          .onConflictDoNothing({ target: [pieceJointe.mailId, pieceJointe.sha256] });
+      }
+    }
+    await tx
+      .insert(curseurImap)
+      .values({ boite, ...curseur })
+      .onConflictDoUpdate({
+        target: curseurImap.boite,
+        set: { ...curseur, majAt: new Date() },
+      });
+  });
+}

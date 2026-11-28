@@ -1,0 +1,60 @@
+// Mails relevés dans la boîte du foyer (lecture seule), leurs pièces jointes et le curseur de reprise IMAP.
+// Les mails sont dédoublonnés sur X-GM-MSGID (`gm_msgid`) : un même mail présent sous plusieurs libellés n'est stocké qu'une fois.
+import { sql } from "drizzle-orm";
+import { bigint, customType, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+
+/** Colonne bytea lue et écrite sous forme de Buffer. */
+const octets = customType<{ data: Buffer }>({
+  dataType: () => "bytea",
+});
+
+export const STATUTS_MAIL = ["a_classer", "foyer", "ecarte", "a_verifier", "erreur"] as const;
+export const AUTEURS_STATUT_MAIL = ["regle", "ia", "humain"] as const;
+export const STATUTS_PIECE_JOINTE = ["en_attente_tri", "a_envoyer", "envoyee", "ignoree"] as const;
+
+export const mail = pgTable("mail", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  gmMsgid: text("gm_msgid").notNull().unique(),
+  uid: integer("uid").notNull(),
+  filId: text("fil_id").notNull(),
+  libelles: text("libelles").array().notNull().default(sql`'{}'::text[]`),
+  expediteur: text("expediteur").notNull().default(""),
+  destinataires: text("destinataires").array().notNull().default(sql`'{}'::text[]`),
+  objet: text("objet").notNull().default(""),
+  dateMail: timestamp("date_mail", { withTimezone: true }),
+  texte: text("texte").notNull().default(""),
+  entetes: jsonb("entetes").$type<{ listUnsubscribe: boolean; precedence: string | null }>(),
+  statut: text("statut", { enum: STATUTS_MAIL }).notNull().default("a_classer"),
+  statutPar: text("statut_par", { enum: AUTEURS_STATUT_MAIL }),
+  erreur: text("erreur"),
+  indexeAt: timestamp("indexe_at", { withTimezone: true }),
+  creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
+  majAt: timestamp("maj_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pieceJointe = pgTable(
+  "piece_jointe",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    mailId: uuid("mail_id")
+      .notNull()
+      .references(() => mail.id, { onDelete: "cascade" }),
+    nom: text("nom").notNull(),
+    typeMime: text("type_mime").notNull(),
+    taille: integer("taille").notNull(),
+    sha256: text("sha256").notNull(),
+    contenu: octets("contenu"),
+    statut: text("statut", { enum: STATUTS_PIECE_JOINTE }).notNull().default("en_attente_tri"),
+    televersementId: text("televersement_id"),
+  },
+  (t) => [unique("piece_jointe_mail_sha256_unique").on(t.mailId, t.sha256)],
+);
+
+export const curseurImap = pgTable("curseur_imap", {
+  boite: text("boite").primaryKey(),
+  uidValidity: bigint("uid_validity", { mode: "number" }).notNull(),
+  uidHaut: integer("uid_haut").notNull(),
+  uidBas: integer("uid_bas").notNull(),
+  totalBoite: integer("total_boite").notNull(),
+  majAt: timestamp("maj_at", { withTimezone: true }).notNull().defaultNow(),
+});
