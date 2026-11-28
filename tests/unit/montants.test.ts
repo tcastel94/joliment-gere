@@ -14,7 +14,7 @@ test.each([
   ["\u22125,00", -500], // vrai signe moins
 ])("parserEuros(%s) = %i", (t, c) => expect(parserEuros(t)).toBe(c));
 
-test.each(["", "abc", "1,2,3", "12,345", "1.234,56", "--5", "12 34", "1€2", "1 €2", "12 €€", "€€", "€", "-", "1,"])(
+test.each(["", "abc", "1,2,3", "12,345", "1.234,56", "--5", "12 34", "1€2", "1 €2", "12 €€", "€€", "€12 €", "€1 234,56 €", "€", "-", "1,"])(
   "parserEuros refuse %s",
   (t) => expect(() => parserEuros(t)).toThrow(ErreurMontant),
 );
