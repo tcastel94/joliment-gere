@@ -14,10 +14,13 @@ Tous les chemins sont absolus (`/home/joliment/...`). Aucune adresse réelle ni 
 
 ## Partie automatique (poste de dev)
 
-- [x] **Step 1 : tout est vert** (28/11/2026, commit `77f42cc`, enchaînés dans cet ordre, jamais en parallèle)
-  - `pnpm verifier` : lint + typecheck OK ; Vitest 14 fichiers, 114 tests passés.
-  - `pnpm test:e2e` : 36 passés, 2 ignorés (le test « PC : barre latérale » est ignoré sur le projet téléphone, par conception).
-  - `pnpm test:bats` : 21 tests sur 21 OK (shellcheck sans avertissement inclus).
+- [x] **Step 1 : tout est vert** (28/11/2026, commit `903eaad`, après la vague de corrections de la revue finale ;
+  séquence complète enchaînée **3 fois** dans cet ordre, jamais en parallèle, 3 fois verte à l'identique)
+  - `pnpm verifier` : lint + typecheck OK ; Vitest 19 fichiers, 133 tests passés (×3).
+  - `pnpm test:e2e` : 44 passés, 2 ignorés (×3) ; le test « PC : barre latérale » est ignoré sur le projet téléphone et
+    « téléphone : navigation en bas » sur le projet pc, par conception.
+  - `pnpm test:bats` : 27 tests sur 27 OK, shellcheck sans avertissement inclus (×3).
+  - Historique : au commit `77f42cc`, verifier 114/114, e2e 36 passés (2 ignorés), bats 21/21.
   - Enquête sur l'instabilité (commit `77f42cc`) : 1re exécution de `pnpm test:bats` sortie en erreur, cause inconnue
     (sortie tronquée), non reproduite. 3 enchaînements `test:e2e` puis `test:bats` avec sortie complète conservée :
     bats 21/21 à chaque fois ; en revanche l'e2e a échoué 1 fois sur 3 (essai 2) sur « le thème est propre à chaque
