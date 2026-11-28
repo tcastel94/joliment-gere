@@ -1,7 +1,7 @@
 // Faux client Paperless en mémoire (tests d'intégration et e2e, JG_CONNECTEURS_FACTICES=1). Une seule instance par
 // processus. Aucun accès réseau.
 import { createHash, randomUUID } from "node:crypto";
-import type { ClientPaperless } from "./client";
+import { ErreurPaperless, type ClientPaperless } from "./client";
 
 /** Plus petit PDF valide, renvoyé pour un identifiant inconnu (utilisé par l'e2e). */
 const PDF_MINIMAL = Buffer.from(
@@ -45,11 +45,11 @@ export const clientPaperlessFactice: ClientPaperless = {
 
   async lireDocument(id) {
     const d = documents.get(id);
-    if (!d) throw new Error(`Document factice ${id} introuvable.`);
+    if (!d) throw new ErreurPaperless(`Paperless a répondu 404 (document factice ${id}).`, false);
     return {
       id,
       titre: d.titre,
-      contenu: d.type === "text/plain" ? d.contenu.toString("utf8") : "Texte reconnu du document factice.",
+      contenu: d.type.startsWith("text/plain") ? d.contenu.toString("utf8") : "Texte reconnu du document factice.",
       typeMime: d.type,
       creeLe: d.creeLe,
     };

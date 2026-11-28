@@ -1,6 +1,6 @@
 # Paperless-ngx sur le NAS Unraid (192.168.2.3) : moteur documentaire caché de Joliment Géré (OCR, archive).
 # Les utilisateurs ne voient jamais son interface. Installation : docs/exploitation.md, section « Paperless ».
-# Images figées : paperless-ngx 2.15.3 (dernière 2.x validée au moment de l'écriture ; ne monter qu'après lecture des notes
+# Images figées : paperless-ngx 3.5.1 (dernière version connue au moment de l'écriture ; ne monter qu'après lecture des notes
 # de version), Redis 7, Gotenberg 8 et Tika pour les formats bureautiques.
 # Variables obligatoires (fichier .env à côté de ce compose.yaml, jamais dans le dépôt) : PAPERLESS_SECRET_KEY.
 name: paperless
@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
 
   webserver:
-    image: ghcr.io/paperless-ngx/paperless-ngx:2.15.3
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
     restart: unless-stopped
     depends_on:
       - broker

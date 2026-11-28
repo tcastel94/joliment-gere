@@ -128,3 +128,88 @@ test("429 est temporaire ; erreur réseau est temporaire et sans jeton", async (
   expect((e2 as ErreurPaperless).temporaire).toBe(true);
   expect((e2 as ErreurPaperless).message).not.toContain(JETON);
 });
+
+// --- Tour de correction 1 ---
+
+test("SUCCESS sans related_document (null, vide, 0) donne echec, jamais documentId 0", async () => {
+  for (const related_document of [null, "", 0, "0", undefined]) {
+    reponse = { statut: 200, corps: [{ status: "SUCCESS", related_document }] };
+    const e = await client().etatTeleversement("u1");
+    expect(e.etat).toBe("echec");
+  }
+});
+
+test("doublon détecté d'après le texte, quel que soit le statut (SUCCESS ou FAILURE, avec préfixe et suffixe)", async () => {
+  const texte = "f.pdf: Not consuming f.pdf: It is a duplicate of Ancien (#7) Note: existing document is in the trash.";
+  for (const status of ["SUCCESS", "FAILURE"]) {
+    reponse = { statut: 200, corps: [{ status, result: texte, related_document: null }] };
+    expect(await client().etatTeleversement("u1")).toEqual({ etat: "doublon", documentId: 7 });
+  }
+});
+
+test("REVOKED donne echec", async () => {
+  reponse = { statut: 200, corps: [{ status: "REVOKED" }] };
+  expect((await client().etatTeleversement("u1")).etat).toBe("echec");
+});
+
+test("etatTeleversement accepte une réponse paginée { results: [...] }", async () => {
+  reponse = { statut: 200, corps: { count: 1, results: [{ status: "SUCCESS", related_document: 9 }] } };
+  expect(await client().etatTeleversement("u1")).toEqual({ etat: "reussi", documentId: 9 });
+});
+
+test("un corps 200 qui n'est pas du JSON donne une erreur définitive", async () => {
+  reponse = { statut: 200, corps: "<html>pas du json</html>", type: "text/html" };
+  const e = await client().lireDocument(1).catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(ErreurPaperless);
+  expect((e as ErreurPaperless).temporaire).toBe(false);
+  const e2 = await client().etatTeleversement("u").catch((x: unknown) => x);
+  expect(e2).toBeInstanceOf(ErreurPaperless);
+});
+
+test("délai dépassé pendant la lecture du corps : erreur temporaire", async () => {
+  const lent = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write("[");
+    // le corps ne se termine jamais
+  });
+  await new Promise<void>((ok) => lent.listen(0, "127.0.0.1", ok));
+  const u = `http://127.0.0.1:${(lent.address() as AddressInfo).port}`;
+  const c = creerClientPaperless({ url: u, jeton: JETON }, { delaiMs: 150 });
+  const e = await c.lireDocument(1).catch((x: unknown) => x);
+  lent.closeAllConnections();
+  await new Promise<void>((ok) => lent.close(() => ok()));
+  expect(e).toBeInstanceOf(ErreurPaperless);
+  expect((e as ErreurPaperless).temporaire).toBe(true);
+});
+
+test("le délai ne coupe pas le flux d'un téléchargement une fois les en-têtes reçus", async () => {
+  const flux = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.write("debut-");
+    setTimeout(() => res.end("fin"), 400);
+  });
+  await new Promise<void>((ok) => flux.listen(0, "127.0.0.1", ok));
+  const u = `http://127.0.0.1:${(flux.address() as AddressInfo).port}`;
+  const c = creerClientPaperless({ url: u, jeton: JETON }, { delaiMs: 150 });
+  const o = await c.telechargerOriginal(1);
+  const texte = await new Response(o.contenu).text();
+  await new Promise<void>((ok) => flux.close(() => ok()));
+  expect(texte).toBe("debut-fin");
+});
+
+test("l'annulation par l'appelant reste active sur le flux de téléchargement", async () => {
+  const flux = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.write("debut");
+  });
+  await new Promise<void>((ok) => flux.listen(0, "127.0.0.1", ok));
+  const u = `http://127.0.0.1:${(flux.address() as AddressInfo).port}`;
+  const ac = new AbortController();
+  const o = await creerClientPaperless({ url: u, jeton: JETON }).telechargerOriginal(1, ac.signal);
+  const lecture = new Response(o.contenu).text().catch((x: unknown) => x);
+  setTimeout(() => ac.abort(), 50);
+  const r = await lecture;
+  flux.closeAllConnections();
+  await new Promise<void>((ok) => flux.close(() => ok()));
+  expect(r).toBeInstanceOf(Error);
+});
