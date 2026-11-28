@@ -1,0 +1,13 @@
+# Contexte de construction de l'image : rien de local, aucun secret.
+node_modules
+.next
+dist
+.env*
+!.env.exemple
+.git
+.superpowers
+tests
+test-results
+playwright-report
+coverage
+*.tsbuildinfo

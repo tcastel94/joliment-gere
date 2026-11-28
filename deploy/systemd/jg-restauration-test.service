@@ -1,0 +1,14 @@
+# Test de restauration de la dernière sauvegarde dans un PostgreSQL temporaire (lancé par jg-restauration-test.timer).
+# Installer dans ~joliment/.config/systemd/user/ (voir docs/exploitation.md).
+[Unit]
+Description=Joliment Géré - test de restauration de la dernière sauvegarde
+# Rattrapage (Persistent=true) au démarrage après un jour rouge : la base est démarrée si besoin et passe avant.
+# Le script attend en plus, de façon bornée, le montage du NAS (JG_ATTENTE_NAS).
+Wants=joliment-db.service
+After=joliment-db.service
+
+[Service]
+Type=oneshot
+# JG_NAS_MONTAGE, JG_AGE_IDENTITE, POSTGRES_USER, POSTGRES_DB : voir deploy/env/joliment.env.exemple.
+EnvironmentFile=%h/.config/joliment/joliment.env
+ExecStart=%h/joliment-gere/deploy/scripts/jg-restauration-test.sh

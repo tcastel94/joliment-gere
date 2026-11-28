@@ -1,0 +1,6 @@
+// Point d'entrée du schéma : ré-exporte toutes les tables (utilisé par drizzle-kit et par db).
+export * from "./utilisateurs";
+export * from "./sessions";
+export * from "./audit";
+export * from "./secrets";
+export * from "./taches";

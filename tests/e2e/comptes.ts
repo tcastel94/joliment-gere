@@ -1,0 +1,46 @@
+// Comptes de test e2e (base de test uniquement) et aide `seConnecter`, réutilisée par les autres tests e2e.
+// Les tests qui MODIFIENT un compte (thème, verrou) ont un compte par projet Playwright (pc, telephone) : les deux
+// projets tournent en parallèle et ne doivent jamais partager une ligne `utilisateur` qu'ils modifient.
+import { expect, type Page } from "@playwright/test";
+
+export type CompteTest = { email: string; nom: string; mdp: string };
+
+export const COMPTES_TEST = {
+  a: { email: "a@exemple.test", nom: "Aline", mdp: "mot-de-passe-test-a" },
+  b: { email: "b@exemple.test", nom: "Bruno", mdp: "mot-de-passe-test-b" },
+} as const satisfies Record<string, CompteTest>;
+
+/** Comptes dédiés, un par projet : `theme` (test du thème) et `verrou` (test du verrouillage, jamais connecté). */
+export const COMPTES_DEDIES = {
+  theme: {
+    pc: { email: "theme-pc@exemple.test", nom: "Thème PC", mdp: "mot-de-passe-test-theme-pc" },
+    telephone: { email: "theme-telephone@exemple.test", nom: "Thème Téléphone", mdp: "mot-de-passe-test-theme-tel" },
+  },
+  verrou: {
+    pc: { email: "verrou-pc@exemple.test", nom: "Verrou PC", mdp: "mot-de-passe-test-verrou-pc" },
+    telephone: { email: "verrou-telephone@exemple.test", nom: "Verrou Téléphone", mdp: "mot-de-passe-test-verrou-tel" },
+  },
+} as const satisfies Record<string, Record<string, CompteTest>>;
+
+/** Tous les comptes à créer dans la base de test (tests/e2e/preparation-globale.ts). */
+export const TOUS_LES_COMPTES: CompteTest[] = [
+  ...Object.values(COMPTES_TEST),
+  ...Object.values(COMPTES_DEDIES).flatMap((parProjet) => Object.values(parProjet)),
+];
+
+/** Compte dédié `usage` du projet Playwright `projet` (info.project.name) ; erreur si le projet est inconnu. */
+export function compteDuProjet(usage: keyof typeof COMPTES_DEDIES, projet: string): CompteTest {
+  const compte = (COMPTES_DEDIES[usage] as Record<string, CompteTest>)[projet];
+  if (!compte) throw new Error(`Aucun compte « ${usage} » pour le projet Playwright « ${projet} ».`);
+  return compte;
+}
+
+/** Connecte le compte via le formulaire et attend l'accueil ; `base` permet de viser un autre serveur. */
+export async function seConnecter(page: Page, compte: keyof typeof COMPTES_TEST | CompteTest, base = ""): Promise<void> {
+  const { email, mdp, nom } = typeof compte === "string" ? COMPTES_TEST[compte] : compte;
+  await page.goto(`${base}/connexion`);
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Mot de passe").fill(mdp);
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.getByRole("heading", { name: `Bonjour ${nom}` })).toBeVisible();
+}

@@ -1,2 +1,30 @@
 .superpowers/
 node_modules/
+
+# dépendances
+/node_modules
+
+# Next.js
+/.next/
+/out/
+/build
+next-env.d.ts
+*.tsbuildinfo
+
+# tests
+/coverage
+/test-results/
+/playwright-report/
+
+# environnement (jamais de secret dans le dépôt)
+.env*
+!.env.exemple
+*.pem
+
+# divers
+.DS_Store
+npm-debug.log*
+.pnpm-debug.log*
+
+# worker construit (tsup)
+/dist/

@@ -1,0 +1,18 @@
+# Base PostgreSQL 16 de Joliment Géré : volume dédié, AUCUN port publié (accessible seulement via le réseau joliment).
+[Unit]
+Description=Joliment Géré - base PostgreSQL
+
+[Container]
+Image=docker.io/library/postgres:16
+# Nom de conteneur par défaut des quadlets : systemd-joliment-db (utilisé par DATABASE_URL et jg-demarrer.sh).
+Network=joliment.network
+Volume=joliment-db-data:/var/lib/postgresql/data:Z
+# POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB : voir deploy/env/joliment.env.exemple.
+EnvironmentFile=%h/.config/joliment/joliment.env
+
+[Service]
+Restart=on-failure
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

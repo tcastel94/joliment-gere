@@ -1,0 +1,40 @@
+# Image de Joliment Géré (application Next.js autonome + worker + scripts d'exploitation), Debian (glibc) pour les
+# binaires natifs @node-rs/argon2 et sharp. Construction : voir docs/exploitation.md.
+#   podman build -f deploy/Containerfile --build-arg GIT_SHA=$(git rev-parse --short HEAD) \
+#     -t localhost/joliment-gere:$(git rev-parse --short HEAD) -t localhost/joliment-gere:latest .
+ARG NODE_IMAGE=node:22-bookworm-slim
+
+# --- Étape 1 : dépendances de production seules (worker, migrations, scripts) ---
+FROM ${NODE_IMAGE} AS deps-prod
+RUN corepack enable
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --prod --frozen-lockfile
+
+# --- Étape 2 : construction (Next autonome, worker, scripts) ---
+FROM ${NODE_IMAGE} AS build
+RUN corepack enable
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN pnpm build
+
+# --- Étape 3 : exécution, utilisateur non root ---
+FROM ${NODE_IMAGE} AS runtime
+ARG GIT_SHA=inconnu
+LABEL org.opencontainers.image.title="Joliment Géré" \
+      org.opencontainers.image.revision="${GIT_SHA}"
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+WORKDIR /app
+# web/ : serveur Next autonome (server.js, .next/static, public) ; dist/ + node_modules/ : worker et scripts.
+COPY --from=build --chown=node:node /app/.next/standalone ./web
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/drizzle ./drizzle
+COPY --from=deps-prod --chown=node:node /app/node_modules ./node_modules
+COPY --from=deps-prod --chown=node:node /app/package.json ./package.json
+USER node
+EXPOSE 3000
+# Par défaut : migrations puis serveur (le quadlet worker remplace la commande).
+CMD ["sh", "-c", "node dist/migrer.js && exec node web/server.js"]

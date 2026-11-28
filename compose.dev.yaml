@@ -1,0 +1,32 @@
+# Bases PostgreSQL locales de développement et de test (docker compose ou podman-compose).
+# Identifiants factices, réservés à la machine locale (ports liés à 127.0.0.1).
+name: joliment-gere
+
+services:
+  db-dev:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jg
+      POSTGRES_PASSWORD: jg_dev_local
+      POSTGRES_DB: jg
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - jg-dev-donnees:/var/lib/postgresql/data
+
+  db-test:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jg
+      POSTGRES_PASSWORD: jg_test_local
+      POSTGRES_DB: jg_test
+    ports:
+      - "127.0.0.1:5434:5432"
+    # Base de test jetable : stockée en mémoire.
+    tmpfs:
+      - /var/lib/postgresql/data
+
+volumes:
+  jg-dev-donnees:
