@@ -33,6 +33,9 @@ export const mail = pgTable("mail", {
   /** Essais de tri automatique échoués (3 → « à vérifier »). */
   essaisTri: integer("essais_tri").notNull().default(0),
   indexeAt: timestamp("indexe_at", { withTimezone: true }),
+  /** Essais d'indexation échoués (3 → `erreur_index` posée, le mail n'est plus sélectionné). */
+  essaisIndex: integer("essais_index").notNull().default(0),
+  erreurIndex: text("erreur_index"),
   creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
   majAt: timestamp("maj_at", { withTimezone: true }).notNull().defaultNow(),
 });

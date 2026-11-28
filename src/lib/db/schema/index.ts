@@ -8,3 +8,4 @@ export * from "./ia";
 export * from "./mails";
 export * from "./documents";
 export * from "./drive";
+export * from "./fragments";

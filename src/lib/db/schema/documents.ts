@@ -22,6 +22,9 @@ export const document = pgTable("document", {
   /** Document qui remplace celui-ci (nouvelle version) ; pas de clé étrangère : le lien est purement indicatif. */
   remplacePar: uuid("remplace_par"),
   indexeAt: timestamp("indexe_at", { withTimezone: true }),
+  /** Essais d'indexation échoués (3 → `erreur_index` posée, le document n'est plus sélectionné). */
+  essaisIndex: integer("essais_index").notNull().default(0),
+  erreurIndex: text("erreur_index"),
   creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
