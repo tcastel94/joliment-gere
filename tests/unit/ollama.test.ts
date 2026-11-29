@@ -92,6 +92,33 @@ test("délai dépassé, 5xx ou serveur injoignable donnent ErreurIaIndisponible"
   await expect(mort.incorporer(["a"])).rejects.toBeInstanceOf(ErreurIaIndisponible);
 });
 
+test("modèle absent (404, ou 400 « model not found ») : ErreurIaIndisponible (configuration), jamais une réponse invalide", async () => {
+  reponse = { statut: 404, corps: { error: 'model "embed-test" not found, try pulling it first' } };
+  const e404 = await client().incorporer(["a"]).catch((e: unknown) => e);
+  expect(e404).toBeInstanceOf(ErreurIaIndisponible);
+  expect((e404 as ErreurIaIndisponible).delai).toBe(false);
+  await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema })).rejects.toBeInstanceOf(ErreurIaIndisponible);
+  reponse = { statut: 400, corps: { error: 'model "modele-test" not found, try pulling it first' } };
+  await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema })).rejects.toBeInstanceOf(ErreurIaIndisponible);
+  reponse = { statut: 401, corps: {} };
+  await expect(client().incorporer(["a"])).rejects.toBeInstanceOf(ErreurIaIndisponible);
+  // Un autre 400 reste une réponse invalide (la demande elle-même est en cause).
+  reponse = { statut: 400, corps: { error: "invalid input" } };
+  await expect(client().incorporer(["a"])).rejects.toBeInstanceOf(ErreurIaReponseInvalide);
+});
+
+test("seul un délai dépassé est marqué « delai » ; serveur injoignable, 5xx et annulation ne le sont pas", async () => {
+  reponse = { statut: 200, corps: { message: { content: "{}" } }, attenteMs: 500 };
+  const expiree = await client().discuterJson({ systeme: "S", utilisateur: "U", schema, delaiMs: 50 }).catch((e: unknown) => e);
+  expect(expiree).toBeInstanceOf(ErreurIaIndisponible);
+  expect((expiree as ErreurIaIndisponible).delai).toBe(true);
+  reponse = { statut: 503, corps: {} };
+  expect(((await client().incorporer(["a"]).catch((e: unknown) => e)) as ErreurIaIndisponible).delai).toBe(false);
+  const mort = creerClientOllama({ url: "http://127.0.0.1:1", modele: "m", modeleEmbed: "e" });
+  expect(((await mort.incorporer(["a"]).catch((e: unknown) => e)) as ErreurIaIndisponible).delai).toBe(false);
+  expect(((await client().incorporer(["a"], AbortSignal.abort()).catch((e: unknown) => e)) as ErreurIaIndisponible).delai).toBe(false);
+});
+
 test("un signal déjà déclenché donne ErreurIaIndisponible", async () => {
   await expect(client().incorporer(["a"], AbortSignal.abort())).rejects.toBeInstanceOf(ErreurIaIndisponible);
 });

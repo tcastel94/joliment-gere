@@ -9,11 +9,18 @@ import { clientIaFactice } from "./factices";
 
 export const DIMENSION_EMBEDDING = 1024; // bge-m3
 
-/** Ollama injoignable, délai dépassé, appel interrompu ou 5xx. */
+/**
+ * Ollama ne peut pas répondre maintenant : injoignable, délai dépassé, appel interrompu, 5xx, ou configuration
+ * (modèle absent : 404 ou 400 « model not found » ; accès refusé : 401/403). Ce n'est jamais la faute de l'élément
+ * traité, sauf peut-être pour un délai dépassé (`delai` = true) : un texte peut faire expirer Ollama à chaque essai.
+ */
 export class ErreurIaIndisponible extends Error {
-  constructor(message = "L'assistant IA n'est pas disponible.") {
+  /** Vrai seulement si le délai de l'appel a expiré (pas pour une annulation de l'appelant ni une panne franche). */
+  readonly delai: boolean;
+  constructor(message = "L'assistant IA n'est pas disponible.", options: { delai?: boolean } = {}) {
     super(message);
     this.name = "ErreurIaIndisponible";
+    this.delai = options.delai ?? false;
   }
 }
 /** Réponse d'Ollama illisible, hors schéma ou de mauvaise dimension. */
@@ -42,7 +49,10 @@ export function creerClientOllama(c: { url: string; modele: string; modeleEmbed:
 
   /** POST JSON avec délai et annulation ; renvoie le JSON de la réponse. */
   async function poster(chemin: string, corps: unknown, delaiMs: number, signal?: AbortSignal): Promise<unknown> {
-    const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(delaiMs)]) : AbortSignal.timeout(delaiMs);
+    const minuteur = AbortSignal.timeout(delaiMs);
+    const sig = signal ? AbortSignal.any([signal, minuteur]) : minuteur;
+    // Délai dépassé seulement si c'est le minuteur, et non l'appelant, qui a interrompu l'appel.
+    const indisponible = () => new ErreurIaIndisponible(undefined, { delai: minuteur.aborted && !signal?.aborted });
     let reponse: Response;
     try {
       reponse = await fetch(`${base}${chemin}`, {
@@ -52,17 +62,23 @@ export function creerClientOllama(c: { url: string; modele: string; modeleEmbed:
         signal: sig,
       });
     } catch {
-      throw new ErreurIaIndisponible();
+      throw indisponible();
     }
     if (!reponse.ok) {
-      await reponse.body?.cancel().catch(() => undefined);
-      if (reponse.status >= 500) throw new ErreurIaIndisponible();
+      // Le corps d'une erreur d'Ollama est court ({"error": "..."}) ; il n'est jamais journalisé.
+      const texte = reponse.status === 400 ? await reponse.text().catch(() => "") : "";
+      if (reponse.status !== 400) await reponse.body?.cancel().catch(() => undefined);
+      if (reponse.status >= 500) throw indisponible();
+      // Configuration (modèle non installé, accès refusé) : aucun élément n'est en cause, comme une panne.
+      if (reponse.status === 404 || reponse.status === 401 || reponse.status === 403 || /model[\s\S]*not found/i.test(texte)) {
+        throw new ErreurIaIndisponible("Ollama est mal configuré (modèle absent ou accès refusé).");
+      }
       throw new ErreurIaReponseInvalide(`Ollama a répondu ${reponse.status}.`);
     }
     try {
       return await reponse.json();
     } catch {
-      if (sig.aborted) throw new ErreurIaIndisponible();
+      if (sig.aborted) throw indisponible();
       throw new ErreurIaReponseInvalide();
     }
   }
