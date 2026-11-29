@@ -32,15 +32,17 @@ export default async function PageDocument({ params }: { params: Promise<{ id: s
           </a>
         </p>
       ) : null}
-      {type === "application/pdf" ? (
+      {d.remplacePar ? null : type === "application/pdf" ? (
         <iframe title={`Aperçu de ${d.titre}`} src={src} className="h-[75vh] w-full rounded-xl border" />
-      ) : type.startsWith("image/") && type !== "image/heic" && type !== "image/heif" ? (
+      ) : ["image/jpeg", "image/png", "image/webp"].includes(type) ? (
         // eslint-disable-next-line @next/next/no-img-element -- fichier authentifié servi par notre API, pas d'optimisation possible
         <img src={src} alt={`Aperçu de ${d.titre}`} className="max-h-[75vh] w-fit max-w-full rounded-xl border object-contain" />
       ) : null}
-      <a href={src} download className="inline-flex min-h-11 w-fit items-center text-base underline underline-offset-4">
-        Télécharger le fichier
-      </a>
+      {d.remplacePar ? null : (
+        <a href={`${src}?telecharger=1`} className="inline-flex min-h-11 w-fit items-center text-base underline underline-offset-4">
+          Télécharger le fichier
+        </a>
+      )}
     </div>
   );
 }

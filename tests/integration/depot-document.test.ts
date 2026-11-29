@@ -56,3 +56,14 @@ test("une photo JPEG et une photo HEIC sont acceptées, pas une absence de fichi
   expect((await deposerDocument(null, uid)).ok).toBe(false);
   expect(await compter()).toBe(2);
 });
+
+test("sans type déclaré, les octets décident ; un mp4 déclaré HEIC est refusé", async () => {
+  const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic"), Buffer.alloc(8)]);
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(8)]);
+  expect((await deposerDocument(new File([heic], "p.heic", { type: "" }), uid)).ok).toBe(true);
+  const [t] = await db.select().from(televersement);
+  expect(t!.typeMime).toBe("image/heic");
+  expect((await deposerDocument(new File([mp4], "v.heic", { type: "image/heic" }), uid)).ok).toBe(false);
+  expect((await deposerDocument(new File([Buffer.from("MZ....")], "x", { type: "" }), uid)).ok).toBe(false);
+  expect(await compter()).toBe(1);
+});

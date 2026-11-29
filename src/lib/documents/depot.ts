@@ -21,13 +21,24 @@ const FAMILLES_PAR_MIME: Record<string, Famille> = {
   "image/heif": "heic",
 };
 
+const MARQUES_HEIC = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"]);
+
+const MIME_PAR_FAMILLE: Record<Famille, string> = {
+  pdf: "application/pdf",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  heic: "image/heic",
+};
+
 /** Famille réelle du fichier d'après ses premiers octets, ou null si le format n'est pas accepté. */
 export function familleParOctets(o: Buffer): Famille | null {
   if (o.length >= 4 && o.subarray(0, 4).toString("latin1") === "%PDF") return "pdf";
   if (o.length >= 3 && o[0] === 0xff && o[1] === 0xd8 && o[2] === 0xff) return "jpeg";
   if (o.length >= 4 && o[0] === 0x89 && o.subarray(1, 4).toString("latin1") === "PNG") return "png";
   if (o.length >= 12 && o.subarray(0, 4).toString("latin1") === "RIFF" && o.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
-  if (o.length >= 12 && o.subarray(4, 8).toString("latin1") === "ftyp") return "heic";
+  // HEIC/HEIF : boîte « ftyp » puis marque de 4 octets ; un mp4 (isom, mp42…) n'est pas une image.
+  if (o.length >= 12 && o.subarray(4, 8).toString("latin1") === "ftyp" && MARQUES_HEIC.has(o.subarray(8, 12).toString("latin1"))) return "heic";
   return null;
 }
 
@@ -36,8 +47,11 @@ export async function deposerDocument(fichier: unknown, utilisateurId: string): 
   if (!(fichier instanceof File) || fichier.size === 0) return { ok: false, message: "Choisissez un document à ajouter." };
   if (fichier.size > TAILLE_MAX_DEPOT) return { ok: false, message: "Ce fichier est trop lourd (25 Mo au plus)." };
   const contenu = Buffer.from(await fichier.arrayBuffer());
-  const attendue = FAMILLES_PAR_MIME[fichier.type.toLowerCase()];
-  if (!attendue || familleParOctets(contenu) !== attendue) {
+  // Type absent (certains téléphones n'en envoient pas pour le HEIC) : on se fie aux octets réels.
+  const reelle = familleParOctets(contenu);
+  const declaree = fichier.type.toLowerCase();
+  const attendue = declaree === "" ? reelle : FAMILLES_PAR_MIME[declaree];
+  if (!attendue || reelle !== attendue) {
     return { ok: false, message: "Ce type de fichier n'est pas accepté. Choisissez un PDF ou une photo." };
   }
   const origineId = randomUUID();
@@ -45,7 +59,7 @@ export async function deposerDocument(fichier: unknown, utilisateurId: string): 
     origine: "depot",
     origineId,
     nom: fichier.name.slice(0, 200) || "document",
-    typeMime: fichier.type.toLowerCase(),
+    typeMime: declaree || MIME_PAR_FAMILLE[attendue],
     contenu,
     creePar: utilisateurId,
   });

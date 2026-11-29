@@ -47,11 +47,19 @@ test("le fichier est servi en ligne, sans cache ; un id inconnu donne 404", asyn
   expect(inconnu.status()).toBe(404);
 });
 
+test("la variante de téléchargement envoie un attachment nommé", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  const r = await page.request.get(`/api/documents/${ID_DOCUMENT_CONSULTATION}/fichier?telecharger=1`);
+  expect(r.status()).toBe(200);
+  expect(r.headers()["content-disposition"]).toBe("attachment; filename*=UTF-8''Facture%20de%20test.pdf");
+});
+
 test("la page d'un document affiche l'aperçu PDF", async ({ page }, info) => {
   await seConnecter(page, compteDuProjet("documents", info.project.name));
   await page.goto(`/documents/${ID_DOCUMENT_CONSULTATION}`);
   await expect(page.getByRole("heading", { name: "Facture de test.pdf" })).toBeVisible();
   await expect(page.locator("iframe[title]")).toHaveAttribute("src", `/api/documents/${ID_DOCUMENT_CONSULTATION}/fichier`);
+  await expect(page.getByRole("link", { name: "Télécharger le fichier" })).toHaveAttribute("href", /\?telecharger=1$/);
 });
 
 test("la page d'un mail montre son texte brut, sans balise injectée, et la pièce jointe liée", async ({ page }, info) => {
