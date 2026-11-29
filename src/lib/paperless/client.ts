@@ -4,6 +4,13 @@
 import { configPaperless } from "@/lib/connecteurs/config";
 import { env } from "@/lib/env";
 
+
+/**
+ * Version de l'API demandée à Paperless. La 5 est refusée par Paperless 3.5.1 (406 « Invalid version ») ; la 9 renvoie
+ * les tâches sous la forme lue ici (`status` en majuscules, `related_document`, `result` en texte). La 10 change ces
+ * champs (`result_data`, `related_document_ids`) : ne monter qu'en adaptant `etatTeleversement`.
+ */
+export const VERSION_API = 9;
 export class ErreurPaperless extends Error {
   constructor(
     message: string,
@@ -99,7 +106,7 @@ export function creerClientPaperless(
       try {
         reponse = await fetch(`${base}${chemin}`, {
           ...init,
-          headers: { ...init.headers, Authorization: `Token ${c.jeton}`, Accept: "application/json; version=5" },
+          headers: { ...init.headers, Authorization: `Token ${c.jeton}`, Accept: `application/json; version=${VERSION_API}` },
           signal: ctrl.signal,
         });
       } catch {
