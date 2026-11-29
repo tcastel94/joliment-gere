@@ -15,6 +15,11 @@ réelle, adresse ni secret dans ce fichier : les vraies questions vivent **hors 
 À faire par Jeff, dans l'ordre de la partie « Bloc 1a » de `docs/exploitation.md`.
 
 - [ ] **Step 2 : déploiement** : image pgvector, reconstruction app et worker, migrations passées (`jg systemctl --user status 'joliment-*'` : trois unités actives).
+  - [ ] Image `docker.io/pgvector/pgvector:0.8.7-pg16-trixie` (PostgreSQL 16.16, Debian trixie, comme le volume existant).
+    Versions de collation identiques :
+    `jg podman exec -it systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" -c "select datname, datcollversion, pg_database_collation_actual_version(oid) from pg_database;"`
+    → pour chaque base, les deux dernières colonnes sont égales (`template0` peut avoir une `datcollversion` vide).
+    En cas d'écart : ne pas continuer (index de texte à reconstruire, voir `docs/exploitation.md`).
 - [ ] **Step 3 : secrets** enregistrés : `paperless.jeton`, `imap.mot_de_passe_application`, `drive.compte_service`, `anthropic.cle_api` ;
   variables `JG_PAPERLESS_URL`, `JG_IMAP_UTILISATEUR` (et Ollama si non défaut) renseignées.
 - [ ] **Step 4 : Ollama** : `curl -s http://192.168.2.3:11434/api/tags` liste `bge-m3` et le modèle de réponse.
@@ -43,9 +48,22 @@ réelle, adresse ni secret dans ce fichier : les vraies questions vivent **hors 
   ensuite dans la page Documents.
 - [ ] **Step 10 : question depuis le téléphone** : réponse lisible, sources visibles et ouvrables.
 
+## Panne du NAS
+
+- [ ] **Step 11 : NAS éteint 30 min** : arrêter Ollama et Paperless sur l'Unraid (ou couper le NAS) pendant 30 minutes,
+  alors que des mails arrivent, puis les redémarrer. Pendant la coupure puis une heure après le redémarrage :
+  - [ ] aucun mail n'est parti dans « À vérifier » à cause de la panne (onglet À vérifier inchangé ;
+    `select count(*) from mail where essais_tri > 0;` vaut 0) ;
+  - [ ] aucune `erreur_index` posée (`select count(*) from mail where erreur_index is not null;` et idem sur `document` : 0) ;
+  - [ ] `derniere_erreur` lisible dans `execution_tache` pendant la coupure (« Ollama injoignable : tri reporté »,
+    « Paperless injoignable : envoi reporté »…), puis la tâche repasse en réussite après le redémarrage ;
+  - [ ] une question posée pendant la coupure propose le secours Claude (si des extraits existent) au lieu de dire
+    seulement que l'assistant est indisponible ; rien ne part sans accord ;
+  - [ ] après le redémarrage, les mails en attente sont triés et les documents en attente arrivent dans Paperless.
+
 ## Clôture
 
-- [ ] **Step 11 : validation** : tout ce qui précède est coché. Alors seulement, Jeff pose le tag :
+- [ ] **Step 12 : validation** : tout ce qui précède est coché. Alors seulement, Jeff pose le tag :
   `git commit` de ce fichier mis à jour (`docs: recette du bloc 1a validée`), puis `git tag bloc-1a`.
 
 Date de la recette manuelle : __ / __ / ____ ; validée par : Jeff ☐ Morgane ☐
