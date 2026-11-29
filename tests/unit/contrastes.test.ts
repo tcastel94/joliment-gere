@@ -19,6 +19,7 @@ describe.each(["clair", "sombre"] as const)("palette %s", (nom) => {
   paires.push(["surAccent/accent", p.surAccent, p.accent]);
   paires.push(["blanc/vedetteDebut", "#ffffff", p.vedetteDebut]);
   paires.push(["blanc/vedetteFin", "#ffffff", p.vedetteFin]);
+  paires.push(["pdfTexte/pdfFond", p.pdfTexte, p.pdfFond]);
   it.each(paires)("%s ≥ 4,5", (_n, a, b) => {
     expect(contraste(a, b)).toBeGreaterThanOrEqual(4.5);
   });
@@ -40,6 +41,8 @@ describe("globals.css", () => {
       "--border": "trait",
       "--douce": "douce",
       "--lien": "lien",
+      "--vignette-pdf": "pdfFond",
+      "--vignette-pdf-texte": "pdfTexte",
     };
     for (const [variable, cle] of Object.entries(attendus)) {
       const m = brut.match(new RegExp(`${variable}:\\s*light-dark\\(\\s*(#[0-9a-f]{6})\\s*,\\s*(#[0-9a-f]{6})\\s*\\)`));

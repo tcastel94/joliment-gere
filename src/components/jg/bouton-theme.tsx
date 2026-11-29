@@ -1,6 +1,7 @@
 // Bouton de thème (client) : bascule clair ↔ sombre et enregistre le choix via l'action existante `modifierTheme`.
 // Depuis « systeme », on passe à l'opposé du thème actuellement affiché. La classe est appliquée tout de suite, sans rechargement.
-// Prop : className? (taille ou rayon propres à un écran).
+// Prop : className? (ajustement propre à un écran) ; par défaut, le bouton des en-têtes de page (44 px sur téléphone,
+// 48 px à partir de 640 px, icône à l'échelle).
 // L'état affiché (icône, libellé) est lu dans le DOM via useSyncExternalStore : correct dès l'hydratation, sans clignotement.
 "use client";
 import { Moon, Sun } from "lucide-react";
@@ -12,6 +13,10 @@ import { Bouton } from "@/components/jg/bouton";
 import { cn } from "@/lib/utils";
 
 const REQUETE_SOMBRE = "(prefers-color-scheme: dark)";
+
+/** Forme du bouton dans les en-têtes de page (accueil, Questions, Documents, page d'un document ou d'un mail). */
+const CLASSE_EN_TETE =
+  "size-11 min-w-11 flex-none rounded-[14px] px-0 sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]";
 
 /** Vrai si le thème actuellement affiché est sombre (classe .dark, ou appareil en mode « systeme »). */
 function estSombre(): boolean {
@@ -53,7 +58,7 @@ export function BoutonTheme({ className }: { className?: string } = {}) {
   }
 
   return (
-    <Bouton variante="secondaire" size="icon" className={cn("size-11 min-w-11 px-0", className)} onClick={basculer} aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"}>
+    <Bouton variante="secondaire" size="icon" className={cn(CLASSE_EN_TETE, className)} onClick={basculer} aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"}>
       {sombre ? <Sun /> : <Moon />}
     </Bouton>
   );

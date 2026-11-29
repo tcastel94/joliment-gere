@@ -18,6 +18,7 @@ import { Bouton } from "@/components/jg/bouton";
 import { Carte } from "@/components/jg/carte";
 import { Compteur } from "@/components/jg/compteur";
 import { EntetePage } from "@/components/jg/entete-page";
+import { EtatVide } from "@/components/jg/etat-vide";
 import { Initiale } from "@/components/jg/initiale";
 import { Onglets } from "@/components/jg/onglets";
 import { Pastille } from "@/components/jg/pastille";
@@ -68,7 +69,7 @@ export default async function PageDocuments({ searchParams }: { searchParams: Pr
           actions={
             <>
               <AjoutDocument />
-              <BoutonTheme className="flex-none rounded-[14px] sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]" />
+              <BoutonTheme />
             </>
           }
         />
@@ -207,14 +208,14 @@ async function Progression({ etat }: { etat: EtatCollecte }) {
 
       <Carte delai={360} titre="Derniers documents" className="gap-3">
         {docs.length === 0 ? (
-          <p className="text-muted-foreground">Aucun document pour le moment.</p>
+          <EtatVide titre="Aucun document pour le moment." className="py-4" />
         ) : (
           <ul className="flex flex-col gap-1">
             {docs.map((d) => (
               <li key={d.id}>
                 <Link
                   href={`/documents/${d.id}`}
-                  className="-mx-2 flex min-h-11 items-center gap-3 rounded-2xl px-2 py-2 outline-none hover:bg-douce focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="-mx-2 flex min-h-11 items-center gap-3 rounded-2xl px-2 py-2 outline-hidden hover:bg-douce focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   <Pastille icone={<FileText />} />
                   <span className="flex min-w-0 flex-col">
@@ -286,7 +287,7 @@ function LigneARegarder({ href, puce, titre, texte }: { href?: string; puce: key
   return (
     <li>
       {href ? (
-        <Link href={href} className={cn(classe, "outline-none hover:brightness-[.98] focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:brightness-110")}>
+        <Link href={href} className={cn(classe, "outline-hidden hover:brightness-[.98] focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:brightness-110")}>
           {contenu}
         </Link>
       ) : (
@@ -305,8 +306,8 @@ async function ListeMails({ statut, page }: { statut: "a_verifier" | "ecarte"; p
   const base = aVerifier ? "/documents?onglet=a-verifier" : "/documents?onglet=ecartes";
   if (total === 0) {
     return (
-      <div className="jg-entree rounded-3xl bg-card p-8 text-center text-[17px] font-bold shadow-carte">
-        {aVerifier ? "Tout est trié. Merci !" : "Aucun mail écarté."}
+      <div className="jg-entree rounded-3xl bg-card text-card-foreground shadow-carte">
+        <EtatVide titre={aVerifier ? "Tout est trié. Merci !" : "Aucun mail écarté."} className="py-8" />
       </div>
     );
   }
@@ -329,7 +330,7 @@ async function ListeMails({ statut, page }: { statut: "a_verifier" | "ecarte"; p
               <Initiale nom={nom} ton={aVerifier ? "couleur" : "neutre"} />
               <Link
                 href={`/mails/${m.id}`}
-                className="flex min-w-0 flex-[1_1_220px] flex-col gap-[3px] rounded-lg text-foreground outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex min-w-0 flex-[1_1_220px] flex-col gap-[3px] rounded-lg text-foreground outline-hidden hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <span className={cn("text-[15px] break-words", aVerifier ? "font-extrabold" : "font-bold")}>{m.objet || "(sans objet)"}</span>
                 <span className="text-[13px] break-words text-muted-foreground">

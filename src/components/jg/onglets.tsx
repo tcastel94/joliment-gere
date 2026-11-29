@@ -21,7 +21,7 @@ export function Onglets({ libelle, onglets, actif }: { libelle: string; onglets:
             role="tab"
             aria-selected={choisi}
             className={cn(
-              "inline-flex min-h-11 flex-auto flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-[14px] px-2.5 py-1 text-sm font-bold transition-[color,background-color] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-[400px]:gap-x-1.5 max-[400px]:px-2 max-[400px]:text-[13px] sm:flex-none sm:px-[18px] sm:text-[15px]",
+              "inline-flex min-h-11 flex-auto flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-[14px] px-2.5 py-1 text-sm font-bold transition-[color,background-color] outline-hidden focus-visible:ring-3 focus-visible:ring-ring/50 max-[400px]:gap-x-1.5 max-[400px]:px-2 max-[400px]:text-[13px] sm:flex-none sm:px-[18px] sm:text-[15px]",
               choisi ? "bg-card text-foreground shadow-carte" : "text-muted-foreground hover:text-foreground",
             )}
           >

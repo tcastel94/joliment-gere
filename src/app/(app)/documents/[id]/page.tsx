@@ -75,7 +75,7 @@ export default async function PageDocument({ params }: { params: Promise<{ id: s
     <div className="flex flex-col gap-[18px] sm:gap-[22px]">
       <div className="jg-entree flex items-center justify-between gap-3">
         {origine ? <LienRetour href={`/mails/${origine.id}`}>Retour au mail</LienRetour> : <LienRetour href="/documents">Retour aux documents</LienRetour>}
-        <BoutonTheme className="flex-none rounded-[14px] sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]" />
+        <BoutonTheme />
       </div>
 
       <header className="jg-entree flex flex-col gap-2" style={{ animationDelay: "40ms" }}>

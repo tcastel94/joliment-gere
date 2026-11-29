@@ -51,6 +51,9 @@
   --ombre-vedette: 0 18px 40px -18px rgba(31, 111, 209, 0.55);
   --vert: #3bb273;
   --orange: #f5a524;
+  /* Vignette « PDF » des pièces jointes (texte ≥ 4,5:1 sur son fond dans les deux thèmes). */
+  --vignette-pdf: light-dark(#ffe1e1, #4a1f24);
+  --vignette-pdf-texte: light-dark(#8a1c1c, #ffc9c9);
   --ombre-carte: 0 1px 2px rgba(20, 32, 51, 0.06), 0 8px 24px -12px rgba(20, 32, 51, 0.12);
 }
 
@@ -81,6 +84,8 @@
   --color-douce: var(--douce);
   --color-vert: var(--vert);
   --color-orange: var(--orange);
+  --color-vignette-pdf: var(--vignette-pdf);
+  --color-vignette-pdf-texte: var(--vignette-pdf-texte);
   --background-image-vedette: var(--vedette);
   --shadow-carte: var(--ombre-carte);
   --shadow-vedette: var(--ombre-vedette);

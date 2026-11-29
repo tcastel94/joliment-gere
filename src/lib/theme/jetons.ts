@@ -16,6 +16,9 @@ export type Jetons = {
   /** Départ et arrivée du dégradé du bandeau vedette (texte blanc dessus ≥ 4,5:1). */
   vedetteDebut: string;
   vedetteFin: string;
+  /** Vignette « PDF » des pièces jointes : fond et texte. */
+  pdfFond: string;
+  pdfTexte: string;
 };
 
 export const PALETTE: { clair: Jetons; sombre: Jetons } = {
@@ -33,6 +36,8 @@ export const PALETTE: { clair: Jetons; sombre: Jetons } = {
     orange: "#f5a524",
     vedetteDebut: "#1a5fc0",
     vedetteFin: "#2a74d6",
+    pdfFond: "#ffe1e1",
+    pdfTexte: "#8a1c1c",
   },
   sombre: {
     fond: "#0e141d",
@@ -48,6 +53,8 @@ export const PALETTE: { clair: Jetons; sombre: Jetons } = {
     orange: "#f5a524",
     vedetteDebut: "#1a5fc0",
     vedetteFin: "#2a74d6",
+    pdfFond: "#4a1f24",
+    pdfTexte: "#ffc9c9",
   },
 };
 

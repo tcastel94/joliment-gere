@@ -7,7 +7,7 @@ import { actionConnexion, type EtatConnexion } from "@/lib/auth/actions";
 
 const ETAT_INITIAL: EtatConnexion = { erreur: null };
 const CHAMP =
-  "h-[54px] w-full rounded-2xl border-[1.5px] border-input bg-card px-[18px] text-base text-foreground outline-none focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/40";
+  "h-[54px] w-full rounded-2xl border-[1.5px] border-input bg-card px-[18px] text-base text-foreground outline-hidden focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/40";
 
 export function FormulaireConnexion() {
   const [etat, envoyer, enCours] = useActionState(actionConnexion, ETAT_INITIAL);

@@ -12,15 +12,10 @@ import { Bouton } from "@/components/jg/bouton";
 import { Carte } from "@/components/jg/carte";
 import type { SourceCitee } from "@/lib/assistant/moteur";
 import { formaterDateParis } from "@/lib/dates";
+import { nomExpediteur } from "@/lib/mails/expediteur";
 import { demanderAClaudeAction, poserQuestionAction, refuserSecoursAction, type IssueAction } from "./actions";
 
 const MSG_INDISPONIBLE = "Je n'ai pas pu répondre pour l'instant. Réessayez dans quelques minutes.";
-
-/** Nom affiché de l'expéditeur : « Nom <adresse> » devient « Nom » ; sans nom, l'adresse telle quelle. */
-function nomExpediteur(brut: string): string {
-  const m = /^\s*"?([^"<]+?)"?\s*<[^>]*>\s*$/.exec(brut);
-  return (m?.[1] ?? brut).trim();
-}
 
 /** Date de la source : le moteur la transmet en Date, mais elle peut arriver sous forme de texte ISO après sérialisation. */
 function dateSource(d: Date | string | null): string {
@@ -42,10 +37,13 @@ function numerosDuMarqueur(interieur: string): number[] {
 
 const MARQUEUR = /(\[\d+(?:\s*[,\-–]\s*\d+)*\])/;
 
-/** Texte de la réponse : chaque marqueur [n] dont la source existe devient une petite pastille cliquable vers `#source-n`. */
+/**
+ * Texte de la réponse : chaque marqueur [n] dont la source existe devient une petite pastille cliquable vers `#source-n`.
+ * Un très long mot (adresse, référence) passe à la ligne au lieu de faire déborder la page sur téléphone.
+ */
 function TexteReponse({ texte, numeros }: { texte: string; numeros: Set<number> }) {
   return (
-    <p className="text-[17px] leading-relaxed whitespace-pre-line sm:text-[19px] sm:leading-[1.6]">
+    <p className="min-w-0 text-[17px] leading-relaxed break-words whitespace-pre-line sm:text-[19px] sm:leading-[1.6]">
       {texte.split(MARQUEUR).map((morceau, i) => {
         if (!MARQUEUR.test(morceau)) return <Fragment key={i}>{morceau}</Fragment>;
         const liste = numerosDuMarqueur(morceau.slice(1, -1));
@@ -58,7 +56,7 @@ function TexteReponse({ texte, numeros }: { texte: string; numeros: Set<number> 
                 href={`#source-${n}`}
                 aria-label={`Source ${n}`}
                 title={`Voir la source ${n}`}
-                className="mx-0.5 inline-flex size-[22px] items-center justify-center rounded-[7px] bg-primary align-[2px] text-xs font-extrabold text-primary-foreground no-underline outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="mx-0.5 inline-flex size-[22px] items-center justify-center rounded-[7px] bg-primary align-[2px] text-xs font-extrabold text-primary-foreground no-underline outline-hidden hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 {n}
               </a>
@@ -79,7 +77,7 @@ function CarteSource({ s }: { s: SourceCitee }) {
     <li id={`source-${s.numero}`} className="scroll-mt-6 target:ring-2 target:ring-primary rounded-[18px]">
       <Link
         href={href}
-        className="flex min-h-11 gap-3.5 rounded-[18px] bg-douce p-4 text-foreground transition-transform outline-none hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex min-h-11 gap-3.5 rounded-[18px] bg-douce p-4 text-foreground transition-transform outline-hidden hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <span className="flex size-7 flex-none items-center justify-center rounded-[9px] bg-primary text-sm font-extrabold text-primary-foreground">{s.numero}</span>
         <span className="flex min-w-0 flex-col gap-1">
@@ -129,12 +127,12 @@ export function FormulaireQuestion({ texteInitial }: { texteInitial: string }) {
               maxLength={1000}
               autoComplete="off"
               defaultValue={texteInitial}
-              className="h-[50px] w-full min-w-0 rounded-[14px] border-none bg-white px-4 text-base text-[#142033] outline-none placeholder:text-[#5b6678] focus-visible:ring-3 focus-visible:ring-white/70 sm:h-14 sm:flex-1 sm:rounded-2xl sm:px-5"
+              className="h-[50px] w-full min-w-0 rounded-[14px] border-none bg-white px-4 text-base text-[#142033] outline-hidden placeholder:text-[#5b6678] focus-visible:ring-3 focus-visible:ring-white/70 sm:h-14 sm:flex-1 sm:rounded-2xl sm:px-5"
             />
             <button
               type="submit"
               disabled={enCours}
-              className="h-12 flex-none rounded-[14px] bg-[#0e2a52] px-[26px] text-base font-bold text-white transition-[filter,scale] duration-150 outline-none hover:brightness-125 focus-visible:ring-3 focus-visible:ring-white/70 active:scale-[.97] disabled:opacity-60 sm:h-14 sm:rounded-2xl"
+              className="h-12 flex-none rounded-[14px] bg-[#0e2a52] px-[26px] text-base font-bold text-white transition-[filter,scale] duration-150 outline-hidden hover:brightness-125 focus-visible:ring-3 focus-visible:ring-white/70 active:scale-[.97] disabled:opacity-60 sm:h-14 sm:rounded-2xl"
             >
               Demander
             </button>

@@ -39,7 +39,7 @@ export default async function PageAccueil() {
             {d.phrase}
           </p>
         </div>
-        <BoutonTheme className="flex-none rounded-[14px] sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]" />
+        <BoutonTheme />
       </header>
 
       <Bandeau delai={DELAIS.bandeau} className="gap-3 rounded-3xl p-[18px] sm:gap-[18px] sm:rounded-[28px] sm:p-7">
@@ -56,11 +56,11 @@ export default async function PageAccueil() {
               maxLength={1000}
               autoComplete="off"
               placeholder="Une question sur vos documents"
-              className="h-[50px] w-full min-w-0 rounded-[14px] border-none bg-white px-4 text-base text-[#142033] outline-none placeholder:text-[#5b6678] focus-visible:ring-3 focus-visible:ring-white/70 sm:h-14 sm:flex-1 sm:rounded-2xl sm:px-5"
+              className="h-[50px] w-full min-w-0 rounded-[14px] border-none bg-white px-4 text-base text-[#142033] outline-hidden placeholder:text-[#5b6678] focus-visible:ring-3 focus-visible:ring-white/70 sm:h-14 sm:flex-1 sm:rounded-2xl sm:px-5"
             />
             <button
               type="submit"
-              className="h-12 flex-none rounded-[14px] bg-[#0e2a52] px-[26px] text-base font-bold text-white transition-[filter,scale] duration-150 outline-none hover:brightness-125 focus-visible:ring-3 focus-visible:ring-white/70 active:scale-[.97] sm:h-14 sm:rounded-2xl"
+              className="h-12 flex-none rounded-[14px] bg-[#0e2a52] px-[26px] text-base font-bold text-white transition-[filter,scale] duration-150 outline-hidden hover:brightness-125 focus-visible:ring-3 focus-visible:ring-white/70 active:scale-[.97] sm:h-14 sm:rounded-2xl"
             >
               Demander
             </button>
@@ -77,7 +77,7 @@ export default async function PageAccueil() {
               {/* Fond bleu nuit translucide (et non blanc comme la maquette) : le texte blanc garde un contraste ≥ 4,5:1. */}
               <Link
                 href={`/questions?q=${encodeURIComponent(s)}`}
-                className="inline-flex min-h-11 items-center rounded-full border whitespace-nowrap border-white/45 bg-[#0e2a52]/20 px-4 text-sm font-semibold text-white transition-colors outline-none hover:bg-[#0e2a52]/35 focus-visible:ring-3 focus-visible:ring-white/70"
+                className="inline-flex min-h-11 items-center rounded-full border whitespace-nowrap border-white/45 bg-[#0e2a52]/20 px-4 text-sm font-semibold text-white transition-colors outline-hidden hover:bg-[#0e2a52]/35 focus-visible:ring-3 focus-visible:ring-white/70"
               >
                 {s}
               </Link>

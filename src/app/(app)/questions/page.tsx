@@ -35,7 +35,7 @@ export default async function PageQuestions({ searchParams }: { searchParams: Pr
         <EntetePage
           titre="Questions"
           sousTitre="L'assistant cherche dans vos mails et documents, et vous montre toujours d'où vient sa réponse."
-          actions={<BoutonTheme className="flex-none rounded-[14px] sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]" />}
+          actions={<BoutonTheme />}
         />
       </div>
       {alerte ? (
@@ -58,7 +58,7 @@ export default async function PageQuestions({ searchParams }: { searchParams: Pr
               <li key={h.id}>
                 <Link
                   href={`/questions?q=${encodeURIComponent(h.texte)}`}
-                  className="flex min-h-11 items-center gap-3.5 rounded-[18px] bg-card px-[18px] py-4 text-foreground shadow-carte transition-transform outline-none hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="flex min-h-11 items-center gap-3.5 rounded-[18px] bg-card px-[18px] py-4 text-foreground shadow-carte transition-transform outline-hidden hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   <MessageCircle aria-hidden="true" className="size-5 flex-none text-lien" />
                   <span className="flex min-w-0 flex-col gap-0.5">

@@ -8,7 +8,7 @@ export function LienRetour({ href, children }: { href: string; children: React.R
   return (
     <Link
       href={href}
-      className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[15px] font-bold text-lien outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[15px] font-bold text-lien outline-hidden hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <ChevronLeft aria-hidden="true" className="size-[18px]" strokeWidth={2.2} />
       {children}

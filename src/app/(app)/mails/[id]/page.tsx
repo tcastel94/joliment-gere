@@ -112,7 +112,7 @@ export default async function PageMail({ params }: { params: Promise<{ id: strin
     <div className="flex flex-col gap-[18px] sm:gap-[22px]">
       <div className="jg-entree flex items-center justify-between gap-3">
         <LienRetour href={RETOUR[m.statut] ?? "/documents"}>Retour aux documents</LienRetour>
-        <BoutonTheme className="flex-none rounded-[14px] sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]" />
+        <BoutonTheme />
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -151,7 +151,7 @@ export default async function PageMail({ params }: { params: Promise<{ id: strin
                         aria-hidden="true"
                         className={cn(
                           "flex h-12 w-10 flex-none items-center justify-center rounded-[10px] text-[11px] font-extrabold",
-                          p.vignette.pdf ? "bg-[#ffe1e1] text-[#8a1c1c]" : "bg-card text-lien",
+                          p.vignette.pdf ? "bg-vignette-pdf text-vignette-pdf-texte" : "bg-card text-lien",
                         )}
                       >
                         {p.vignette.texte}
@@ -168,7 +168,7 @@ export default async function PageMail({ params }: { params: Promise<{ id: strin
                       {p.documentId ? (
                         <Link
                           href={`/documents/${p.documentId}`}
-                          className={cn(classe, "text-foreground outline-none hover:brightness-[.98] focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:brightness-110")}
+                          className={cn(classe, "text-foreground outline-hidden hover:brightness-[.98] focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:brightness-110")}
                         >
                           {contenu}
                         </Link>
@@ -196,7 +196,7 @@ export default async function PageMail({ params }: { params: Promise<{ id: strin
                   <li key={q.id}>
                     <Link
                       href={`/questions?q=${encodeURIComponent(q.texte)}`}
-                      className="inline-flex min-h-11 items-center rounded-lg text-sm font-semibold break-words text-lien outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
+                      className="inline-flex min-h-11 items-center rounded-lg text-sm font-semibold break-words text-lien outline-hidden hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
                       « {q.texte} »
                     </Link>

@@ -1,30 +1,35 @@
 // Navigation principale (direction A) : barre latérale sur PC (≥ 1024 px), barre en bas sur téléphone (< 1024 px).
 // Une seule des deux est visible à la fois (l'autre est masquée par CSS, donc absente de l'affichage et de l'accessibilité).
 // Le nom affiché du compte connecté vient du gabarit serveur (session vérifiée) et arrive en propriété.
+// Une entrée est active sur sa page et ses sous-pages ; « Documents » l'est aussi sur la page d'un mail (/mails/<id>),
+// qu'on ouvre depuis l'écran Documents.
 "use client";
 import { FileTextIcon, HouseIcon, MessageCircleQuestionIcon, SlidersHorizontalIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-const ENTREES = [
+const ENTREES: { href: string; libelle: string; Icone: typeof HouseIcon; aussi?: string[] }[] = [
   { href: "/", libelle: "Accueil", Icone: HouseIcon },
   { href: "/questions", libelle: "Questions", Icone: MessageCircleQuestionIcon },
-  { href: "/documents", libelle: "Documents", Icone: FileTextIcon },
+  { href: "/documents", libelle: "Documents", Icone: FileTextIcon, aussi: ["/mails"] },
   { href: "/reglages", libelle: "Réglages", Icone: SlidersHorizontalIcon },
-] as const;
+];
+
+/** Vrai si `chemin` est `base` ou l'une de ses sous-pages. */
+const sous = (chemin: string, base: string) => chemin === base || chemin.startsWith(base + "/");
 
 function Entrees({ lateral }: { lateral: boolean }) {
   const chemin = usePathname();
-  return ENTREES.map(({ href, libelle, Icone }) => {
-    const actif = href === "/" ? chemin === "/" : (chemin === href || chemin.startsWith(href + "/"));
+  return ENTREES.map(({ href, libelle, Icone, aussi = [] }) => {
+    const actif = href === "/" ? chemin === "/" : [href, ...aussi].some((base) => sous(chemin, base));
     return (
       <Link
         key={href}
         href={href}
         aria-current={actif ? "page" : undefined}
         className={cn(
-          "flex items-center transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+          "flex items-center transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-hidden",
           lateral
             ? "min-h-12 gap-3 rounded-2xl px-3.5 text-[15px] font-bold"
             : "min-h-12 min-w-12 flex-1 flex-col justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-bold",
