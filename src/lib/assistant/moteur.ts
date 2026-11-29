@@ -230,6 +230,7 @@ async function secoursClaude(p: {
 /** Raison détaillée d'une réponse locale rejetée ; destinée au script de diagnostic (jamais affichée ni journalisée). */
 export type DiagnosticReponse = {
   fragments: number;
+  sources?: string[];
   statutModele?: ReponseIa["statut"];
   reponseModele?: string;
   citations?: number[];
@@ -298,6 +299,7 @@ async function repondre(
           .map((x) => texteExtrait(trouves[x - 1]!));
         deps.diagnostic({
           fragments: trouves.length,
+          sources: trouves.map((f) => (f.source.type === "mail" ? `mail : ${f.source.objet}` : `document : ${f.source.titre}`)),
           statutModele: r.statut,
           reponseModele: r.reponse,
           citations: r.citations,
@@ -308,7 +310,11 @@ async function repondre(
       if (e instanceof ErreurIaIndisponible) raison = "ollama_indisponible";
       else if (e instanceof ErreurIaReponseInvalide) raison = "pas_de_reponse_fiable";
       else throw e;
-      deps.diagnostic?.({ fragments: trouves.length, erreur: e.name });
+      deps.diagnostic?.({
+        fragments: trouves.length,
+        sources: trouves.map((f) => (f.source.type === "mail" ? `mail : ${f.source.objet}` : `document : ${f.source.titre}`)),
+        erreur: e.name,
+      });
     }
   }
 

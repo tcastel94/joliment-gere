@@ -68,7 +68,7 @@ test("discuterJson envoie /api/chat (stream false, format schéma, température 
   expect(c.stream).toBe(false);
   // Sans réflexion : avec qwen3.5:9b, la réflexion fait passer un classement de 0,8 s à 60-100 s (délai dépassé).
   expect(c.think).toBe(false);
-  expect(c.options).toEqual({ temperature: 0 });
+  expect(c.options).toEqual({ temperature: 0, num_ctx: 16384 });
   expect(c.messages).toEqual([
     { role: "system", content: "S" },
     { role: "user", content: "U" },
