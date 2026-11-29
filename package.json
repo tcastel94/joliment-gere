@@ -19,6 +19,7 @@
     "db:migrate": "drizzle-kit migrate",
     "jg:utilisateur": "tsx scripts/creer-utilisateur.ts",
     "jg:secret": "tsx scripts/definir-secret.ts",
+    "jg:questions-reference": "tsx scripts/questions-reference.ts",
     "test:bats": "bats tests/bats"
   },
   "dependencies": {

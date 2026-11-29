@@ -4,12 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## État du dépôt
 
-Le **Bloc 0 (socle)** est terminé : il a été fusionné dans `main`, installé sur clawhost et sa recette a été validée le 28/11/2026 (tag `bloc-0`, détails et dérogation sur le compte de Morgane dans `docs/recette/bloc-0.md`). **Prochaine étape : le plan du Bloc 1** (documents et fournisseurs, voir la spec §11). Installation et exploitation : `docs/exploitation.md`. Documents de référence :
+Le **Bloc 0 (socle)** est terminé : il a été fusionné dans `main`, installé sur clawhost et sa recette a été validée le 28/11/2026 (tag `bloc-0`, détails et dérogation sur le compte de Morgane dans `docs/recette/bloc-0.md`). Le **Bloc 1a (documents et assistant)** est **implémenté sur la branche `bloc-1a`, recette à faire** (`docs/recette/bloc-1a.md`) ; le 1b (factures) viendra ensuite. Installation et exploitation : `docs/exploitation.md` (partie « Bloc 1a » pour les secrets, variables et premier passage). Documents de référence :
 
 - `docs/superpowers/specs/2026-11-28-joliment-gere-design.md` : la **spec**. On y trouve les objectifs, les anti-objectifs, l'architecture, les entités et les 7 blocs de livraison.
-- `docs/superpowers/plans/2026-11-28-joliment-gere-bloc0-socle.md` : le **plan du Bloc 0** (socle), découpé en 12 tâches TDD avec cases à cocher. Il doit être exécuté avec `superpowers:subagent-driven-development` ou `superpowers:executing-plans`.
+- `docs/superpowers/specs/2026-11-28-joliment-gere-bloc1-design.md` : la conception du **Bloc 1** (documents, fournisseurs, assistant) ; `docs/superpowers/plans/2026-11-28-joliment-gere-bloc1a-documents-assistant.md` : le **plan du Bloc 1a**.
+- `docs/superpowers/plans/2026-11-28-joliment-gere-bloc0-socle.md` : le plan du Bloc 0 (terminé), 12 tâches TDD. Les plans s'exécutent avec `superpowers:subagent-driven-development` ou `superpowers:executing-plans`.
 
-Les blocs 1 à 6 auront chacun leur propre plan, écrit **après** la recette du bloc précédent. Un bloc doit être complet et testé avant de commencer le suivant.
+Les blocs suivants auront chacun leur propre plan, écrit **après** la recette du bloc précédent. Un bloc doit être complet et testé avant de commencer le suivant.
 
 Légende de la spec : **[Décidé]** = non négociable · **[Proposition]** = à valider avec Jeff · **[Builder]** = libre à l'implémenteur.
 
@@ -29,6 +30,8 @@ pnpm test:e2e                              # Playwright, projets "pc" et "teleph
 pnpm exec playwright test tests/e2e/pwa.spec.ts --project pc   # un seul fichier e2e
 pnpm test:bats                             # scripts deploy/ (bats npm + stubs PATH), inclut shellcheck
 pnpm jg:utilisateur --email <e> --nom <n>  # créer/mettre à jour un compte (max 2 ; ferme les sessions au changement de mdp)
+pnpm jg:secret <nom>                       # enregistrer un secret chiffré (valeur sur stdin) : paperless.jeton, imap.mot_de_passe_application, drive.compte_service, anthropic.cle_api
+pnpm jg:questions-reference <fichier.json> # rejeu des questions de référence, Ollama seul ; le fichier doit être HORS du dépôt (code 2 sinon)
 ```
 
 - Les tests d'intégration et l'e2e **partagent la base de test** (`DATABASE_URL_TEST`, recréée à chaque fichier/run) : ne jamais les lancer en parallèle. Une garde refuse toute base dont le nom ne finit pas par `_test`.
@@ -44,6 +47,7 @@ pnpm jg:utilisateur --email <e> --nom <n>  # créer/mettre à jour un compte (ma
 - **Worker** (`src/worker/planificateur.ts`, lire l'en-tête) : chaque exécution a son propre `AbortSignal` ; une exécution expirée ou interrompue n'est jamais comptée comme réussie, et une même tâche ne tourne jamais deux fois en même temps dans le processus. Les tâches doivent être idempotentes et écrire en une seule transaction finale.
 - **Service worker** (`public/sw.js`) : il ne met en cache que la page de pause et les icônes. Il affiche la pause sur erreur réseau, sur 502/503/504 (Tailscale répond 502 quand l'appli est arrêtée) ou après 8 s sans réponse. Modifier `hors-ligne.html` impose d'incrémenter la version du cache.
 - **NAS Unraid** (192.168.2.3) : il héberge Paperless-ngx (moteur documentaire, que les utilisateurs ne voient jamais : toute l'UI est maison), Ollama (IA locale pour l'extraction et la classification) et les sauvegardes chiffrées avec `age`. Sur clawhost, les sauvegardes vont dans `/mnt/nas/joliment` (fstab, CIFS, montage de `//TCASTELNAS/backups/joliment-gere` appartenant à `joliment`). Un dossier créé en root dans le terminal de l'Unraid n'est pas inscriptible par SMB : créer les dossiers du NAS depuis un montage SMB.
+- **Documents et assistant (Bloc 1a)** : relève IMAP (`releve-mails`) → tri (`tri-mails`) → envoi à Paperless (`envoi-paperless`, aussi pour Drive via `synchro-drive` en lecture seule et pour les dépôts de l'appli) → `indexation` (vecteurs pgvector, `bge-m3`) → questions (`src/lib/assistant/moteur.ts`). Les tâches sont inactives tant que leur secret ou leur URL manque. Ollama répond d'abord ; Claude n'est appelé qu'avec l'accord de l'utilisateur (ou son réglage de secours automatique), sous plafond mensuel. La **garde des chiffres** refuse toute réponse dont un chiffre n'est pas justifié par une source, et sans source l'assistant dit « rien trouvé ». `JG_CONNECTEURS_FACTICES` (tests) n'est accepté que sur une base `*_test`.
 - **Partage du travail entre IA** : Ollama local lit et extrait ; l'API Claude rédige (courriers, analyses, conseils). **L'IA ne calcule jamais un chiffre affiché** : les chiffres viennent du SQL et du code, l'IA reçoit ces chiffres. Les sorties de l'IA sont validées par un JSON schema. En dessous du seuil de confiance, l'élément part dans la file « À vérifier ».
 - **Jours rouges Tempo** : tout est éteint. Le worker rattrape les tâches au démarrage (`rattraperTachesEnRetard`, une seule mise en file par tâche grâce à `singletonKey`). Les tâches doivent être idempotentes. **Un envoi en attente n'est jamais envoyé automatiquement au redémarrage** : il est re-présenté pour confirmation.
 - Le journal d'audit `journal_audit` est **inaltérable**, grâce à des triggers SQL (migration manuelle `drizzle/0001_audit_inalterable.sql`). `journaliser()` refuse les clés de `details` qui contiennent mot/password/secret/jeton/token.
