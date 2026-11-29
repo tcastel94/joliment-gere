@@ -15,7 +15,7 @@ test("question connue : réponse avec une source cliquable", async ({ page }, in
   await poser(page, "Quel est le contrat de chaudière de la maison ?");
   // Le marqueur [1] du texte est rendu en pastille cliquable qui mène à la carte de la source.
   await expect(page.getByText("D'après l'extrait")).toBeVisible();
-  const marqueur = page.getByRole("link", { name: "1", exact: true });
+  const marqueur = page.getByRole("link", { name: "Source 1", exact: true });
   await expect(marqueur).toHaveAttribute("href", "#source-1");
   await expect(page.locator("#source-1")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
@@ -37,6 +37,21 @@ test("l'historique du foyer liste la question posée", async ({ page }, info) =>
   await page.reload();
   const historique = page.getByRole("region", { name: "Vos questions précédentes" });
   await expect(historique.getByText("Quel est le contrat de chaudière de la maison ?").first()).toBeVisible();
+});
+
+test("un clic dans l'historique remet la question dans le champ", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  await poser(page, "Quel est le contrat de chaudière de la maison ?");
+  await expect(page.getByText("D'après l'extrait")).toBeVisible();
+  // L'historique se met à jour sans rechargement ; on retape autre chose puis on clique l'entrée.
+  const historique = page.getByRole("region", { name: "Vos questions précédentes" });
+  const entree = historique.getByRole("link", { name: /Quel est le contrat de chaudière/ }).first();
+  await expect(entree).toBeVisible();
+  await page.getByLabel("Votre question").fill("autre chose");
+  await entree.click();
+  await expect(page.getByLabel("Votre question")).toHaveValue("Quel est le contrat de chaudière de la maison ?");
+  await expect(page.getByText("D'après l'extrait")).toHaveCount(0);
 });
 
 test("réponse locale impossible : accord demandé, puis refus", async ({ page }, info) => {

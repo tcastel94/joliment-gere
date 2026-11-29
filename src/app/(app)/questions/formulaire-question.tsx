@@ -5,6 +5,7 @@
 "use client";
 import { Search, Sparkles, TriangleAlert } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useState, useTransition } from "react";
 import { Bandeau } from "@/components/jg/bandeau";
 import { Bouton } from "@/components/jg/bouton";
@@ -53,8 +54,9 @@ function TexteReponse({ texte, numeros }: { texte: string; numeros: Set<number> 
           <Fragment key={i}>
             {liste.map((n) => (
               <a
-                key={n}
+                key={`${i}-${n}`}
                 href={`#source-${n}`}
+                aria-label={`Source ${n}`}
                 title={`Voir la source ${n}`}
                 className="mx-0.5 inline-flex size-[22px] items-center justify-center rounded-[7px] bg-primary align-[2px] text-xs font-extrabold text-primary-foreground no-underline outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50"
               >
@@ -93,11 +95,13 @@ function CarteSource({ s }: { s: SourceCitee }) {
 export function FormulaireQuestion({ texteInitial }: { texteInitial: string }) {
   const [issue, setIssue] = useState<IssueAction | null>(null);
   const [enCours, demarrer] = useTransition();
+  const router = useRouter();
 
   function poser(formData: FormData) {
     setIssue(null);
     demarrer(async () => {
       setIssue(await poserQuestionAction(formData).catch((): IssueAction => ({ type: "erreur" })));
+      router.refresh(); // l'historique « Vos questions précédentes » montre aussitôt la nouvelle question
     });
   }
 
@@ -105,6 +109,7 @@ export function FormulaireQuestion({ texteInitial }: { texteInitial: string }) {
     demarrer(async () => {
       const action = oui ? demanderAClaudeAction : refuserSecoursAction;
       setIssue(await action(questionId).catch((): IssueAction => ({ type: "erreur" })));
+      router.refresh();
     });
   }
 
@@ -193,7 +198,7 @@ function Resultat({ issue, accord }: { issue: IssueAction; accord: (id: string, 
       );
     }
     case "rien_trouve":
-      return <Message titre="Je n'ai rien trouvé dans vos documents." detail="Aucun mail ni document ne parle de ce sujet pour l'instant." />;
+      return <Message titre="Je n'ai rien trouvé dans vos documents." />;
     case "secours_propose":
       return (
         <Carte className="gap-4 rounded-[22px] border-[1.5px] border-orange/60 p-5 sm:rounded-3xl sm:p-7">

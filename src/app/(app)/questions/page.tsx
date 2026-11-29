@@ -43,7 +43,8 @@ export default async function PageQuestions({ searchParams }: { searchParams: Pr
           Budget Claude du mois utilisé à 80 %
         </p>
       ) : null}
-      <FormulaireQuestion texteInitial={initiale} />
+      {/* key : un nouveau ?q= (clic dans l'historique) remonte le formulaire, donc remplit le champ et efface l'ancien résultat. */}
+      <FormulaireQuestion key={initiale} texteInitial={initiale} />
 
       <section aria-labelledby="titre-historique" className="jg-entree flex flex-col gap-3" style={{ animationDelay: "160ms" }}>
         <h2 id="titre-historique" className="text-lg font-extrabold">
