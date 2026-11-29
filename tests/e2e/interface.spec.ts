@@ -22,6 +22,28 @@ test("PC : barre latérale", async ({ page }, info) => {
   await expect(page.getByTestId("nav-bas")).toBeHidden();
 });
 
+test("PC : la barre latérale nomme le compte connecté et marque la page courante", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc");
+  await seConnecter(page, "a");
+  const nav = page.getByTestId("nav-laterale");
+  await expect(nav).toContainText("Connecté en tant que");
+  await expect(nav).toContainText("Aline");
+  await expect(nav.getByRole("link", { name: "Accueil" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Réglages" })).not.toHaveAttribute("aria-current", "page");
+  await page.goto("/reglages");
+  await expect(nav.getByRole("link", { name: "Réglages" })).toHaveAttribute("aria-current", "page");
+});
+
+test("téléphone : 4 libellés en bas, sans défilement horizontal", async ({ page }, info) => {
+  test.skip(info.project.name !== "telephone");
+  await seConnecter(page, "b");
+  const nav = page.getByTestId("nav-bas");
+  for (const nom of ["Accueil", "Questions", "Documents", "Réglages"]) {
+    await expect(nav.getByRole("link", { name: nom })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 test("le thème est propre à chaque utilisateur et persiste", async ({ page }, info) => {
   // Compte propre au projet : pc et telephone tournent en parallèle et ne partagent jamais ce thème.
   await seConnecter(page, compteDuProjet("theme", info.project.name));
