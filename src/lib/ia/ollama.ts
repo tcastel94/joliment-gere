@@ -109,6 +109,9 @@ export function creerClientOllama(c: { url: string; modele: string; modeleEmbed:
             { role: "user", content: utilisateur },
           ],
           stream: false,
+          // Pas de réflexion préalable : avec un modèle « qui réfléchit » (qwen3.5:9b), elle porte un classement de
+          // 0,8 s à 60-100 s et fait expirer les appels ; la sortie reste contrainte par le schéma JSON.
+          think: false,
           format: z.toJSONSchema(schema),
           options: { temperature: 0 },
         },

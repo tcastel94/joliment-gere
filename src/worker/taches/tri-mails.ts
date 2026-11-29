@@ -22,7 +22,8 @@ import type { DefinitionTache } from "@/worker/planificateur";
 
 export const NOM_TRI_MAILS = "tri-mails";
 export const INTERVALLE_TRI_MAILS_MINUTES = 5;
-const MAILS_IA_MAX_PAR_PASSAGE = 100;
+// Sans réflexion, un classement prend environ 1 s : 300 mails tiennent dans l'expiration (30 min, voir plus bas).
+const MAILS_IA_MAX_PAR_PASSAGE = 300;
 export const ESSAIS_TRI_MAX = 3;
 export const MESSAGE_IA_INJOIGNABLE = "Ollama injoignable : tri reporté";
 
@@ -72,6 +73,7 @@ export function creerTacheTriMails(opts: { ia?: () => ClientIa } = {}): Definiti
   return {
     nom: NOM_TRI_MAILS,
     intervalleMinutes: INTERVALLE_TRI_MAILS_MINUTES,
+    expirationSecondes: 30 * 60,
     async executer({ signal }) {
       const regles = await db.select().from(regleTri);
       const boite = (await configImap())?.utilisateur ?? null;
