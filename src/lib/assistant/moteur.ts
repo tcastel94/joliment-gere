@@ -34,7 +34,8 @@ import { chiffresNonJustifies, numerosCites } from "./garde-chiffres";
 import { ajouterConsommation, consommationDuMois, moisParis, plafondMensuel, SEUIL_ALERTE } from "./consommation";
 
 /** Fragments donnés à Ollama (petite fenêtre de contexte) et à Claude (recherche élargie). */
-export const FRAGMENTS_OLLAMA = 8;
+// 8 passages se révélaient trop peu sur une vraie boîte (bonne source souvent 9e ou 10e) ; le modèle en lit 15 sans peine.
+export const FRAGMENTS_OLLAMA = 15;
 export const FRAGMENTS_CLAUDE = 25;
 /** Au-delà, Ollama est jugé trop lent : le secours peut être proposé. */
 export const DELAI_OLLAMA_MS = 60_000;

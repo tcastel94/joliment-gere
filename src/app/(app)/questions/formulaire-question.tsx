@@ -10,6 +10,8 @@ import { formaterDateParis } from "@/lib/dates";
 import { demanderAClaudeAction, poserQuestionAction, refuserSecoursAction, type IssueAction } from "./actions";
 
 const MSG_INDISPONIBLE = "Je n'ai pas pu répondre pour l'instant. Réessayez dans quelques minutes.";
+const MSG_PAS_DE_REPONSE_SURE =
+  "Je n'ai pas trouvé de réponse sûre dans vos documents. Essayez une question plus précise (un nom de fournisseur, un bien, une date).";
 
 /** Nom affiché de l'expéditeur : « Nom <adresse> » devient « Nom » ; sans nom, l'adresse telle quelle. */
 function nomExpediteur(brut: string): string {
@@ -115,6 +117,9 @@ function Resultat({ issue, accord }: { issue: IssueAction; accord: (id: string, 
     case "plafond_atteint":
       return <p className="text-lg">Le budget Claude du mois est atteint. Réessayez le mois prochain ou augmentez le plafond.</p>;
     case "indisponible":
+      // Ollama a lu les passages mais n'y a pas trouvé de réponse sûre : ce n'est pas une panne, réessayer n'y changera rien.
+      if (issue.raison === "pas_de_reponse_fiable") return <p className="text-lg">{MSG_PAS_DE_REPONSE_SURE}</p>;
+      return <p className="text-lg">{MSG_INDISPONIBLE}</p>;
     case "erreur":
       return <p className="text-lg">{MSG_INDISPONIBLE}</p>;
   }
