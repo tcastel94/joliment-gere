@@ -58,3 +58,12 @@ test("obtenirClientPaperless renvoie le faux client unique si JG_CONNECTEURS_FAC
   expect(await obtenir()).toBe(await obtenir());
   expect(obtenirClientPaperless).toBeTypeOf("function");
 });
+
+test("supprimerDocument : le document disparaît, l'opération est rejouable et le contenu peut être renvoyé", async () => {
+  const e = await f.etatTeleversement(await f.televerser(fichier("a-supprimer")));
+  if (e.etat !== "reussi") throw new Error("inattendu");
+  await f.supprimerDocument(e.documentId);
+  await f.supprimerDocument(e.documentId);
+  await expect(f.lireDocument(e.documentId)).rejects.toBeInstanceOf(ErreurPaperless);
+  expect((await f.etatTeleversement(await f.televerser(fichier("a-supprimer")))).etat).toBe("reussi");
+});

@@ -51,3 +51,6 @@ services:
       PAPERLESS_TIKA_ENABLED: "1"
       PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000
       PAPERLESS_TIKA_ENDPOINT: http://tika:9998
+      # Refuser un fichier identique à un document déjà présent (en 3.x, un doublon est accepté par défaut) : Joliment
+      # Géré reçoit alors « It is a duplicate of … (#id) » et rattache le document existant au lieu d'en créer un second.
+      PAPERLESS_CONSUMER_DELETE_DUPLICATES: "true"

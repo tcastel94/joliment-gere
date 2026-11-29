@@ -7,7 +7,7 @@ import { creerClientPaperless, ErreurPaperless } from "@/lib/paperless/client";
 const JETON = "jeton-secret-de-test-123";
 let serveur: Server;
 let url: string;
-let requetes: { methode: string; chemin: string; auth?: string; corps: string }[] = [];
+let requetes: { methode: string; chemin: string; auth?: string; accept?: string; corps: string }[] = [];
 let reponse: { statut: number; corps: unknown; type?: string } = { statut: 200, corps: {} };
 
 async function lireCorps(req: IncomingMessage): Promise<string> {
@@ -19,7 +19,7 @@ async function lireCorps(req: IncomingMessage): Promise<string> {
 beforeAll(async () => {
   serveur = createServer(async (req, res) => {
     const corps = await lireCorps(req);
-    requetes.push({ methode: req.method ?? "", chemin: req.url ?? "", auth: req.headers.authorization, corps });
+    requetes.push({ methode: req.method ?? "", chemin: req.url ?? "", auth: req.headers.authorization, accept: req.headers.accept, corps });
     res.statusCode = reponse.statut;
     res.setHeader("content-type", reponse.type ?? "application/json");
     res.end(typeof reponse.corps === "string" ? reponse.corps : JSON.stringify(reponse.corps));
@@ -49,6 +49,8 @@ test("televerser envoie le multipart avec l'en-tête Token et renvoie l'uuid", a
   expect(r.methode).toBe("POST");
   expect(r.chemin).toBe("/api/documents/post_document/");
   expect(r.auth).toBe(`Token ${JETON}`);
+  // Paperless 3.5.1 refuse la version 5 (406 « Invalid version ») ; la version 9 garde la forme attendue des tâches.
+  expect(r.accept).toBe("application/json; version=9");
   expect(r.corps).toContain('name="document"');
   expect(r.corps).toContain("facture.pdf");
   expect(r.corps).toContain("Ma facture");
@@ -223,4 +225,21 @@ test("l'annulation par l'appelant reste active sur le flux de téléchargement",
   flux.closeAllConnections();
   await new Promise<void>((ok) => flux.close(() => ok()));
   expect(r).toBeInstanceOf(Error);
+});
+
+test("supprimerDocument : DELETE du document puis vidage de la corbeille pour ce seul document", async () => {
+  reponse = { statut: 204, corps: "" };
+  await client().supprimerDocument(7);
+  expect(requetes.map((r) => `${r.methode} ${r.chemin}`)).toEqual(["DELETE /api/documents/7/", "POST /api/trash/"]);
+  expect(JSON.parse(requetes[1]!.corps)).toEqual({ documents: [7], action: "empty" });
+  expect(requetes[0]!.auth).toBe(`Token ${JETON}`);
+});
+
+test("supprimerDocument : un document déjà absent (404) n'est pas une erreur ; un 500 est une erreur temporaire", async () => {
+  reponse = { statut: 404, corps: { detail: "introuvable" } };
+  await expect(client().supprimerDocument(8)).resolves.toBeUndefined();
+  reponse = { statut: 500, corps: "" };
+  const e = await client().supprimerDocument(8).catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(ErreurPaperless);
+  expect((e as ErreurPaperless).temporaire).toBe(true);
 });

@@ -4,6 +4,13 @@
 import { configPaperless } from "@/lib/connecteurs/config";
 import { env } from "@/lib/env";
 
+
+/**
+ * Version de l'API demandée à Paperless. La 5 est refusée par Paperless 3.5.1 (406 « Invalid version ») ; la 9 renvoie
+ * les tâches sous la forme lue ici (`status` en majuscules, `related_document`, `result` en texte). La 10 change ces
+ * champs (`result_data`, `related_document_ids`) : ne monter qu'en adaptant `etatTeleversement`.
+ */
+export const VERSION_API = 9;
 export class ErreurPaperless extends Error {
   constructor(
     message: string,
@@ -39,6 +46,8 @@ export type ClientPaperless = {
     id: number,
     signal?: AbortSignal,
   ): Promise<{ contenu: ReadableStream<Uint8Array>; type: string; nom: string }>;
+  /** Supprime un document puis vide la corbeille de Paperless pour ce document (suppression définitive). */
+  supprimerDocument(id: number, signal?: AbortSignal): Promise<void>;
 };
 
 const DELAI_MS = 60_000;
@@ -99,7 +108,7 @@ export function creerClientPaperless(
       try {
         reponse = await fetch(`${base}${chemin}`, {
           ...init,
-          headers: { ...init.headers, Authorization: `Token ${c.jeton}`, Accept: "application/json; version=5" },
+          headers: { ...init.headers, Authorization: `Token ${c.jeton}`, Accept: `application/json; version=${VERSION_API}` },
           signal: ctrl.signal,
         });
       } catch {
@@ -204,6 +213,27 @@ export function creerClientPaperless(
         },
         true,
       );
+    },
+
+    async supprimerDocument(id, signal) {
+      const rien = async () => undefined;
+      // Un document déjà absent (404) est considéré comme supprimé : l'opération reste rejouable.
+      try {
+        await appeler(`/api/documents/${id}/`, { method: "DELETE" }, signal, rien);
+      } catch (e) {
+        if (!(e instanceof ErreurPaperless && e.statut === 404)) throw e;
+      }
+      // Paperless 3 met le document à la corbeille : on la vide pour ce seul document.
+      try {
+        await appeler(
+          "/api/trash/",
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documents: [id], action: "empty" }) },
+          signal,
+          rien,
+        );
+      } catch (e) {
+        if (!(e instanceof ErreurPaperless && e.statut === 404)) throw e;
+      }
     },
   };
 }
