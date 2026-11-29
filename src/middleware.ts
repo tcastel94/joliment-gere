@@ -20,6 +20,8 @@ export function middleware(requete: NextRequest) {
 
   const jeton = requete.cookies.get(NOM_COOKIE_SESSION)?.value;
   if (!jeton) {
+    // Une route d'API répond 401 (jamais de redirection HTML vers la page de connexion).
+    if (pathname.startsWith("/api/")) return NextResponse.json({ erreur: "Connexion requise." }, { status: 401 });
     const url = requete.nextUrl.clone();
     url.pathname = "/connexion";
     url.search = "";

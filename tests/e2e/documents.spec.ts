@@ -1,0 +1,72 @@
+// Tests e2e des documents : dépôt d'un PDF (message exact) et refus d'un faux PDF, route fichier (401 sans cookie,
+// 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée) et clic sur une source.
+import path from "node:path";
+import { expect, test } from "@playwright/test";
+import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, seConnecter } from "./comptes";
+
+const fichier = (nom: string) => path.resolve(__dirname, "fichiers", nom);
+
+test("ajout d'un PDF : message de confirmation", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents");
+  await page.getByLabel("Ajouter un document").setInputFiles(fichier("depot.pdf"));
+  await expect(page.getByText("Document ajouté, il sera lisible dans quelques minutes.")).toBeVisible();
+});
+
+test("un faux PDF est refusé avec un message simple", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents");
+  await page.getByLabel("Ajouter un document").setInputFiles(fichier("faux.pdf"));
+  await expect(page.getByText("Ce type de fichier n'est pas accepté. Choisissez un PDF ou une photo.")).toBeVisible();
+});
+
+test("le champ fichier accepte PDF et images sans forcer l'appareil photo", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents");
+  const champ = page.getByLabel("Ajouter un document");
+  await expect(champ).toHaveAttribute("accept", "application/pdf,image/*");
+  await expect(champ).not.toHaveAttribute("capture", /.*/);
+});
+
+test("le fichier d'un document sans cookie répond 401, sans redirection", async ({ playwright, baseURL }) => {
+  const contexte = await playwright.request.newContext({ baseURL });
+  const r = await contexte.get(`/api/documents/${ID_DOCUMENT_CONSULTATION}/fichier`, { maxRedirects: 0 });
+  expect(r.status()).toBe(401);
+  await contexte.dispose();
+});
+
+test("le fichier est servi en ligne, sans cache ; un id inconnu donne 404", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  const ok = await page.request.get(`/api/documents/${ID_DOCUMENT_CONSULTATION}/fichier`);
+  expect(ok.status()).toBe(200);
+  expect(ok.headers()["content-type"]).toContain("application/pdf");
+  expect(ok.headers()["content-disposition"]).toBe("inline");
+  expect(ok.headers()["cache-control"]).toBe("private, no-store");
+  expect((await ok.body()).subarray(0, 4).toString()).toBe("%PDF");
+  const inconnu = await page.request.get("/api/documents/aaaaaaaa-0000-4000-8000-0000000000ff/fichier");
+  expect(inconnu.status()).toBe(404);
+});
+
+test("la page d'un document affiche l'aperçu PDF", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto(`/documents/${ID_DOCUMENT_CONSULTATION}`);
+  await expect(page.getByRole("heading", { name: "Facture de test.pdf" })).toBeVisible();
+  await expect(page.locator("iframe[title]")).toHaveAttribute("src", `/api/documents/${ID_DOCUMENT_CONSULTATION}/fichier`);
+});
+
+test("la page d'un mail montre son texte brut, sans balise injectée, et la pièce jointe liée", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto(`/mails/${ID_MAIL_CONSULTATION}`);
+  await expect(page.getByRole("heading", { name: "Votre facture" })).toBeVisible();
+  const texte = page.getByTestId("texte-mail");
+  await expect(texte).toContainText("Voici la facture <b>urgente</b>");
+  await expect(texte.locator("b, script")).toHaveCount(0);
+  await page.getByRole("link", { name: "Facture de test.pdf" }).click();
+  await expect(page).toHaveURL(`/documents/${ID_DOCUMENT_CONSULTATION}`);
+});
+
+test("un identifiant inconnu donne une page introuvable", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  const r = await page.goto("/mails/aaaaaaaa-0000-4000-8000-0000000000ff");
+  expect(r?.status()).toBe(404);
+});

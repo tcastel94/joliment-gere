@@ -4,6 +4,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  // Dépôt de documents : 25 Mo de fichier + enveloppe multipart (la limite exacte de 25 Mo est vérifiée par l'action).
+  experimental: { serverActions: { bodySizeLimit: "26mb" } },
   async headers() {
     return [
       {

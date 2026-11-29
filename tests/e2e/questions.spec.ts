@@ -19,6 +19,10 @@ test("question connue : réponse avec une source cliquable", async ({ page }, in
   await expect(lien).toBeVisible();
   await expect(lien).toHaveAttribute("href", /^\/mails\/[0-9a-f-]{36}$/);
   await expect(page.getByText("Réponse rédigée par Claude")).toHaveCount(0);
+  await lien.click();
+  await expect(page).toHaveURL(/\/mails\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { name: "Entretien chaudière" })).toBeVisible();
+  await expect(page.getByTestId("texte-mail")).toContainText("contrat d'entretien de la chaudière");
 });
 
 test("réponse locale impossible : accord demandé, puis refus", async ({ page }, info) => {

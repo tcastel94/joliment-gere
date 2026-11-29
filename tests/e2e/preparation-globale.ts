@@ -8,7 +8,7 @@ import { Pool } from "pg";
 import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
 import { clientIaFactice } from "../../src/lib/ia/factices";
 import { verifierBaseDeTest } from "../garde-base-test";
-import { TOUS_LES_COMPTES } from "./comptes";
+import { ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, TOUS_LES_COMPTES } from "./comptes";
 
 export default async function preparationGlobale(): Promise<void> {
   const url = process.env.DATABASE_URL_TEST;
@@ -30,6 +30,7 @@ export default async function preparationGlobale(): Promise<void> {
       );
     }
     await fabriquerMailQuestions(d);
+    await fabriquerDocumentsConsultation(d);
   } finally {
     await pool.end();
   }
@@ -49,4 +50,22 @@ async function fabriquerMailQuestions(d: ReturnType<typeof drizzle>): Promise<vo
   await d.execute(sql`
     insert into fragment (source_type, mail_id, position, texte, vecteur, date_source)
     values ('mail', ${mailId}, 0, ${texte}, ${litteral}::vector, '2026-09-15T10:00:00Z')`);
+}
+
+// Un document déjà dans Paperless (faux), un mail dont le texte ressemble à du HTML, et sa pièce jointe liée au document.
+async function fabriquerDocumentsConsultation(d: ReturnType<typeof drizzle>): Promise<void> {
+  await d.execute(sql`
+    insert into document (id, paperless_id, titre, type_mime, origine, date_document)
+    values (${ID_DOCUMENT_CONSULTATION}, 9001, 'Facture de test.pdf', 'application/pdf', 'piece_jointe', '2026-10-01T10:00:00Z')`);
+  const t = await d.execute<{ id: string }>(sql`
+    insert into televersement (origine, origine_id, nom, type_mime, statut, document_id)
+    values ('piece_jointe', 'e2e-pj-1', 'Facture de test.pdf', 'application/pdf', 'termine', ${ID_DOCUMENT_CONSULTATION})
+    returning id`);
+  await d.execute(sql`
+    insert into mail (id, gm_msgid, uid, fil_id, expediteur, destinataires, objet, date_mail, texte, statut)
+    values (${ID_MAIL_CONSULTATION}, 'e2e-consultation-1', 2, 'e2e-fil-2', 'Fournisseur <facture@exemple.test>', '{foyer@exemple.test}',
+      'Votre facture', '2026-10-01T09:00:00Z', E'Bonjour,\nVoici la facture <b>urgente</b> <script>alert(1)</script>', 'foyer')`);
+  await d.execute(sql`
+    insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut, televersement_id)
+    values (${ID_MAIL_CONSULTATION}, 'Facture de test.pdf', 'application/pdf', 10, 'e2e-sha-1', 'envoyee', ${t.rows[0]!.id})`);
 }
