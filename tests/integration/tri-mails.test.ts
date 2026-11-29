@@ -5,7 +5,7 @@ import { beforeEach, expect, test } from "vitest";
 import { db } from "@/lib/db";
 import { mail, pieceJointe, regleTri, televersement } from "@/lib/db/schema";
 import { clientIaFactice } from "@/lib/ia/factices";
-import { ErreurIaReponseInvalide, type ClientIa } from "@/lib/ia/ollama";
+import { ErreurIaIndisponible, ErreurIaReponseInvalide, type ClientIa } from "@/lib/ia/ollama";
 import { appliquerDecision } from "@/lib/mails/tri";
 import { creerTacheTriMails, MESSAGE_IA_INJOIGNABLE } from "@/worker/taches/tri-mails";
 
@@ -55,16 +55,30 @@ test("mail écarté (règle) : aucun téléversement, contenu conservé", async 
   expect(p!.contenu?.toString()).toBe("abc");
 });
 
-test("IA en panne : mails IA restent a_classer, l'exécution échoue avec le message fixe", async () => {
+test("IA en panne : mails IA restent a_classer, aucun essai compté, l'exécution échoue avec le message fixe", async () => {
   const id = await creerMail({ texte: "[panne]", pieces: 1 });
   await expect(lancer()).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);
-  expect(await statutDe(id)).toMatchObject({ statut: "a_classer", essaisTri: 1 });
+  expect(await statutDe(id)).toMatchObject({ statut: "a_classer", essaisTri: 0 });
   expect(await db.select().from(televersement)).toHaveLength(0);
+});
+
+test("panne franche d'Ollama (connexion refusée, 5xx, modèle absent) pendant de nombreux passages : aucun mail ne part dans « À vérifier »", async () => {
+  const injoignable: ClientIa = {
+    ...clientIaFactice,
+    async discuterJson() {
+      throw new ErreurIaIndisponible(); // delai = false : connexion refusée, 5xx ou configuration
+    },
+  };
+  const ids = [await creerMail(), await creerMail(), await creerMail()];
+  for (let i = 0; i < 15; i++) await expect(lancer(injoignable)).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);
+  for (const id of ids) expect(await statutDe(id)).toMatchObject({ statut: "a_classer", essaisTri: 0 });
+  await lancer(); // Ollama revenu : tout est trié
+  for (const id of ids) expect((await statutDe(id)).statut).toBe("foyer");
 });
 
 test("IA qui expire toujours : les mails décidables par règle derrière sont tranchés, le mail fautif finit a_verifier au 3e essai", async () => {
   await db.insert(regleTri).values({ type: "domaine", valeur: "pub.exemple.test", decision: "ecarte" });
-  const fautif = await creerMail({ texte: "[panne]" });
+  const fautif = await creerMail({ texte: "[expire]" });
   const autreIa = await creerMail({ texte: "tout va bien" });
   const parRegle = await creerMail({ expediteur: "x@pub.exemple.test" });
   await expect(lancer()).rejects.toThrow(MESSAGE_IA_INJOIGNABLE);

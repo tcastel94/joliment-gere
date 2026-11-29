@@ -1,7 +1,8 @@
 // Faux client IA déterministe (tests, e2e, JG_CONNECTEURS_FACTICES=1). Aucun accès réseau.
 // - incorporer : vecteur unitaire de 1024 dimensions, somme de contributions hachées des mots (minuscules) ;
 //   deux textes qui partagent des mots ont donc une similarité cosinus plus forte.
-// - discuterJson : piloté par des marqueurs dans le texte utilisateur : « [panne] » → ErreurIaIndisponible ;
+// - discuterJson : piloté par des marqueurs dans le texte utilisateur : « [panne] » → ErreurIaIndisponible (panne
+//   franche, comme un serveur injoignable) ; « [expire] » → ErreurIaIndisponible avec `delai` (délai dépassé) ;
 //   « [incertain] » → pas_de_reponse_fiable ; sinon la première réponse prédéfinie acceptée par le schéma.
 import { createHash } from "node:crypto";
 import { DIMENSION_EMBEDDING, ErreurIaIndisponible, ErreurIaReponseInvalide, type ClientIa } from "./ollama";
@@ -30,6 +31,7 @@ export const clientIaFactice: ClientIa = {
   },
   async discuterJson({ utilisateur, schema }) {
     if (utilisateur.includes("[panne]")) throw new ErreurIaIndisponible();
+    if (utilisateur.includes("[expire]")) throw new ErreurIaIndisponible(undefined, { delai: true });
     const candidats = utilisateur.includes("[incertain]") ? [INCERTAIN] : CANDIDATS;
     for (const c of candidats) {
       const r = schema.safeParse(c);

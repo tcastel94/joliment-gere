@@ -3,11 +3,14 @@
 //  1. règles : TOUS les mails `a_classer` décidables sans IA (boîte du foyer, règles apprises) sont tranchés, même si
 //     l'IA est en panne ;
 //  2. IA : 100 mails au plus, `attendreIaLibre` avant chaque appel.
-// Isolation par mail : chaque décision a sa transaction ; une erreur sur un mail (IA indisponible ou erreur
-// inattendue) compte un essai (`essais_tri`) pour CE mail seulement et le passage continue ; au 3e essai le mail part
-// dans « à vérifier » : aucun mail ne bloque la file. Un mail déjà tranché entre-temps (humain) n'est pas écrasé.
-// IA indisponible : on n'appelle plus l'IA pour le reste du passage, puis la tâche échoue avec un message fixe (le
-// passage est enregistré en échec, jamais en succès silencieux). Idempotente. Journaux : identifiant du mail seul.
+// Isolation par mail : chaque décision a sa transaction ; une erreur inattendue sur un mail, ou un délai dépassé
+// d'Ollama sur ce mail, compte un essai (`essais_tri`) pour CE mail seulement ; au 3e essai le mail part dans
+// « à vérifier » : aucun mail ne bloque la file. Une panne franche d'Ollama (connexion refusée, 5xx, modèle absent)
+// ne compte AUCUN essai : une coupure du NAS ne pousse jamais de mail dans « à vérifier ». Un mail déjà tranché
+// entre-temps (humain) n'est pas écrasé.
+// IA indisponible (panne ou délai) : on n'appelle plus l'IA pour le reste du passage, puis la tâche échoue avec un
+// message fixe (le passage est enregistré en échec, jamais en succès silencieux). Idempotente. Journaux : identifiant
+// du mail seul.
 import { and, asc, eq, sql } from "drizzle-orm";
 import { configImap } from "@/lib/connecteurs/config";
 import { db } from "@/lib/db";
@@ -114,10 +117,13 @@ export function creerTacheTriMails(opts: { ia?: () => ClientIa } = {}): Definiti
           if (signal.aborted) return;
           if (e instanceof ErreurIaIndisponible) {
             iaInjoignable = true;
+            // Seul un délai dépassé peut venir du mail lui-même (texte qui fait toujours expirer Ollama) : on lui compte
+            // un essai. Connexion refusée, 5xx ou configuration : Ollama est en cause, aucun essai pour le mail.
+            if (e.delai) await noterEssai(m.id);
           } else {
             console.error(`[tri-mails] tri en échec pour le mail ${m.id}`);
+            await noterEssai(m.id);
           }
-          await noterEssai(m.id);
         }
       }
       if (iaInjoignable) throw new Error(MESSAGE_IA_INJOIGNABLE);
