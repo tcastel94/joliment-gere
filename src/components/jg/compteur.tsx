@@ -1,6 +1,8 @@
 // Compteur (client) : défile en ~1,2 s, format fr-FR. Au premier affichage il part de 0, ensuite de la valeur précédente.
-// Le serveur (et l'absence de JavaScript) affiche la valeur finale ; avant la première image peinte après hydratation,
-// useLayoutEffect ramène l'affichage au point de départ sans repasser par la valeur finale. Mouvement réduit : valeur finale directe.
+// Le HTML serveur contient la valeur finale mais reste invisible (classe jg-compteur-attente, largeur conservée) jusqu'à
+// l'hydratation : useLayoutEffect ramène alors l'affichage au point de départ et le rend visible avant la première peinture.
+// Sans JavaScript ou avec mouvement réduit, le CSS force la visibilité (valeur finale). Lecteurs d'écran : valeur finale
+// en texte masqué visuellement, chiffres animés en aria-hidden.
 "use client";
 import { useLayoutEffect, useRef, useState } from "react";
 import { valeurAnimee } from "@/lib/compteur";
@@ -9,9 +11,11 @@ const DUREE_MS = 1200;
 
 export function Compteur({ valeur }: { valeur: number }) {
   const [affichee, setAffichee] = useState(valeur);
+  const [monte, setMonte] = useState(false);
   const courante = useRef(0); // dernière valeur affichée (point de départ de la prochaine animation)
 
   useLayoutEffect(() => {
+    setMonte(true);
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       courante.current = valeur;
       setAffichee(valeur);
@@ -31,5 +35,12 @@ export function Compteur({ valeur }: { valeur: number }) {
     return () => cancelAnimationFrame(image);
   }, [valeur]);
 
-  return <span className="tabular-nums">{affichee.toLocaleString("fr-FR")}</span>;
+  return (
+    <span className="tabular-nums">
+      <span className="sr-only">{valeur.toLocaleString("fr-FR")}</span>
+      <span aria-hidden="true" className={monte ? undefined : "jg-compteur-attente"}>
+        {affichee.toLocaleString("fr-FR")}
+      </span>
+    </span>
+  );
 }

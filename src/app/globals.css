@@ -137,6 +137,12 @@
 .jg-pulse { animation: jg-pulse 2.4s ease-in-out infinite; }
 .jg-trace { animation: jg-trace 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
+/* Compteur : invisible (largeur conservée) jusqu'à l'hydratation ; visible sans JavaScript et en mouvement réduit. */
+.jg-compteur-attente { visibility: hidden; }
+@media (scripting: none) {
+  .jg-compteur-attente { visibility: visible; }
+}
+
 /* Mouvement réduit : ni animation ni transition. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -144,4 +150,5 @@
     transition: none !important;
     scroll-behavior: auto !important;
   }
+  .jg-compteur-attente { visibility: visible; }
 }
