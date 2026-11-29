@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { poserQuestion } from "@/lib/assistant/moteur";
+import { poserQuestion, type DiagnosticReponse } from "@/lib/assistant/moteur";
 import { estDansLeDepot, noterReponse, type Verdict } from "@/lib/assistant/notation";
 import { db, fermerDb } from "@/lib/db";
 import { utilisateur } from "@/lib/db/schema/utilisateurs";
@@ -64,10 +64,17 @@ async function principal(): Promise<void> {
   let n = 0;
   for (const q of questions) {
     n += 1;
-    const r = await poserQuestion(compte.id, q.question, { ia, claude: async () => null });
+    let diag: DiagnosticReponse | undefined;
+    const r = await poserQuestion(compte.id, q.question, { ia, claude: async () => null, diagnostic: (d) => (diag = d) });
     const verdict = noterReponse(r, q.attendu, q.source);
     total[verdict] += 1;
     console.log(`\n[${n}/${questions.length}] ${q.question}\n  résultat : ${r.type} -> ${verdict}`);
+    if (r.type === "indisponible" || r.type === "secours_propose") console.log(`  raison : ${r.raison}`);
+    if (diag) {
+      const d: DiagnosticReponse = diag;
+      console.log(`  diagnostic : ${d.fragments} fragment(s) ; modèle : ${d.statutModele ?? d.erreur ?? "?"} ; citations : [${(d.citations ?? []).join(", ")}] ; chiffres non justifiés : [${(d.chiffresRejetes ?? []).join(", ")}]`);
+      if (d.reponseModele) console.log(`  réponse rejetée : ${d.reponseModele.replace(/\s+/g, " ")}`);
+    }
     if (r.type === "reponse") {
       console.log(`  réponse : ${r.texte.replace(/\s+/g, " ")}`);
       for (const s of r.sources) {

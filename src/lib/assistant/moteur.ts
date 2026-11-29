@@ -226,7 +226,16 @@ async function secoursClaude(p: {
 // API publique
 // ---------------------------------------------------------------------------------------------------------------
 
-type Deps = { ia: ClientIa; claude: () => Promise<ClientClaude | null> };
+/** Raison détaillée d'une réponse locale rejetée ; destinée au script de diagnostic (jamais affichée ni journalisée). */
+export type DiagnosticReponse = {
+  fragments: number;
+  statutModele?: ReponseIa["statut"];
+  reponseModele?: string;
+  citations?: number[];
+  chiffresRejetes?: string[];
+  erreur?: string;
+};
+type Deps = { ia: ClientIa; claude: () => Promise<ClientClaude | null>; diagnostic?: (d: DiagnosticReponse) => void };
 
 /** Réponse locale (Ollama), puis secours Claude seulement si l'utilisateur l'a autorisé d'avance. */
 async function repondre(
@@ -282,10 +291,23 @@ async function repondre(
         };
       }
       raison = "pas_de_reponse_fiable";
+      if (deps.diagnostic) {
+        const cites = [...new Set([...r.citations, ...numerosCites(r.reponse)])]
+          .filter((x) => Number.isInteger(x) && x >= 1 && x <= trouves.length)
+          .map((x) => texteExtrait(trouves[x - 1]!));
+        deps.diagnostic({
+          fragments: trouves.length,
+          statutModele: r.statut,
+          reponseModele: r.reponse,
+          citations: r.citations,
+          chiffresRejetes: chiffresNonJustifies(r.reponse, cites),
+        });
+      }
     } catch (e) {
       if (e instanceof ErreurIaIndisponible) raison = "ollama_indisponible";
       else if (e instanceof ErreurIaReponseInvalide) raison = "pas_de_reponse_fiable";
       else throw e;
+      deps.diagnostic?.({ fragments: trouves.length, erreur: e.name });
     }
   }
 
