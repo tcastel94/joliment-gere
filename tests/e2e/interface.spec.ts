@@ -31,7 +31,14 @@ test("PC : la barre latérale nomme le compte connecté et marque la page couran
   await expect(nav.getByRole("link", { name: "Accueil" })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("link", { name: "Réglages" })).not.toHaveAttribute("aria-current", "page");
   await page.goto("/reglages");
-  await expect(nav.getByRole("link", { name: "Réglages" })).toHaveAttribute("aria-current", "page");
+  const reglages = nav.getByRole("link", { name: "Réglages" });
+  await expect(reglages).toHaveAttribute("aria-current", "page");
+  // La couleur de l'entrée active est bien celle du jeton --lien (clair : #1a63c4), pas la couleur héritée.
+  await expect(reglages).toHaveCSS("color", "rgb(26, 99, 196)");
+  // Route imbriquée avec paramètre : la bonne entrée reste active.
+  await page.goto("/questions?q=test");
+  await expect(nav.getByRole("link", { name: "Questions" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Accueil" })).not.toHaveAttribute("aria-current", "page");
 });
 
 test("téléphone : 4 libellés en bas, sans défilement horizontal", async ({ page }, info) => {

@@ -17,7 +17,7 @@ const ENTREES = [
 function Entrees({ lateral }: { lateral: boolean }) {
   const chemin = usePathname();
   return ENTREES.map(({ href, libelle, Icone }) => {
-    const actif = href === "/" ? chemin === "/" : chemin.startsWith(href);
+    const actif = href === "/" ? chemin === "/" : (chemin === href || chemin.startsWith(href + "/"));
     return (
       <Link
         key={href}
@@ -28,7 +28,7 @@ function Entrees({ lateral }: { lateral: boolean }) {
           lateral
             ? "min-h-12 gap-3 rounded-2xl px-3.5 text-[15px] font-bold"
             : "min-h-12 min-w-12 flex-1 flex-col justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-bold",
-          actif ? "bg-douce text-[--lien]" : "text-muted-foreground hover:bg-douce/60",
+          actif ? "bg-douce text-lien" : "text-muted-foreground hover:bg-douce/60",
         )}
       >
         <Icone aria-hidden className={lateral ? "size-5" : "size-[22px]"} strokeWidth={1.8} />
