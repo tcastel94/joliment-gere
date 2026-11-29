@@ -47,7 +47,7 @@ test("« Comme l'appareil » suit le mode sombre de l'appareil, sans classe dark
   await expect(html).toHaveAttribute("data-theme", "systeme");
   await expect(html).not.toHaveClass(/dark/);
   const fond = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(fond).toBe("rgb(18, 19, 22)");
+  expect(fond).toBe("rgb(14, 20, 29)");
 });
 
 test("accueil vide", async ({ page }) => {
