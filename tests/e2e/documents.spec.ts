@@ -78,3 +78,25 @@ test("un identifiant inconnu donne une page introuvable", async ({ page }, info)
   const r = await page.goto("/mails/aaaaaaaa-0000-4000-8000-0000000000ff");
   expect(r?.status()).toBe(404);
 });
+
+test("Garder fait disparaître le mail de « À vérifier »", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents?onglet=a-verifier");
+  const objet = `Appel de fonds ${info.project.name}`;
+  const ligne = page.getByRole("listitem").filter({ hasText: objet });
+  await expect(ligne).toBeVisible();
+  await ligne.getByRole("button", { name: "Garder" }).click();
+  await expect(page.getByText(objet)).toHaveCount(0);
+  await page.goto("/documents");
+  await expect(page.getByTestId("compteurs")).toContainText("mail");
+});
+
+test("Repêcher fait sortir le mail de « Écartés »", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents?onglet=ecartes");
+  const objet = `Soldes ${info.project.name}`;
+  const ligne = page.getByRole("listitem").filter({ hasText: objet });
+  await expect(ligne).toBeVisible();
+  await ligne.getByRole("button", { name: "Repêcher" }).click();
+  await expect(page.getByText(objet)).toHaveCount(0);
+});

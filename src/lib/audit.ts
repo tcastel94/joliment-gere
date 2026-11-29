@@ -16,7 +16,9 @@ export type ActionAudit =
   | "assistant.secours_refuse"
   | "reglage.secours_claude"
   // Dépôt d'un document depuis l'appli : détails = taille (octets) uniquement, jamais le nom du fichier.
-  | "document.depose";
+  | "document.depose"
+  // Décision humaine sur un mail (À vérifier / Écartés) : détails = mailId, decision, regle (booléen). Ni adresse ni objet.
+  | "mail.tri_manuel";
 
 /** Erreur levée quand les détails contiendraient une donnée sensible (le message ne cite jamais la valeur). */
 export class ErreurAudit extends Error {

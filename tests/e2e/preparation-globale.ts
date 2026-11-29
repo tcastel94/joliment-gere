@@ -31,6 +31,7 @@ export default async function preparationGlobale(): Promise<void> {
     }
     await fabriquerMailQuestions(d);
     await fabriquerDocumentsConsultation(d);
+    await fabriquerMailsATrier(d);
   } finally {
     await pool.end();
   }
@@ -68,4 +69,17 @@ async function fabriquerDocumentsConsultation(d: ReturnType<typeof drizzle>): Pr
   await d.execute(sql`
     insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut, televersement_id)
     values (${ID_MAIL_CONSULTATION}, 'Facture de test.pdf', 'application/pdf', 10, 'e2e-sha-1', 'envoyee', ${t.rows[0]!.id})`);
+}
+
+// Un mail « à vérifier » et un mail écarté par projet Playwright (pc, telephone) : les deux projets tournent en
+// parallèle et chacun en modifie un. Adresses @exemple.test uniquement.
+async function fabriquerMailsATrier(d: ReturnType<typeof drizzle>): Promise<void> {
+  for (const projet of ["pc", "telephone"]) {
+    await d.execute(sql`
+      insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+      values (${`e2e-verifier-${projet}`}, 10, ${`e2e-fil-v-${projet}`}, 'Syndic <syndic-${sql.raw(projet)}@exemple.test>', ${`Appel de fonds ${projet}`}, '2026-10-05T10:00:00Z', 'Texte', 'a_verifier')`);
+    await d.execute(sql`
+      insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+      values (${`e2e-ecarte-${projet}`}, 11, ${`e2e-fil-e-${projet}`}, 'Boutique <promo-${sql.raw(projet)}@exemple.test>', ${`Soldes ${projet}`}, '2026-10-06T10:00:00Z', 'Texte', 'ecarte')`);
+  }
 }
