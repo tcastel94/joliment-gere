@@ -146,8 +146,12 @@ export function creerClientPaperless(
       // Tâche pas encore visible : on la considère en attente.
       if (!t) return { etat: "en_cours" };
       const texte = typeof t.result === "string" ? t.result : "";
-      // Doublon : d'après le texte, quel que soit le statut final (SUCCESS ou FAILURE selon la version).
-      const doublon = /duplicate/i.test(texte) ? texte.match(/#(\d+)/) : null;
+      // Doublon : d'après le texte, quel que soit le statut final (SUCCESS ou FAILURE selon la version). Le texte
+      // reprend le nom du fichier et le titre (« Facture #12 ») : l'identifiant est la DERNIÈRE occurrence « (#n) »,
+      // celle que Paperless ajoute après le titre du document existant (à défaut, le dernier « #n »).
+      const doublon = /duplicate/i.test(texte)
+        ? ([...texte.matchAll(/\(#(\d+)\)/g)].at(-1) ?? [...texte.matchAll(/#(\d+)/g)].at(-1))
+        : undefined;
       if (doublon) return { etat: "doublon", documentId: Number(doublon[1]) };
       switch (t.status) {
         case "PENDING":

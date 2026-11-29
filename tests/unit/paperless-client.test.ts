@@ -149,6 +149,15 @@ test("doublon détecté d'après le texte, quel que soit le statut (SUCCESS ou F
   }
 });
 
+test("doublon : l'identifiant est le dernier « (#n) », même si le nom ou le titre contient « #12 »", async () => {
+  const texte = "Facture #12.pdf: Not consuming Facture #12.pdf: It is a duplicate of Facture #12 (#34)";
+  reponse = { statut: 200, corps: [{ status: "FAILURE", result: texte }] };
+  expect(await client().etatTeleversement("u1")).toEqual({ etat: "doublon", documentId: 34 });
+  const titreAvecParentheses = "a (#5).pdf: Not consuming a (#5).pdf: It is a duplicate of a (#5) (#61) Note: existing document is in the trash.";
+  reponse = { statut: 200, corps: [{ status: "SUCCESS", result: titreAvecParentheses, related_document: null }] };
+  expect(await client().etatTeleversement("u1")).toEqual({ etat: "doublon", documentId: 61 });
+});
+
 test("REVOKED donne echec", async () => {
   reponse = { statut: 200, corps: [{ status: "REVOKED" }] };
   expect((await client().etatTeleversement("u1")).etat).toBe("echec");
