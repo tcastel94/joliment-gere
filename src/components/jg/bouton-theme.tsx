@@ -1,5 +1,6 @@
 // Bouton de thème (client) : bascule clair ↔ sombre et enregistre le choix via l'action existante `modifierTheme`.
 // Depuis « systeme », on passe à l'opposé du thème actuellement affiché. La classe est appliquée tout de suite, sans rechargement.
+// Prop : className? (taille ou rayon propres à un écran).
 // L'état affiché (icône, libellé) est lu dans le DOM via useSyncExternalStore : correct dès l'hydratation, sans clignotement.
 "use client";
 import { Moon, Sun } from "lucide-react";
@@ -8,6 +9,7 @@ import { useSyncExternalStore, useTransition } from "react";
 import { toast } from "sonner";
 import { modifierTheme } from "@/app/(app)/reglages/actions";
 import { Bouton } from "@/components/jg/bouton";
+import { cn } from "@/lib/utils";
 
 const REQUETE_SOMBRE = "(prefers-color-scheme: dark)";
 
@@ -30,7 +32,7 @@ function suivre(rappel: () => void): () => void {
   };
 }
 
-export function BoutonTheme() {
+export function BoutonTheme({ className }: { className?: string } = {}) {
   const router = useRouter();
   const sombre = useSyncExternalStore(suivre, estSombre, () => false);
   const [, demarrer] = useTransition();
@@ -51,7 +53,7 @@ export function BoutonTheme() {
   }
 
   return (
-    <Bouton variante="secondaire" size="icon" className="size-11 min-w-11 px-0" onClick={basculer} aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"}>
+    <Bouton variante="secondaire" size="icon" className={cn("size-11 min-w-11 px-0", className)} onClick={basculer} aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"}>
       {sombre ? <Sun /> : <Moon />}
     </Bouton>
   );

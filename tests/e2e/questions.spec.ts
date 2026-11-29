@@ -57,8 +57,8 @@ test("question sans rapport : rien trouvé, sans bouton", async ({ page }, info)
 
 test("l'accueil ouvre l'écran des questions avec la question préremplie", async ({ page }, info) => {
   await seConnecter(page, compteDuProjet("questions", info.project.name));
-  await page.getByLabel("Poser une question").fill("chaudière");
-  await page.getByRole("button", { name: "Poser la question" }).click();
+  await page.getByLabel("Que voulez-vous savoir ?").fill("chaudière");
+  await page.getByRole("button", { name: "Demander" }).click();
   await expect(page).toHaveURL(/\/questions\?q=chaudi/);
   await expect(page.getByLabel("Votre question")).toHaveValue("chaudière");
 });

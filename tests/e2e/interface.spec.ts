@@ -1,4 +1,4 @@
-// Tests e2e de l'interface : navigation PC/téléphone, thème propre à chaque utilisateur, accueil vide.
+// Tests e2e de l'interface : navigation PC/téléphone, thème propre à chaque utilisateur (l'accueil : accueil.spec.ts).
 import { expect, test } from "@playwright/test";
 import { compteDuProjet, seConnecter } from "./comptes";
 
@@ -77,11 +77,6 @@ test("« Comme l'appareil » suit le mode sombre de l'appareil, sans classe dark
   await expect(html).not.toHaveClass(/dark/);
   const fond = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(fond).toBe("rgb(14, 20, 29)");
-});
-
-test("accueil vide", async ({ page }) => {
-  await seConnecter(page, "a");
-  await expect(page.getByText("Rien à faire pour l'instant. Tout est joliment géré.")).toBeVisible();
 });
 
 test("réglages : déconnexion proposée sous deux formes", async ({ page }) => {
