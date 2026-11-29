@@ -27,7 +27,7 @@ import {
 import { ErreurIaIndisponible, ErreurIaReponseInvalide, obtenirClientIa, type ClientIa } from "@/lib/ia/ollama";
 import { reserverIaPourQuestion } from "@/lib/ia/priorite";
 import { rechercher, type FragmentTrouve, type SourceFragment } from "@/lib/index/recherche";
-import { resumerErreur } from "@/worker/resume-erreur";
+import { resumerErreur } from "@/lib/resume-erreur";
 import { chiffresNonJustifies, numerosCites } from "./garde-chiffres";
 import { ajouterConsommation, consommationDuMois, moisParis, plafondMensuel, SEUIL_ALERTE } from "./consommation";
 

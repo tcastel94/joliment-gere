@@ -3,7 +3,7 @@
 // Rien n'est écrit tant que le fichier n'est pas jugé valide ; aucun nom de fichier n'est journalisé.
 import { randomUUID } from "node:crypto";
 import { journaliser } from "@/lib/audit";
-import { ajouterTeleversement } from "@/worker/taches/envoi-paperless";
+import { ajouterTeleversement } from "@/lib/documents/televersement";
 
 export const TAILLE_MAX_DEPOT = 25 * 1024 * 1024;
 export const MESSAGE_DEPOT_OK = "Document ajouté, il sera lisible dans quelques minutes.";

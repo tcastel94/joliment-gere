@@ -1,5 +1,5 @@
 // Tâche « envoi-paperless » : file d'envoi unique vers Paperless-ngx. Tout fichier (pièce jointe, Drive, dépôt) y est
-// déposé par `ajouterTeleversement`. À chaque passage (2 min) la tâche :
+// déposé par `ajouterTeleversement` (src/lib/documents/televersement.ts). À chaque passage (2 min) la tâche :
 //  1. interroge les téléversements `en_cours` : réussite ou doublon → ligne `document` (upsert sur paperless_id),
 //     téléversement `termine` (contenu effacé), pièce jointe `envoyee` ; tâche en échec côté Paperless → retour à
 //     `a_envoyer` avec un essai de plus (`echec` au 10e) ; toujours en cours depuis plus d'une heure (y compris
@@ -24,28 +24,6 @@ const ENVOIS_MAX_PAR_PASSAGE = 20;
 const INTERROGATIONS_MAX_PAR_PASSAGE = 100;
 const ESSAIS_MAX = 10;
 const DELAI_EN_COURS_MAX_MS = 60 * 60_000;
-
-type Origine = "piece_jointe" | "drive" | "depot";
-type Executeur = Pick<typeof db, "insert" | "update" | "select">;
-
-/**
- * Dépose un fichier dans la file d'envoi. Upsert sur (origine, origine_id) : un second appel pour la même source
- * ne change rien et renvoie l'id existant. Renvoie l'id du téléversement.
- */
-export async function ajouterTeleversement(
-  t: { origine: Origine; origineId: string; nom: string; typeMime: string; contenu: Buffer; creePar?: string },
-  tx: Executeur = db,
-): Promise<string> {
-  const [ligne] = await tx
-    .insert(televersement)
-    .values({ origine: t.origine, origineId: t.origineId, nom: t.nom, typeMime: t.typeMime, contenu: t.contenu, creePar: t.creePar })
-    .onConflictDoUpdate({
-      target: [televersement.origine, televersement.origineId],
-      set: { origine: sql`excluded.origine` }, // sans effet : on garde la ligne existante, mais on récupère son id
-    })
-    .returning({ id: televersement.id });
-  return ligne!.id;
-}
 
 type Ligne = typeof televersement.$inferSelect;
 

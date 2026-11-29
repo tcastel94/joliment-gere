@@ -5,7 +5,8 @@ import { beforeEach, expect, test } from "vitest";
 import { db } from "@/lib/db";
 import { document, mail, pieceJointe, televersement } from "@/lib/db/schema";
 import { ErreurPaperless, type ClientPaperless } from "@/lib/paperless/client";
-import { ajouterTeleversement, creerTacheEnvoiPaperless } from "@/worker/taches/envoi-paperless";
+import { ajouterTeleversement } from "@/lib/documents/televersement";
+import { creerTacheEnvoiPaperless } from "@/worker/taches/envoi-paperless";
 
 type Etat = Awaited<ReturnType<ClientPaperless["etatTeleversement"]>>;
 

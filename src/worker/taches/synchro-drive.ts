@@ -16,7 +16,7 @@ import { document, fichierDrive, televersement } from "@/lib/db/schema";
 import { ErreurDrive, ErreurJetonDrive, obtenirClientDrive, type ClientDrive } from "@/lib/drive/client";
 import { decisionFichier, MIME_DOSSIER, raisonNonPrisEnCharge, type FichierDrive } from "@/lib/drive/decision";
 import type { DefinitionTache } from "@/worker/planificateur";
-import { ajouterTeleversement } from "@/worker/taches/envoi-paperless";
+import { ajouterTeleversement } from "@/lib/documents/televersement";
 
 export const NOM_SYNCHRO_DRIVE = "synchro-drive";
 export const INTERVALLE_SYNCHRO_DRIVE_MINUTES = 60;

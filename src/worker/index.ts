@@ -3,7 +3,7 @@
 import { fermerDb } from "@/lib/db";
 import { obtenirClientPaperless } from "@/lib/paperless/client";
 import { arreterPlanificateur, demarrerTraitement, enregistrerTache, rattraperTachesEnRetard } from "@/worker/planificateur";
-import { resumerErreur } from "@/worker/resume-erreur";
+import { resumerErreur } from "@/lib/resume-erreur";
 import { battement } from "@/worker/taches/battement";
 import { creerTacheEnvoiPaperless } from "@/worker/taches/envoi-paperless";
 import { indexation } from "@/worker/taches/indexation";

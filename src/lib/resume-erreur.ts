@@ -1,4 +1,4 @@
-// Résumé d'une erreur de tâche pour la colonne execution_tache.derniere_erreur : nom + message, tronqué, sans secret.
+// Résumé d'une erreur (tâches du worker, appli) pour execution_tache.derniere_erreur et les journaux : nom + message, tronqué, sans secret.
 export const TAILLE_MAX_ERREUR = 500;
 
 /**

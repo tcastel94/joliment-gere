@@ -13,7 +13,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { mail, pieceJointe, type RegleTri } from "@/lib/db/schema";
 import { ErreurIaReponseInvalide, type ClientIa } from "@/lib/ia/ollama";
-import { ajouterTeleversement } from "@/worker/taches/envoi-paperless";
+import { ajouterTeleversement } from "@/lib/documents/televersement";
 
 export const SEUIL_CONFIANCE_TRI = 0.85;
 const MOTS_MAX_ENVOYES_A_L_IA = 300;

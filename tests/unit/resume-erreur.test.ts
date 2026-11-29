@@ -1,6 +1,6 @@
 // Tests unitaires du résumé d'erreur enregistré pour une tâche : nom + message, tronqué, sans paramètres de requête.
 import { expect, test } from "vitest";
-import { resumerErreur, TAILLE_MAX_ERREUR } from "@/worker/resume-erreur";
+import { resumerErreur, TAILLE_MAX_ERREUR } from "@/lib/resume-erreur";
 
 test("nom et message de l'erreur", () => {
   expect(resumerErreur(new RangeError("hors limites"))).toBe("RangeError: hors limites");
