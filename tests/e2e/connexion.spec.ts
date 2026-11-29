@@ -37,6 +37,17 @@ test("identifiants incorrects : message unique", async ({ page }) => {
   await expect(page.locator("form").getByRole("alert")).toHaveText("Identifiants incorrects");
 });
 
+test("page de connexion : visuel et accroche, alerte visible sur mauvais mot de passe", async ({ page }) => {
+  await page.goto("/connexion");
+  await expect(page.getByText("Tout est joliment géré chez nous")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bonjour" })).toBeVisible();
+  await page.getByLabel("E-mail").fill(COMPTES_TEST.a.email);
+  await page.getByLabel("Mot de passe").fill("mauvais-mot-de-passe");
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 test("5 échecs → « Trop de tentatives »", async ({ page }, info) => {
   // Compte propre au projet : les échecs de l'autre projet, en parallèle, ne le verrouillent jamais en avance.
   const compte = compteDuProjet("verrou", info.project.name);

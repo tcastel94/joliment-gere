@@ -85,3 +85,15 @@ test("réglages : déconnexion proposée sous deux formes", async ({ page }) => 
   await expect(page.getByRole("button", { name: "Se déconnecter", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Se déconnecter de tous les appareils" })).toBeVisible();
 });
+
+test("réglages : thèmes en groupe radio, appareils avec « cet appareil », budget et interrupteur", async ({ page }) => {
+  await seConnecter(page, "b");
+  await page.goto("/reglages");
+  const groupe = page.getByRole("radiogroup", { name: "Thème" });
+  await expect(groupe.getByRole("radio")).toHaveCount(3);
+  await expect(page.getByRole("heading", { name: "Mes appareils" })).toBeVisible();
+  await expect(page.getByText("cet appareil")).toHaveCount(1);
+  await expect(page.getByRole("switch")).toBeVisible();
+  await expect(page.getByText("Budget Claude du mois")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
