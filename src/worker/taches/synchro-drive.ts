@@ -6,8 +6,10 @@
 //  2. parcours du Drive : pour chaque fichier (les dossiers ne servent qu'à reconstruire le chemin), `decisionFichier`
 //     choisit : ignorer, non pris en charge, ou téléverser. `origine_id` = « <drive_id>:<version> » : un téléversement
 //     par version, jamais de doublon en cas de rejeu.
-// Lecture seule : aucune écriture vers Google. Erreur de téléchargement temporaire (réseau, 5xx, 429, limite de débit, échec du jeton) : le passage
-// S'ARRÊTE sans rien marquer (une panne ne rend jamais un fichier « en erreur ») ; 403/404 sur un fichier : ce fichier
+// Lecture seule : aucune écriture vers Google. Erreur temporaire (réseau, 5xx, 429, limite de débit) : le passage
+// S'ARRÊTE sans rien marquer (une panne ne rend jamais un fichier « en erreur ») et ÉCHOUE avec le message fixe
+// « Google Drive injoignable : synchronisation reportée » (jamais une réussite ; arrêt du worker : simple retour) ;
+// échec du jeton : l'erreur du jeton est levée telle quelle ; 403/404 sur un fichier : ce fichier
 // passe en erreur avec un message fixe (nouvel essai au bout de 24 h ; document Google trop gros : non pris en charge) et les autres continuent. Les écritures d'un fichier (ligne + téléversement)
 // forment une transaction. Aucun nom de fichier ni contenu dans les journaux : identifiants et compteurs seulement.
 import { and, asc, eq, like } from "drizzle-orm";
@@ -26,6 +28,7 @@ const MESSAGE_ACCES_REFUSE = "Google Drive refuse l'accès à ce fichier ou il n
 const MESSAGE_EXPORT_TROP_GROS = "Document Google trop volumineux pour l'export (limite de Google).";
 const MESSAGE_ECHEC_DRIVE = "Google Drive n'a pas pu fournir ce fichier.";
 const MESSAGE_ECHEC_PAPERLESS = "Paperless n'a pas pu recevoir ce fichier.";
+export const MESSAGE_DRIVE_INJOIGNABLE = "Google Drive injoignable : synchronisation reportée";
 
 type Dossier = { nom: string; parent: string | null };
 
@@ -37,7 +40,8 @@ class PanneDrive extends Error {}
  *  - les documents des versions terminées sont chaînés dans l'ordre de création (d1 → d2 → d3) : un seul document
  *    reste « courant » (non remplacé) par fichier Drive ;
  *  - le fichier passe à `envoye` seulement quand le téléversement de SA version courante est terminé et que plus
- *    aucune version antérieure n'est en attente ; si ce téléversement a échoué, le fichier passe en `erreur`.
+ *    aucune version antérieure n'est en attente ; si ce téléversement a échoué, le fichier passe en `erreur` (lui aussi
+ *    seulement une fois les versions antérieures terminées, pour que leur chaînage soit fait).
  */
 async function rapprocher(): Promise<void> {
   const enAttente = await db.select().from(fichierDrive).where(eq(fichierDrive.statut, "a_envoyer"));
@@ -64,7 +68,9 @@ async function rapprocher(): Promise<void> {
         const tousTermines = versions.every((v) => v.statut === "termine" || v.statut === "echec");
         if (courante?.statut === "termine" && courante.documentId && tousTermines) {
           await tx.update(fichierDrive).set({ statut: "envoye", erreur: null, documentId: courante.documentId }).where(eq(fichierDrive.driveId, fichier.driveId));
-        } else if (courante?.statut === "echec") {
+        } else if (courante?.statut === "echec" && tousTermines) {
+          // Comme pour `envoye`, on attend que les versions antérieures soient terminées : sinon le fichier sortirait du
+          // rapprochement et une version intermédiaire terminée plus tard resterait « courante » à côté de l'ancienne.
           await tx
             .update(fichierDrive)
             .set({ statut: "erreur", erreur: MESSAGE_ECHEC_PAPERLESS })
@@ -210,7 +216,8 @@ export function creerTacheSynchroDrive(deps: {
         if (signal.aborted) return;
         if (e instanceof PanneDrive || (e instanceof ErreurDrive && e.temporaire)) {
           console.error(`[synchro-drive] Drive indisponible ; passage interrompu après ${vus} fichier(s), reprise au prochain passage`);
-          return;
+          // Une panne n'est jamais une réussite : le passage échoue avec un message fixe (visible dans derniere_erreur).
+          throw new Error(MESSAGE_DRIVE_INJOIGNABLE);
         }
         throw e; // refus d'accès à la liste, clé illisible… : erreur visible (reprise pg-boss), message sans secret
       }

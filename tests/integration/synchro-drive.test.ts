@@ -99,7 +99,7 @@ test("403 sur un fichier : erreur fixe, les autres continuent ; panne temporaire
   await db.delete(fichierDrive);
   await db.delete(televersement);
   etat.echecs = { b: new ErreurDrive("x", true, 503) };
-  await lancer(client);
+  await expect(lancer(client)).rejects.toThrow("Google Drive injoignable : synchronisation reportée");
   expect((await db.select().from(fichierDrive)).map((x) => x.driveId)).toEqual(["a"]); // c jamais atteint, b non marqué
 });
 
@@ -163,7 +163,7 @@ test("limite de débit : arrêt sans rien marquer ; document Google trop gros : 
   const { client, etat } = faux();
   etat.fichiers = [f({ id: "a" }), f({ id: "b" })];
   etat.echecs["a"] = new ErreurDrive("x", true, 403, "rateLimitExceeded");
-  await lancer(client);
+  await expect(lancer(client)).rejects.toThrow("Google Drive injoignable : synchronisation reportée");
   expect(await db.select().from(fichierDrive)).toHaveLength(0);
 
   etat.echecs = { a: new ErreurDrive("x", false, 403, "exportSizeLimitExceeded") };
@@ -188,4 +188,51 @@ test("erreur de téléchargement : nouvel essai après 24 h", async () => {
   await db.update(fichierDrive).set({ erreurAt: new Date(Date.now() - 25 * 3600_000) });
   await lancer(client);
   expect((await db.select().from(fichierDrive))[0]).toMatchObject({ statut: "a_envoyer", erreur: null });
+});
+
+test("Drive injoignable pendant la liste : le passage échoue avec un message fixe, rien n'est marqué", async () => {
+  const { client, etat } = faux();
+  etat.fichiers = [f({ id: "a" }), f({ id: "b" })];
+  client.listerFichiers = async function* () {
+    yield etat.fichiers[0]!;
+    throw new ErreurDrive("Google Drive est injoignable.", true);
+  };
+  await expect(lancer(client)).rejects.toThrow(new Error("Google Drive injoignable : synchronisation reportée"));
+  const lignes = await db.select().from(fichierDrive);
+  expect(lignes.map((l) => [l.driveId, l.statut])).toEqual([["a", "a_envoyer"]]); // a traité avant la panne, b jamais vu
+});
+
+test("panne pendant un arrêt du worker : simple retour, sans erreur", async () => {
+  const { client, etat } = faux();
+  etat.fichiers = [f({ id: "a" })];
+  const c = new AbortController();
+  client.telecharger = async () => {
+    c.abort();
+    throw new ErreurDrive("x", true);
+  };
+  await expect(lancer(client, c.signal)).resolves.toBeUndefined();
+  expect(await db.select().from(fichierDrive)).toHaveLength(0);
+});
+
+test("version courante en échec alors qu'une version intermédiaire est en file : chaînage fait avant l'erreur", async () => {
+  const { client, etat } = faux();
+  etat.fichiers = [f({ id: "a" })];
+  await lancer(client);
+  const d1 = await terminer("a:1", 1);
+  await lancer(client);
+  etat.fichiers = [f({ id: "a", version: "2" })];
+  await lancer(client); // v2 en file
+  etat.fichiers = [f({ id: "a", version: "3" })];
+  await lancer(client); // v3 en file
+  await db.update(televersement).set({ statut: "echec" }).where(eq(televersement.origineId, "a:3"));
+  await lancer(client);
+  // v2 encore en file : le fichier attend (il n'est pas encore « en erreur »).
+  expect((await db.select().from(fichierDrive))[0]).toMatchObject({ statut: "a_envoyer" });
+  const d2 = await terminer("a:2", 2);
+  await lancer(client);
+  const [l] = await db.select().from(fichierDrive);
+  expect(l).toMatchObject({ statut: "erreur", erreur: "Paperless n'a pas pu recevoir ce fichier." });
+  const parId = new Map((await db.select().from(document)).map((d) => [d.id, d.remplacePar]));
+  expect(parId.get(d1.id)).toBe(d2.id); // d1 n'est plus courant
+  expect(parId.get(d2.id)).toBeNull();
 });
