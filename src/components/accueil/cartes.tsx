@@ -1,6 +1,7 @@
 // Cartes du tableau de bord de l'accueil (maquettes `Main` et `Telephone`, direction A), en composants serveur.
 // Toutes les valeurs viennent de `donneesAccueil` (SQL) : aucune n'est calculée ni inventée ici, hormis le pourcentage
-// arrondi de l'anneau (relevés / total, arrondi vers le bas pour ne jamais afficher 100 % tant que ce n'est pas fini).
+// de l'anneau (relevés / total, arrondi vers le bas et plafonné à 99 % tant que la relève est en cours, comme l'écran
+// Documents). « À vérifier » à zéro dit simplement « Rien à vérifier. », sans invitation à trier.
 // Sur téléphone (< 640 px), « Installation » et « À vérifier » prennent la forme compacte de la maquette `Telephone`
 // (deux petites cartes côte à côte) ; la version complète est masquée par CSS, donc absente de l'accessibilité.
 import { CheckIcon, MailIcon, UploadIcon } from "lucide-react";
@@ -36,7 +37,8 @@ const GRAND_COMPACT = "text-[28px] leading-tight font-extrabold tracking-[-0.03e
 
 export function CarteInstallation({ installation, delaiMs }: { installation: DonneesAccueil["installation"]; delaiMs: number }) {
   if (installation.etat === "en_cours") {
-    const pct = Math.floor(installation.part * 100);
+    // Jamais 100 % tant que l'historique n'est pas entièrement relevé (même règle que l'écran Documents).
+    const pct = Math.min(99, Math.floor(installation.part * 100));
     return (
       <>
         <section className={COMPACTE} style={delai(delaiMs)}>
@@ -53,7 +55,7 @@ export function CarteInstallation({ installation, delaiMs }: { installation: Don
         <Carte delai={delaiMs} className={COMPLETE}>
           <h2 className={TITRE_CARTE}>Installation de vos documents</h2>
           <div className="flex items-center gap-5">
-            <Anneau valeur={installation.part} libelle={`${pct} % de la boîte relevée`}>
+            <Anneau valeur={pct / 100} libelle={`${pct} % de la boîte relevée`}>
               <Compteur valeur={pct} />
               &nbsp;%
             </Anneau>
@@ -105,7 +107,8 @@ export function CarteInstallation({ installation, delaiMs }: { installation: Don
                 {nombre(installation.documents)} {pluriel(installation.documents, "document archivé", "documents archivés")}
               </span>
               <span>
-                {nombre(installation.consultables)} {pluriel(installation.consultables, "consultable", "consultables")} par l&apos;assistant
+                {nombre(installation.consultables)} {pluriel(installation.consultables, "élément consultable", "éléments consultables")} par
+                l&apos;assistant
               </span>
               <span className="flex items-center gap-1.5">
                 <PointEtat etat="ok" />À jour
@@ -117,8 +120,10 @@ export function CarteInstallation({ installation, delaiMs }: { installation: Don
     );
   }
 
-  // Pas de boîte branchée : seuls les documents du Drive et des dépôts sont connus.
+  // Pas encore de relève : seuls les documents du Drive et des dépôts sont connus. La boîte peut être configurée et
+  // attendre sa première relève (`boiteBranchee`) : on ne dit alors pas qu'elle n'est pas branchée.
   const n = installation.documents;
+  const { boiteBranchee } = installation;
   return (
     <>
       <section className={COMPACTE} style={delai(delaiMs)}>
@@ -127,8 +132,8 @@ export function CarteInstallation({ installation, delaiMs }: { installation: Don
           <Compteur valeur={n} />
         </span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <PointEtat etat="inactif" />
-          boîte mail non branchée
+          <PointEtat etat={boiteBranchee ? "ok" : "inactif"} />
+          {boiteBranchee ? "première relève à venir" : "boîte mail non branchée"}
         </span>
       </section>
       <Carte delai={delaiMs} className={cn(COMPLETE, "gap-3.5")}>
@@ -138,8 +143,8 @@ export function CarteInstallation({ installation, delaiMs }: { installation: Don
         </span>
         <p className="text-sm text-muted-foreground">{pluriel(n, "document venu du Drive ou déposé.", "documents venus du Drive ou déposés.")}</p>
         <p className="mt-auto flex items-center gap-2 text-sm text-muted-foreground">
-          <PointEtat etat="inactif" />
-          La boîte mail n&apos;est pas encore branchée.
+          <PointEtat etat={boiteBranchee ? "ok" : "inactif"} />
+          {boiteBranchee ? "La boîte mail est branchée, la première relève arrive." : "La boîte mail n'est pas encore branchée."}
         </p>
       </Carte>
     </>
@@ -149,12 +154,39 @@ export function CarteInstallation({ installation, delaiMs }: { installation: Don
 // ── À vérifier ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function CarteAVerifier({ aVerifier, delaiMs }: { aVerifier: number; delaiMs: number }) {
+  // Rien à trier : même message court que l'onglet « À vérifier » vide de l'écran Documents, sans lien ni bouton.
+  if (aVerifier === 0) {
+    return (
+      <>
+        <section className={COMPACTE} style={delai(delaiMs)}>
+          <h2 className={TITRE_COMPACT}>À vérifier</h2>
+          <span data-testid="compteur-a-verifier" className={GRAND_COMPACT}>
+            <Compteur valeur={0} />
+          </span>
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <PointEtat etat="ok" />
+            Rien à vérifier.
+          </span>
+        </section>
+        <Carte delai={delaiMs} className={cn(COMPLETE, "gap-3.5")}>
+          <h2 className={TITRE_CARTE}>À vérifier</h2>
+          <span data-testid="compteur-a-verifier" className="text-[44px] leading-none font-extrabold tracking-[-0.03em]">
+            <Compteur valeur={0} />
+          </span>
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <PointEtat etat="ok" />
+            Rien à vérifier.
+          </p>
+        </Carte>
+      </>
+    );
+  }
   return (
     <>
       {/* Téléphone : toute la petite carte est le lien (maquette `Telephone`). */}
       <Link
         href={LIEN_A_VERIFIER}
-        className={cn(COMPACTE, "outline-none focus-visible:ring-3 focus-visible:ring-ring/50")}
+        className={cn(COMPACTE, "outline-hidden focus-visible:ring-3 focus-visible:ring-ring/50")}
         style={delai(delaiMs)}
       >
         <h2 className={TITRE_COMPACT}>À vérifier</h2>
@@ -174,7 +206,7 @@ export function CarteAVerifier({ aVerifier, delaiMs }: { aVerifier: number; dela
         </p>
         <Link
           href={LIEN_A_VERIFIER}
-          className="mt-auto inline-flex h-11 items-center self-start rounded-[14px] bg-douce px-[18px] text-[15px] font-bold text-lien transition-[filter,scale] duration-150 outline-none hover:brightness-[.96] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[.97]"
+          className="mt-auto inline-flex h-11 items-center self-start rounded-[14px] bg-douce px-[18px] text-[15px] font-bold text-lien transition-[filter,scale] duration-150 outline-hidden hover:brightness-[.96] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[.97]"
         >
           Trier maintenant
         </Link>
@@ -238,7 +270,7 @@ export function CarteRecents({ recents, maintenant, delaiMs }: { recents: Donnee
             <li key={`${r.type}-${r.id}`}>
               <Link
                 href={r.type === "mail" ? `/mails/${r.id}` : `/documents/${r.id}`}
-                className="-mx-2.5 flex min-h-11 items-center gap-3 rounded-[14px] p-2 text-foreground transition-colors outline-none hover:bg-douce focus-visible:ring-3 focus-visible:ring-ring/50 sm:gap-3.5 sm:p-2.5"
+                className="-mx-2.5 flex min-h-11 items-center gap-3 rounded-[14px] p-2 text-foreground transition-colors outline-hidden hover:bg-douce focus-visible:ring-3 focus-visible:ring-ring/50 sm:gap-3.5 sm:p-2.5"
               >
                 <Pastille icone={ICONES[r.origine]} />
                 <span className="flex min-w-0 flex-col gap-0.5">
@@ -260,6 +292,13 @@ export function CarteRecents({ recents, maintenant, delaiMs }: { recents: Donnee
 
 // ── Vos dernières questions ───────────────────────────────────────────────────────────────────────────────────────
 
+/** Courte phrase d'une question sans réponse affichable, selon son état réel. */
+const SANS_REPONSE: Partial<Record<DonneesAccueil["questions"][number]["etat"], string>> = {
+  rien_trouve: "Rien trouvé",
+  secours_propose: "En attente de votre accord",
+  erreur: "Pas de réponse pour l'instant",
+};
+
 export function CarteQuestions({ questions, maintenant, delaiMs }: { questions: DonneesAccueil["questions"]; maintenant: Date; delaiMs: number }) {
   return (
     <Carte delai={delaiMs} className="min-w-0 gap-3 rounded-[22px] p-4 sm:rounded-3xl sm:p-6">
@@ -272,10 +311,10 @@ export function CarteQuestions({ questions, maintenant, delaiMs }: { questions: 
             <li key={q.id}>
               <Link
                 href="/questions"
-                className="flex flex-col gap-1.5 rounded-2xl bg-douce px-4 py-3.5 text-foreground transition-[filter] outline-none hover:brightness-[.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex flex-col gap-1.5 rounded-2xl bg-douce px-4 py-3.5 text-foreground transition-[filter] outline-hidden hover:brightness-[.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <span className="line-clamp-2 text-[15px] font-semibold break-words">{q.texte}</span>
-                <span className="text-sm break-words text-muted-foreground">{q.reponse ?? "Pas de réponse sûre"}</span>
+                <span className="text-sm break-words text-muted-foreground">{q.reponse ?? SANS_REPONSE[q.etat] ?? "Pas de réponse sûre"}</span>
                 <span className="text-xs text-muted-foreground">
                   {q.qui} · {dureeRelative(q.poseeLe, maintenant)}
                 </span>

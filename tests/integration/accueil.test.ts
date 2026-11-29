@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/lib/db";
 import { curseurImap, document, executionTache, fichierDrive, mail, question, secret, televersement, utilisateur } from "@/lib/db/schema";
 import { donneesAccueil, dureeRelative } from "@/lib/accueil/donnees";
+import { resumeDocuments } from "@/lib/documents/etat";
 import { enregistrerSecret } from "@/lib/secrets";
 
 const MAINTENANT = new Date("2026-11-29T12:00:00Z");
@@ -49,7 +50,7 @@ test("base vide : pas branchée, 5 connexions inactives, rien à lister", async 
   const d = await donneesAccueil(jeff, MAINTENANT);
   expect(d.nom).toBe("Jeff");
   expect(d.dateDuJour).toBe("dimanche 29 novembre");
-  expect(d.installation).toEqual({ etat: "pas_branchee", documents: 0 });
+  expect(d.installation).toEqual({ etat: "pas_branchee", documents: 0, boiteBranchee: false });
   expect(d.aVerifier).toBe(0);
   expect(d.connexions.map((c) => c.nom)).toEqual(["Gmail", "Google Drive", "Archive", "Assistant local", "Claude (secours)"]);
   expect(d.connexions.map((c) => c.etat)).toEqual(["inactif", "inactif", "inactif", "ok", "inactif"]);
@@ -138,6 +139,8 @@ test("questions : 3 dernières du foyer, réponse tronquée à 140, null si non 
   expect(d.questions.map((q) => [q.texte, q.qui, q.reponse])).toEqual([
     ["Q3", "Morgane", "Court"], ["Q2", "Morgane", null], ["Q1", "Jeff", `${"é".repeat(140)}…`],
   ]);
+  // L'état est transmis tel quel : la carte en tire une courte phrase quand il n'y a pas de réponse.
+  expect(d.questions.map((q) => q.etat)).toEqual(["repondue", "rien_trouve", "repondue"]);
 });
 
 test("dureeRelative", () => {
@@ -166,6 +169,8 @@ test("Gmail branché sans curseur : en attente de la première relève", async (
   await enreg("imap.mot_de_passe_application", "abcd efgh");
   const d = await don(jeff, MAINTENANT);
   expect(d.connexions[0]).toEqual({ nom: "Gmail", etat: "ok", texte: "En attente de la première relève" });
+  // La carte d'installation ne dit plus « pas encore branchée » : la boîte est configurée, la première relève arrive.
+  expect(d.installation).toEqual({ etat: "pas_branchee", documents: 0, boiteBranchee: true });
 });
 
 test("un seul mail à vérifier : phrase au singulier", async () => {
@@ -181,4 +186,25 @@ test("Drive en panne : connexion et phrase", async () => {
   const d = await donneesAccueil(jeff, MAINTENANT);
   expect(d.connexions[1]).toEqual({ nom: "Google Drive", etat: "attention", texte: "Ne répond pas depuis 2 h" });
   expect(d.phrase).toBe("Google Drive ne répond pas depuis 2 h.");
+});
+
+test("version remplacée : comptée et listée une seule fois, comme sur l'écran Documents", async () => {
+  n++;
+  const [nouvelle] = await db
+    .insert(document)
+    .values({ paperlessId: n, titre: "Bail (v2)", typeMime: "application/pdf", origine: "depot", creeAt: il(2), indexeAt: il(1) })
+    .returning();
+  n++;
+  await db.insert(document).values({
+    paperlessId: n, titre: "Bail (v1)", typeMime: "application/pdf", origine: "depot", creeAt: il(30), indexeAt: il(29), remplacePar: nouvelle!.id,
+  });
+  let d = await donneesAccueil(jeff, MAINTENANT);
+  expect(d.installation).toEqual({ etat: "pas_branchee", documents: 1, boiteBranchee: false });
+  expect(d.recents.map((r) => r.titre)).toEqual(["Bail (v2)"]);
+  // Relève terminée : « documents archivés » est le même chiffre que la tuile de l'écran Documents.
+  await db.insert(curseurImap).values({ boite: "b", uidValidity: 1, uidHaut: 10, uidBas: 1, totalBoite: 10 });
+  d = await donneesAccueil(jeff, MAINTENANT);
+  const resume = await resumeDocuments();
+  expect(resume.archives).toBe(1);
+  expect(d.installation).toEqual({ etat: "terminee", gardes: 0, documents: resume.archives, consultables: 1 });
 });

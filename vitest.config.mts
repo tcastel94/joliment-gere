@@ -12,6 +12,9 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias },
+        // JSX transformé à la volée (tsconfig garde « preserve » pour Next) : les tests de rendu des composants serveur
+        // (react-dom/server) peuvent importer des fichiers .tsx.
+        oxc: { jsx: { runtime: "automatic" } },
         test: {
           name: "unitaire",
           include: ["src/**/*.test.ts", "tests/unit/**/*.test.ts"],

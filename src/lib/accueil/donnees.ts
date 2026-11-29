@@ -1,15 +1,17 @@
 // Données de la page d'accueil : tout ce que le tableau de bord affiche, calculé par de simples requêtes SQL et par la
 // configuration locale. Aucun appel réseau (ni Ollama, ni Paperless, ni Gmail, ni Drive) : l'état d'une connexion se
-// déduit de la présence de son secret ou de son URL et de la table `execution_tache`.
+// déduit de la présence de son secret ou de son URL et de la table `execution_tache`. Les chiffres des documents et la
+// règle « relève terminée » viennent de `resumeDocuments` (comme l'écran Documents) : une ancienne version remplacée
+// n'est jamais comptée ni listée.
 import { TZDate } from "@date-fns/tz";
-import { count, desc, eq, inArray, isNotNull, max } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { ZONE_PARIS } from "@/lib/dates";
 import { db } from "@/lib/db";
-import { curseurImap, document, executionTache, mail, question, utilisateur } from "@/lib/db/schema";
+import { document, executionTache, mail, question, utilisateur, type ETATS_QUESTION } from "@/lib/db/schema";
 import { configClaude, configDrive, configImap, configPaperless } from "@/lib/connecteurs/config";
-import { compterEtat } from "@/lib/documents/etat";
+import { compterEtat, resumeDocuments } from "@/lib/documents/etat";
 
 export type EtatConnexion = {
   nom: "Gmail" | "Google Drive" | "Archive" | "Assistant local" | "Claude (secours)";
@@ -17,19 +19,22 @@ export type EtatConnexion = {
   texte: string;
 };
 
+export type EtatQuestion = (typeof ETATS_QUESTION)[number];
+
 export type DonneesAccueil = {
   nom: string;
   /** « dimanche 29 novembre » (heure de Paris), capitalisée à l'affichage. */
   dateDuJour: string;
   phrase: string;
   installation:
-    | { etat: "pas_branchee"; documents: number }
+    /** `boiteBranchee` : la boîte est configurée mais sa première relève n'a pas encore eu lieu. */
+    | { etat: "pas_branchee"; documents: number; boiteBranchee: boolean }
     | { etat: "en_cours"; releves: number; total: number; part: number }
     | { etat: "terminee"; gardes: number; documents: number; consultables: number };
   aVerifier: number;
   connexions: EtatConnexion[];
   recents: { type: "mail" | "document"; id: string; titre: string; origine: "Mail" | "Drive" | "Dépôt"; arriveLe: Date }[];
-  questions: { id: string; texte: string; reponse: string | null; qui: string; poseeLe: Date }[];
+  questions: { id: string; texte: string; etat: EtatQuestion; reponse: string | null; qui: string; poseeLe: Date }[];
 };
 
 const LONGUEUR_REPONSE = 140;
@@ -80,15 +85,17 @@ function enPanne(t: Tache | undefined, filtre?: (erreur: string) => boolean): bo
 }
 
 export async function donneesAccueil(utilisateurId: string, maintenant: Date = new Date()): Promise<DonneesAccueil> {
-  const [etat, [moi], taches, [curseur], [docsOrigine], [docsTotal], [docsIndexes], configs, recentsMails, recentsDocs, questions] =
+  // Versions actuelles seulement (les fragments d'une version remplacée sont supprimés à l'indexation).
+  const actuel = isNull(document.remplacePar);
+  const driveOuDepot = and(inArray(document.origine, ["drive", "depot"]), actuel);
+  const [etat, resume, [moi], taches, [docsOrigine], [docsIndexes], configs, recentsMails, recentsDocs, questions] =
     await Promise.all([
       compterEtat(),
+      resumeDocuments(),
       db.select({ nom: utilisateur.nomAffiche }).from(utilisateur).where(eq(utilisateur.id, utilisateurId)),
       db.select().from(executionTache),
-      db.select({ uidBas: max(curseurImap.uidBas) }).from(curseurImap),
-      db.select({ n: count() }).from(document).where(inArray(document.origine, ["drive", "depot"])),
-      db.select({ n: count() }).from(document),
-      db.select({ n: count() }).from(document).where(isNotNull(document.indexeAt)),
+      db.select({ n: count() }).from(document).where(driveOuDepot),
+      db.select({ n: count() }).from(document).where(and(isNotNull(document.indexeAt), actuel)),
       Promise.all([branche(configImap), branche(configDrive), branche(configPaperless), branche(configClaude)]),
       db
         .select({ id: mail.id, titre: mail.objet, arriveLe: mail.creeAt })
@@ -99,7 +106,7 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
       db
         .select({ id: document.id, titre: document.titre, origine: document.origine, arriveLe: document.creeAt })
         .from(document)
-        .where(inArray(document.origine, ["drive", "depot"]))
+        .where(driveOuDepot)
         .orderBy(desc(document.creeAt), desc(document.id))
         .limit(5),
       db
@@ -112,20 +119,20 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
   const [gmail, drive, paperless, claude] = configs;
   const tache = (nom: string) => taches.find((t) => t.nom === nom);
 
-  // Installation (uid_bas = max des curseurs : tant qu'une boîte a encore de l'historique à relever, c'est « en cours ») : trois états selon la boîte (spec §5).
+  // Installation : trois états selon la boîte (spec §5), avec la même règle « relève terminée » que l'écran Documents
+  // (`resumeDocuments` : tant qu'une boîte a encore de l'historique à relever, c'est « en cours »).
   const total = etat.mails.boite;
-  const uidBas = curseur?.uidBas ?? null;
   let installation: DonneesAccueil["installation"];
-  if (total === null || total <= 0 || uidBas === null) {
-    installation = { etat: "pas_branchee", documents: docsOrigine?.n ?? 0 };
-  } else if (uidBas > 1) {
+  if (total === null || total <= 0 || resume.releveTerminee === null) {
+    installation = { etat: "pas_branchee", documents: docsOrigine?.n ?? 0, boiteBranchee: gmail };
+  } else if (!resume.releveTerminee) {
     const releves = etat.mails.recus;
     installation = { etat: "en_cours", releves, total, part: Math.min(1, releves / total) };
   } else {
     installation = {
       etat: "terminee",
       gardes: etat.mails.foyer,
-      documents: docsTotal?.n ?? 0,
+      documents: resume.archives,
       consultables: etat.mails.indexes + (docsIndexes?.n ?? 0),
     };
   }
@@ -193,6 +200,7 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
     questions: questions.map((q) => ({
       id: q.id,
       texte: q.texte,
+      etat: q.etat,
       reponse: q.etat === "repondue" && q.reponse ? tronquer(q.reponse, LONGUEUR_REPONSE) : null,
       qui: q.qui,
       poseeLe: q.poseeLe,
