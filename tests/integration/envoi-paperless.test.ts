@@ -1,7 +1,7 @@
 // Tests d'intégration de la file d'envoi vers Paperless : cycle de vie d'un téléversement, doublons, erreurs
 // temporaires et définitives, blocage en « en_cours », client absent. Faux ClientPaperless en mémoire.
 import { eq } from "drizzle-orm";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/lib/db";
 import { document, mail, pieceJointe, televersement } from "@/lib/db/schema";
 import { ErreurPaperless, type ClientPaperless } from "@/lib/paperless/client";
@@ -82,7 +82,9 @@ test("deux fichiers identiques (doublon Paperless) : un seul document, deux tél
 
 test("erreur temporaire : statut inchangé, essais = 0, erreur renseignée, aucun document", async () => {
   const id = await ajouter("d1");
-  await lancer(fauxClient({ erreurEnvoi: new ErreurPaperless("réseau", true) }).client);
+  await expect(lancer(fauxClient({ erreurEnvoi: new ErreurPaperless("réseau", true) }).client)).rejects.toThrow(
+    "Paperless injoignable : envoi reporté",
+  );
   const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
   expect(t).toMatchObject({ statut: "a_envoyer", essais: 0 });
   expect(t!.erreur).toBeTruthy();
@@ -120,7 +122,7 @@ test("panne 502 sur 12 passages : toujours a_envoyer, essais 0, erreur notée, u
     appels++;
     throw new ErreurPaperless("Paperless a répondu 502.", true, 502);
   };
-  for (let i = 0; i < 12; i++) await lancer(client);
+  for (let i = 0; i < 12; i++) await expect(lancer(client)).rejects.toThrow("Paperless injoignable : envoi reporté");
   expect(appels).toBe(12);
   const ts = await db.select().from(televersement);
   for (const t of ts) {
@@ -133,7 +135,9 @@ test("panne 502 sur 12 passages : toujours a_envoyer, essais 0, erreur notée, u
 test("403 (configuration) : même comportement, jamais d'echec", async () => {
   await ajouter("d1");
   const { client } = fauxClient({ erreurEnvoi: new ErreurPaperless("Paperless a répondu 403.", false, 403) });
-  for (let i = 0; i < 12; i++) await lancer(client);
+  for (let i = 0; i < 12; i++) {
+    await expect(lancer(client)).rejects.toThrow("Paperless refuse l'accès : vérifier la configuration");
+  }
   const [t] = await db.select().from(televersement);
   expect(t).toMatchObject({ statut: "a_envoyer", essais: 0 });
   expect(t!.erreur).toContain("configuration");
@@ -150,7 +154,7 @@ test("panne pendant l'interrogation : reste en_cours, erreur notée, maj_at inch
     throw new ErreurPaperless("Paperless a répondu 503.", true, 503);
   };
   await ajouter("d2");
-  await lancer(client);
+  await expect(lancer(client)).rejects.toThrow("Paperless injoignable : envoi reporté");
   const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
   expect(interrogations).toBe(1);
   expect(t).toMatchObject({ statut: "en_cours", essais: 0 });
@@ -232,4 +236,67 @@ test("signal déjà déclenché : rien n'est envoyé", async () => {
   const { client, envoyes } = fauxClient();
   await creerTacheEnvoiPaperless({ client: async () => client }).executer({ signal: ctrl.signal });
   expect(envoyes).toHaveLength(0);
+});
+
+test("panne de Paperless : le passage échoue avec un message fixe (jamais une réussite), rien n'est marqué", async () => {
+  await ajouter("d1");
+  const { client } = fauxClient({ erreurEnvoi: new ErreurPaperless("Paperless est injoignable.", true) });
+  await expect(lancer(client)).rejects.toThrow(new Error("Paperless injoignable : envoi reporté"));
+  const [t] = await db.select().from(televersement);
+  expect(t).toMatchObject({ statut: "a_envoyer", essais: 0, tachePaperless: null });
+  expect(await db.select().from(document)).toHaveLength(0);
+});
+
+test("panne interrompue par l'arrêt du worker : simple retour, sans erreur", async () => {
+  await ajouter("d1");
+  const ctrl = new AbortController();
+  const { client } = fauxClient();
+  client.televerser = async () => {
+    ctrl.abort();
+    throw new ErreurPaperless("Appel à Paperless interrompu.", true);
+  };
+  await expect(creerTacheEnvoiPaperless({ client: async () => client }).executer({ signal: ctrl.signal })).resolves.toBeUndefined();
+  expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "a_envoyer", essais: 0 });
+});
+
+test("erreur inattendue sur un élément : un essai compté pour lui, les suivants partent quand même ; echec au 10e", async () => {
+  await ajouter("d1");
+  await ajouter("d2");
+  const erreurs = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { client, envoyes } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  const vrai = client.televerser;
+  client.televerser = async (f, s) => {
+    if (f.nom === "d1.pdf") throw new TypeError("boum");
+    return vrai(f, s);
+  };
+  await lancer(client);
+  const [d1] = await db.select().from(televersement).where(eq(televersement.origineId, "d1"));
+  const [d2] = await db.select().from(televersement).where(eq(televersement.origineId, "d2"));
+  expect(d1).toMatchObject({ statut: "a_envoyer", essais: 1 });
+  expect(d1!.erreur).toBe("Erreur inattendue pendant l'envoi ; nouvel essai prévu.");
+  expect(d2).toMatchObject({ statut: "en_cours" });
+  expect(envoyes).toEqual(["d2.pdf"]);
+  const journal = erreurs.mock.calls.map((c) => String(c[0])).join("\n");
+  expect(journal).toContain(d1!.id);
+  expect(journal).toContain("TypeError: boum");
+  expect(journal).not.toContain("d1.pdf");
+
+  for (let i = 0; i < 9; i++) await lancer(client);
+  expect((await db.select().from(televersement).where(eq(televersement.origineId, "d1")))[0]).toMatchObject({ statut: "echec", essais: 10 });
+  erreurs.mockRestore();
+});
+
+test("le contenu est lu juste avant chaque envoi, pas dans la liste du passage", async () => {
+  await ajouter("d1", "depot", "premier");
+  await ajouter("d2", "depot", "ancien");
+  const recus: string[] = [];
+  const { client } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  client.televerser = async (f) => {
+    recus.push(f.contenu.toString());
+    // Pendant l'envoi du premier, le contenu du second change : c'est le nouveau qui doit partir.
+    if (f.nom === "d1.pdf") await db.update(televersement).set({ contenu: Buffer.from("nouveau") }).where(eq(televersement.origineId, "d2"));
+    return `tache-${recus.length}`;
+  };
+  await lancer(client);
+  expect(recus).toEqual(["premier", "nouveau"]);
 });
