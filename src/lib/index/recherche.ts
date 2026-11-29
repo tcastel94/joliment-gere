@@ -53,11 +53,24 @@ const ELIGIBLES = sql`
        OR (f.source_type = 'document' AND d.remplace_par IS NULL)
   )`;
 
-/** Classement par les mots exacts (recherche plein texte française). */
-const parMots = (texte: string) => sql`
+/**
+ * Requête plein texte française. `tous` (recherche normale) : chaque mot de la question doit figurer dans le fragment
+ * (`websearch_to_tsquery`, mots reliés par ET) — c'est le signal « mots-clés » précis qui complète le sens.
+ * `au_moins_un` (repli quand Ollama est arrêté, sans vecteur) : les mots sont reliés par OU, sinon une question en
+ * langage courant (« quel est le montant de la facture EDF de mars ») ne trouverait presque jamais de fragment qui
+ * contienne tous ses mots ; le classement `ts_rank_cd` place en tête les fragments qui en partagent le plus.
+ */
+type ModeMots = "tous" | "au_moins_un";
+const requeteMots = (texte: string, mode: ModeMots) =>
+  mode === "tous"
+    ? sql`websearch_to_tsquery('french', ${texte})`
+    : sql`(SELECT replace(plainto_tsquery('french', ${texte})::text, ' & ', ' | ')::tsquery)`;
+
+/** Classement par les mots (recherche plein texte française). */
+const parMots = (texte: string, mode: ModeMots = "tous") => sql`
   par_mots AS (
     SELECT e.id, row_number() OVER (ORDER BY ts_rank_cd(e.recherche, q.q) DESC, e.id) AS rang
-    FROM eligibles e, websearch_to_tsquery('french', ${texte}) AS q(q)
+    FROM eligibles e, ${requeteMots(texte, mode)} AS q(q)
     WHERE e.recherche @@ q.q
     ORDER BY ts_rank_cd(e.recherche, q.q) DESC, e.id
     LIMIT ${CANDIDATS_PAR_METHODE}
@@ -77,7 +90,8 @@ export async function rechercher(question: string, o: { limite: number; ia: Clie
 /**
  * Recherche hybride. Si Ollama est indisponible (`ErreurIaIndisponible` sur le vecteur de la question : NAS éteint,
  * modèle absent…), repli sur la seule recherche plein texte : chaque fragment trouvé l'est par ses mots
- * (`pertinent` = `motsCles` = vrai, similarité 0) et `parMotsSeulement` est vrai. Les autres erreurs remontent.
+ * (`pertinent` = `motsCles` = vrai, similarité 0) et `parMotsSeulement` est vrai. Dans ce repli, un fragment est retenu
+ * dès qu'il partage un mot de la question (voir `requeteMots`). Les autres erreurs remontent.
  */
 export async function rechercherDetaille(question: string, o: { limite: number; ia: ClientIa }): Promise<ResultatRecherche> {
   const texte = question.trim();
@@ -91,7 +105,7 @@ export async function rechercherDetaille(question: string, o: { limite: number; 
   } catch (e) {
     if (!(e instanceof ErreurIaIndisponible)) throw e;
     const resultat = await db.execute<Ligne>(sql`
-      WITH ${ELIGIBLES}, ${parMots(texte)}
+      WITH ${ELIGIBLES}, ${parMots(texte, "au_moins_un")}
       SELECT e.id, e.source_type, e.texte, e.date_source, e.mail_id, e.document_id, e.objet, e.expediteur, e.titre,
              0 AS similarite, true AS mots_cles
       FROM par_mots w JOIN eligibles e ON e.id = w.id

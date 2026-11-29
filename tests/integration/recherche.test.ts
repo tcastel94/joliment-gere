@@ -116,3 +116,30 @@ test("Ollama injoignable pour le vecteur de la question : repli sur les mots exa
   expect(await rechercher("piscine", { limite: 10, ia: iaMorte })).toEqual([]);
   expect((await rechercherDetaille("assurance", { limite: 10, ia: iaSurAxe(0) })).parMotsSeulement).toBe(false);
 });
+
+test("repli sans Ollama : une question en langage courant trouve les fragments qui n'ont qu'une partie des mots", async () => {
+  const d = await creerDoc({ titre: "EDF" });
+  const deuxMots = await creerFragment(d, "Votre facture EDF de mars est disponible", axe(0), 0);
+  const unMot = await creerFragment(d, "Relevé de compteur EDF", axe(0), 1);
+  await creerFragment(d, "recette de cuisine", axe(0), 2);
+  const iaMorte: ClientIa = {
+    ...clientIaFactice,
+    incorporer: async () => {
+      throw new ErreurIaIndisponible();
+    },
+  };
+  // « montant » n'apparaît dans aucun fragment : en ET, rien ne serait trouvé.
+  const r = await rechercherDetaille("Quel est le montant de la facture EDF de mars ?", { limite: 10, ia: iaMorte });
+  expect(r.parMotsSeulement).toBe(true);
+  // Le fragment qui partage le plus de mots arrive en premier ; celui sans mot commun n'est jamais renvoyé.
+  expect(r.fragments.map((x) => x.fragmentId)).toEqual([deuxMots, unMot]);
+  // Une question faite seulement de mots vides ne renvoie rien (et ne plante pas).
+  expect((await rechercherDetaille("le la de", { limite: 10, ia: iaMorte })).fragments).toEqual([]);
+});
+
+test("recherche normale : les mots-clés restent exigés en entier (ET) quand Ollama répond", async () => {
+  const d = await creerDoc({ titre: "EDF" });
+  await creerFragment(d, "Relevé de compteur EDF", axe(1), 0);
+  const r = await rechercher("montant facture EDF", { limite: 10, ia: iaSurAxe(0) });
+  expect(r.find((x) => x.motsCles)).toBeUndefined();
+});
