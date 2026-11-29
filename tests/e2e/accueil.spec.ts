@@ -95,12 +95,16 @@ test.describe("mouvement réduit", () => {
     // Le compteur existe en version compacte (téléphone) et complète (PC) : on lit celui qui est affiché.
     const compteur = page.locator('[data-testid="compteur-a-verifier"]:visible');
     await expect(compteur).toHaveCount(1);
-    const valeur = compteur.locator("[aria-hidden=true]");
-    await expect(valeur).toBeVisible();
-    // Valeur affichée = valeur finale (celle des lecteurs d'écran), sans défilement.
-    const finale = (await compteur.locator(".sr-only").textContent())?.trim();
-    expect(finale).toMatch(/^\d[\d\s ]*$/);
-    await expect(valeur).toHaveText(finale!);
+    // Hydratation terminée : plus aucun compteur en attente (sinon on lirait la valeur finale du HTML serveur).
+    await expect(page.locator(".jg-compteur-attente")).toHaveCount(0);
+    // Valeur finale (celle des lecteurs d'écran) : au moins 2 grâce aux mails « à vérifier » permanents de
+    // preparation-globale.ts, pour qu'un défilement depuis 0 se voie forcément.
+    const finale = ((await compteur.locator(".sr-only").textContent()) ?? "").trim();
+    expect(finale).toMatch(/^\d[\d\s\u202f]*$/);
+    expect(Number(finale.replace(/\D/g, ""))).toBeGreaterThan(1);
+    // Lecture unique, sans réessai : un compteur animé afficherait encore une valeur intermédiaire à cet instant.
+    const affichee = ((await compteur.locator("[aria-hidden=true]").textContent()) ?? "").trim();
+    expect(affichee).toBe(finale);
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
   });
 });

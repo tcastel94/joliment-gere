@@ -1,8 +1,9 @@
-// Tests e2e de l'écran « Questions » : réponse sourcée, demande d'accord pour Claude, refus, rien trouvé, et réglage
-// du secours automatique. Le serveur e2e tourne avec JG_CONNECTEURS_FACTICES=1 (faux Ollama et faux Claude) ; les mails
+// Tests e2e de l'écran « Questions » : réponse sourcée, demande d'accord pour Claude, refus, rien trouvé, réglage du
+// secours automatique, et aucun défilement horizontal sur téléphone (réponse avec un très long mot, page d'un mail et
+// page d'un document). Le serveur e2e tourne avec JG_CONNECTEURS_FACTICES=1 (faux Ollama et faux Claude) ; les mails
 // et fragments sont fabriqués par tests/e2e/preparation-globale.ts.
 import { expect, test } from "@playwright/test";
-import { compteDuProjet, seConnecter } from "./comptes";
+import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, seConnecter } from "./comptes";
 
 async function poser(page: import("@playwright/test").Page, texte: string) {
   await page.getByLabel("Votre question").fill(texte);
@@ -102,4 +103,25 @@ test("réglage du secours Claude : décoché par défaut et mémorisé", async (
   await expect(page.getByText("Réglage enregistré")).toBeVisible();
   await page.reload();
   await expect(case_).toBeChecked();
+});
+
+test("téléphone : une réponse avec un très long mot, la page d'un mail et celle d'un document ne débordent pas", async ({ page }, info) => {
+  test.skip(info.project.name !== "telephone");
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  // « [long] » : le faux Ollama répond avec une référence de 93 lettres sans espace (voir src/lib/ia/factices.ts).
+  await poser(page, "[long] Quel est le contrat de chaudière de la maison ?");
+  const reponse = page.getByText(/D'après l'extrait/);
+  await expect(reponse).toContainText("CONTRATENTRETIENCHAUDIEREMAISON");
+  const pageDeborde = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  expect(await reponse.evaluate((e) => e.scrollWidth <= e.clientWidth), "texte de la réponse").toBe(true);
+  expect(await pageDeborde(), "page Questions").toBe(false);
+  for (const [chemin, titre] of [
+    [`/mails/${ID_MAIL_CONSULTATION}`, "Votre facture"],
+    [`/documents/${ID_DOCUMENT_CONSULTATION}`, "Facture de test.pdf"],
+  ] as const) {
+    await page.goto(chemin);
+    await expect(page.getByRole("heading", { level: 1, name: titre })).toBeVisible();
+    expect(await pageDeborde(), chemin).toBe(false);
+  }
 });

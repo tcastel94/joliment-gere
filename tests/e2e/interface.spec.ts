@@ -1,6 +1,7 @@
-// Tests e2e de l'interface : navigation PC/téléphone, thème propre à chaque utilisateur (l'accueil : accueil.spec.ts).
+// Tests e2e de l'interface : navigation PC/téléphone (dont l'entrée active sur la page d'un mail), thème propre à chaque
+// utilisateur, bouton de thème des en-têtes (l'accueil : accueil.spec.ts).
 import { expect, test } from "@playwright/test";
-import { compteDuProjet, seConnecter } from "./comptes";
+import { compteDuProjet, ID_MAIL_CONSULTATION, seConnecter } from "./comptes";
 
 test("téléphone : navigation en bas", async ({ page }, info) => {
   test.skip(info.project.name !== "telephone");
@@ -96,4 +97,30 @@ test("réglages : thèmes en groupe radio, appareils avec « cet appareil », bu
   await expect(page.getByRole("switch")).toBeVisible();
   await expect(page.getByText("Budget Claude du mois")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("la page d'un mail garde l'entrée « Documents » active", async ({ page }, info) => {
+  await seConnecter(page, info.project.name === "pc" ? "a" : "b");
+  await page.goto(`/mails/${ID_MAIL_CONSULTATION}`);
+  const nav = page.getByTestId(info.project.name === "pc" ? "nav-laterale" : "nav-bas");
+  await expect(nav.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Accueil" })).not.toHaveAttribute("aria-current", "page");
+});
+
+test("bouton de thème : passe en sombre, et le reste après rechargement", async ({ page }, info) => {
+  // Compte propre au projet (pc et telephone tournent en parallèle) ; il part de « Comme l'appareil » (appareil clair).
+  await seConnecter(page, compteDuProjet("boutonTheme", info.project.name));
+  const html = page.locator("html");
+  await expect(html).not.toHaveClass(/dark/);
+  await page.getByRole("button", { name: "Passer en thème sombre" }).click();
+  await expect(html).toHaveClass(/dark/);
+  await expect(page.getByRole("button", { name: "Passer en thème clair" })).toBeVisible();
+  await page.reload();
+  await expect(html).toHaveClass(/dark/);
+  // Remise du thème d'origine, pour que le test reste rejouable.
+  await page.goto("/reglages");
+  await page.getByLabel("Comme l'appareil").check();
+  await expect(page.getByText("Thème enregistré")).toBeVisible();
+  await page.reload();
+  await expect(html).not.toHaveClass(/dark/);
 });
