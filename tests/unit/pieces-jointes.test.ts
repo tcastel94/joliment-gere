@@ -41,7 +41,7 @@ test("état d'une pièce : envoyée (lien), en cours, échec, en attente du tri,
   });
   expect(etatPieceJointe({ ...base, statut: "en_attente_tri", statutMail: "a_verifier" })).toMatchObject({ etat: "en_attente", libelle: "en attente du tri du mail" });
   expect(etatPieceJointe({ ...base, statut: "en_attente_tri", statutMail: "ecarte" })).toMatchObject({ etat: "mail_ecarte", libelle: "non ajoutée : mail écarté" });
-  expect(etatPieceJointe({ ...base, statut: "ignoree", typeMime: "image/png" })).toMatchObject({ etat: "ignoree", libelle: "ignorée (petite image du mail)" });
+  expect(etatPieceJointe({ ...base, statut: "ignoree", typeMime: "image/png" })).toMatchObject({ etat: "ignoree", libelle: "ignorée (image intégrée au mail)" });
   expect(etatPieceJointe({ ...base, statut: "non_pris_en_charge", typeMime: "text/calendar" })).toMatchObject({
     etat: "non_pris_en_charge",
     libelle: "non prise en charge : Format non pris en charge (invitation, carte de visite ou signature).",

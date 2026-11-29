@@ -1,7 +1,10 @@
 // Enregistrement d'un lot de mails relevés, en UNE transaction (contrat des tâches du worker) : mails, pièces jointes
 // et curseur de reprise avancent ensemble ou pas du tout. Idempotent : un mail déjà connu (même X-GM-MSGID, quel que
 // soit son UID ou ses libellés) n'est jamais réécrit. Une pièce jointe dans un format que Paperless ne lit pas
-// (src/lib/mails/pieces.ts) est enregistrée « non_pris_en_charge », sans son contenu ; une petite image en ligne, « ignoree ».
+// (src/lib/mails/pieces.ts) est enregistrée « non_pris_en_charge », sans son contenu. Une IMAGE intégrée au corps du mail
+// (logo, bandeau, signature : `enLigne`) est « ignoree » quelle que soit sa taille, contenu jeté ; une image explicitement
+// jointe est gardée. Une autre pièce en ligne n'est ignorée que si elle est petite. `en_ligne` est mémorisé pour le ménage
+// des anciennes lignes (src/lib/mails/reclasser-images.ts).
 import { db } from "@/lib/db";
 import { curseurImap, mail, pieceJointe } from "@/lib/db/schema";
 import type { MailAnalyse } from "@/lib/mails/analyse";
@@ -16,10 +19,16 @@ export type MailRecu = {
   analyse: MailAnalyse | { erreur: string };
 };
 
-/** Une image en ligne plus petite que ceci (logo, pixel espion, signature) est ignorée et son contenu jeté. */
+/** Une pièce en ligne NON image plus petite que ceci est ignorée et son contenu jeté (les images en ligne le sont toujours). */
 export const TAILLE_MIN_IMAGE_EN_LIGNE = 20 * 1024;
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Vrai pour une pièce à ne pas conserver : image intégrée au mail, ou petite pièce en ligne d'un autre type. */
+export function pieceIgnoree(p: { type: string; enLigne: boolean; taille: number }): boolean {
+  if (!p.enLigne) return false;
+  return p.type.toLowerCase().startsWith("image/") || p.taille < TAILLE_MIN_IMAGE_EN_LIGNE;
+}
 
 /** Écrit un mail et ses pièces jointes dans la transaction donnée (rien si le mail est déjà connu). */
 async function ecrireMail(tx: Tx, m: MailRecu): Promise<void> {
@@ -40,7 +49,7 @@ async function ecrireMail(tx: Tx, m: MailRecu): Promise<void> {
   // Mail déjà connu : ses pièces jointes ont été écrites dans la même transaction que lui.
   if (!cree || "erreur" in m.analyse) return;
   for (const p of m.analyse.pieces) {
-    const ignoree = p.enLigne && p.taille < TAILLE_MIN_IMAGE_EN_LIGNE;
+    const ignoree = pieceIgnoree(p);
     // Format que Paperless ne lit pas (même règle que le Drive, plus invitations et signatures) : ni envoyé ni gardé.
     const nonPrise = !ignoree && raisonPieceNonPriseEnCharge({ typeMime: p.type, nom: p.nom, taille: p.taille }) !== null;
     await tx
@@ -51,6 +60,7 @@ async function ecrireMail(tx: Tx, m: MailRecu): Promise<void> {
         typeMime: p.type,
         taille: p.taille,
         sha256: p.sha256,
+        enLigne: p.enLigne,
         contenu: ignoree || nonPrise ? null : p.contenu,
         statut: ignoree ? "ignoree" : nonPrise ? "non_pris_en_charge" : "en_attente_tri",
       })

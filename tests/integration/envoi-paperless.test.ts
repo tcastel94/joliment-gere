@@ -29,6 +29,9 @@ function fauxClient(opts: { etat?: (uuid: string) => Etat; erreurEnvoi?: Error }
     async telechargerOriginal() {
       throw new Error("non utilisé");
     },
+    async supprimerDocument() {
+      throw new Error("non utilisé");
+    },
   };
   return { client, envoyes };
 }

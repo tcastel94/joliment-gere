@@ -73,17 +73,29 @@ test("mail en erreur : statut erreur avec message", async () => {
   expect(m).toMatchObject({ statut: "erreur", erreur: "Source illisible", texte: "" });
 });
 
-test("pièce en ligne < 20 Ko : ignorée et contenu non conservé ; en ligne plus grosse : conservée", async () => {
-  const grosse = Buffer.alloc(25_000, 1);
+test("image en ligne (petite ou de 40 Ko) : ignorée, contenu non conservé, en_ligne mémorisé", async () => {
+  const image = (nom: string, contenu: Buffer, enLigne: boolean) => ({ ...piece(nom, contenu, enLigne), type: "image/png" });
   await enregistrerLot(BOITE, curseur(10), [
-    recu("g3", 12, analyse([piece("logo.png", Buffer.from("petit"), true), piece("photo.png", grosse, true)])),
+    recu("g3", 12, analyse([image("logo.png", Buffer.from("petit"), true), image("bandeau.png", Buffer.alloc(40_000, 1), true)])),
   ]);
   const pj = await db.select().from(pieceJointe);
-  const logo = pj.find((p) => p.nom === "logo.png")!;
-  const photo = pj.find((p) => p.nom === "photo.png")!;
-  expect(logo).toMatchObject({ statut: "ignoree", contenu: null });
-  expect(photo.statut).toBe("en_attente_tri");
-  expect(photo.contenu).not.toBeNull();
+  expect(pj.find((p) => p.nom === "logo.png")).toMatchObject({ statut: "ignoree", contenu: null, enLigne: true });
+  expect(pj.find((p) => p.nom === "bandeau.png")).toMatchObject({ statut: "ignoree", contenu: null, enLigne: true });
+});
+
+test("image explicitement jointe de 40 Ko : conservée en attente de tri, en_ligne faux", async () => {
+  const photo = { ...piece("photo.jpg", Buffer.alloc(40_000, 2), false), type: "image/jpeg" };
+  await enregistrerLotTolerant(BOITE, curseur(10), [recu("g3b", 12, analyse([photo]))]);
+  const [p] = await db.select().from(pieceJointe);
+  expect(p).toMatchObject({ statut: "en_attente_tri", enLigne: false });
+  expect(p!.contenu).not.toBeNull();
+});
+
+test("pièce non image en ligne (pdf) : comportement inchangé, conservée", async () => {
+  await enregistrerLot(BOITE, curseur(10), [recu("g3c", 12, analyse([piece("doc.pdf", Buffer.alloc(25_000, 3), true)]))]);
+  const [p] = await db.select().from(pieceJointe);
+  expect(p).toMatchObject({ statut: "en_attente_tri", enLigne: true });
+  expect(p!.contenu).not.toBeNull();
 });
 
 test("pièce non prise en charge (invitation, vidéo) : statut non_pris_en_charge, contenu non conservé", async () => {

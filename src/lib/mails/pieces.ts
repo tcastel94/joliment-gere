@@ -46,7 +46,7 @@ export function etatPieceJointe(p: {
   const sans = (etat: EtatPieceJointe["etat"], libelle: string): EtatPieceJointe => ({ etat, documentId: null, libelle });
   switch (p.statut) {
     case "ignoree":
-      return sans("ignoree", "ignorée (petite image du mail)");
+      return sans("ignoree", "ignorée (image intégrée au mail)");
     case "non_pris_en_charge":
       return sans("non_pris_en_charge", `non prise en charge : ${raisonPieceNonPriseEnCharge(p) ?? "format non pris en charge."}`);
     case "en_attente_tri":

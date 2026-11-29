@@ -2,7 +2,7 @@
 // Les mails sont dédoublonnés sur X-GM-MSGID (`gm_msgid`) : un même mail présent sous plusieurs libellés n'est stocké qu'une fois.
 import { sql } from "drizzle-orm";
 import { utilisateur } from "./utilisateurs";
-import { bigint, check, customType, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 
 /** Colonne bytea lue et écrite sous forme de Buffer. */
 const octets = customType<{ data: Buffer }>({
@@ -51,6 +51,8 @@ export const pieceJointe = pgTable(
     typeMime: text("type_mime").notNull(),
     taille: integer("taille").notNull(),
     sha256: text("sha256").notNull(),
+    /** Pièce intégrée au corps du mail (inline ou « related ») ; null = inconnu (lignes antérieures au ménage des images). */
+    enLigne: boolean("en_ligne"),
     contenu: octets("contenu"),
     statut: text("statut", { enum: STATUTS_PIECE_JOINTE }).notNull().default("en_attente_tri"),
     televersementId: text("televersement_id"),

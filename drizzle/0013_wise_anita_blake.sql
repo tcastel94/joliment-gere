@@ -1,0 +1,1 @@
+ALTER TABLE "piece_jointe" ADD COLUMN "en_ligne" boolean;

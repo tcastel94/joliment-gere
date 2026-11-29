@@ -64,4 +64,10 @@ export const clientPaperlessFactice: ClientPaperless = {
       nom: d?.nom ?? `document-${id}.pdf`,
     };
   },
+
+  /** Supprime définitivement le document (et son empreinte : le même contenu pourra être renvoyé). Idempotent. */
+  async supprimerDocument(id) {
+    documents.delete(id);
+    for (const [empreinte, docId] of parEmpreinte) if (docId === id) parEmpreinte.delete(empreinte);
+  },
 };
