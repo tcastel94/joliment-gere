@@ -1,9 +1,9 @@
 // Tests e2e des documents : dépôt d'un PDF (message exact) et refus d'un faux PDF, route fichier (401 sans cookie,
-// 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée, état réel de chaque pièce),
-// fichiers en échec listés dans « À regarder » et clic sur une source.
+// 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée, état réel de chaque pièce,
+// « Écarter ce mail » en un geste), fichiers en échec listés dans « À regarder » et clic sur une source.
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, seConnecter } from "./comptes";
+import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, idMailAEcarter, seConnecter } from "./comptes";
 
 const fichier = (nom: string) => path.resolve(__dirname, "fichiers", nom);
 
@@ -121,4 +121,14 @@ test("« À regarder » liste le fichier refusé par Paperless, avec un lien ver
   await expect(aRegarder).toContainText("invitation.ics");
   await aRegarder.getByRole("link", { name: "scan-refuse.pdf" }).click();
   await expect(page).toHaveURL(`/mails/${ID_MAIL_CONSULTATION}`);
+});
+
+test("« Écarter ce mail » depuis la page d'un mail gardé à tort, en un geste", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto(`/mails/${idMailAEcarter(info.project.name)}`);
+  await page.getByRole("button", { name: "Écarter ce mail" }).click();
+  await expect(page.getByText("Ce mail est écarté (publicité, newsletter).")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Repêcher ce mail" })).toBeVisible();
+  await page.goto("/documents?onglet=ecartes");
+  await expect(page.getByText(`Lettre d'information ${info.project.name}`)).toBeVisible();
 });

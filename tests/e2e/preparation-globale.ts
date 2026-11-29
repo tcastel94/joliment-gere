@@ -8,7 +8,7 @@ import { Pool } from "pg";
 import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
 import { clientIaFactice } from "../../src/lib/ia/factices";
 import { verifierBaseDeTest } from "../garde-base-test";
-import { ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, TOUS_LES_COMPTES } from "./comptes";
+import { ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, idMailAEcarter, TOUS_LES_COMPTES } from "./comptes";
 
 export default async function preparationGlobale(): Promise<void> {
   const url = process.env.DATABASE_URL_TEST;
@@ -94,5 +94,9 @@ async function fabriquerMailsATrier(d: ReturnType<typeof drizzle>): Promise<void
     await d.execute(sql`
       insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
       values (${`e2e-ecarte-${projet}`}, 11, ${`e2e-fil-e-${projet}`}, 'Boutique <promo-${sql.raw(projet)}@exemple.test>', ${`Soldes ${projet}`}, '2026-10-06T10:00:00Z', 'Texte', 'ecarte')`);
+    // Une lettre d'information gardée à tort (« foyer »), à écarter depuis la page du mail.
+    await d.execute(sql`
+      insert into mail (id, gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, statut_par)
+      values (${idMailAEcarter(projet)}, ${`e2e-foyer-${projet}`}, 12, ${`e2e-fil-f-${projet}`}, 'Magazine <lettre-${sql.raw(projet)}@exemple.test>', ${`Lettre d'information ${projet}`}, '2026-10-07T10:00:00Z', 'Texte', 'foyer', 'ia')`);
   }
 }

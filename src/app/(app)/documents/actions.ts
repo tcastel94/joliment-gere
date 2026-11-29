@@ -19,8 +19,9 @@ export async function deposerDocumentAction(formData: FormData): Promise<IssueDe
 }
 
 /**
- * Décision humaine sur un mail : « Garder » / « Écarter » (À vérifier) ou « Repêcher » (Écartés). Utilisée comme action
- * de formulaire : champs `mailId`, `decision` (foyer | ecarte) et `toujours` (case cochée). Le mail disparaît de la liste.
+ * Décision humaine sur un mail : « Garder » / « Écarter » (À vérifier), « Repêcher » (Écartés) ou « Écarter ce mail »
+ * (page d'un mail gardé à tort). Utilisée comme action de formulaire : champs `mailId`, `decision` (foyer | ecarte) et
+ * `toujours` (case cochée). Le mail disparaît de la liste ; sa page affiche son nouvel état.
  */
 export async function deciderMailAction(formData: FormData): Promise<void> {
   const { utilisateur } = await exigerSession();
@@ -33,4 +34,5 @@ export async function deciderMailAction(formData: FormData): Promise<void> {
     console.error("[documents] erreur inattendue pendant une décision de tri");
   }
   revalidatePath("/documents");
+  revalidatePath(`/mails/${mailId}`);
 }

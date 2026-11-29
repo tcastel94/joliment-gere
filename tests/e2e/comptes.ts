@@ -63,3 +63,7 @@ export async function seConnecter(page: Page, compte: keyof typeof COMPTES_TEST 
 /** Identifiants fixes du mail et du document de consultation, créés par preparation-globale.ts (documents.spec.ts). */
 export const ID_MAIL_CONSULTATION = "aaaaaaaa-0000-4000-8000-000000000001";
 export const ID_DOCUMENT_CONSULTATION = "aaaaaaaa-0000-4000-8000-000000000002";
+
+/** Mail « foyer » propre à chaque projet Playwright, à écarter depuis sa page (les deux projets tournent en parallèle). */
+export const idMailAEcarter = (projet: string): string =>
+  projet === "pc" ? "aaaaaaaa-0000-4000-8000-000000000010" : "aaaaaaaa-0000-4000-8000-000000000011";
