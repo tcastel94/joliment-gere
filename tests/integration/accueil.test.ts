@@ -148,3 +148,37 @@ test("dureeRelative", () => {
   expect(f(30 * 60)).toBe("hier");
   expect(f(3 * 24 * 60)).toBe("il y a 3 jours");
 });
+
+test("deux boîtes dont une terminée et une en cours : reste en cours", async () => {
+  await db.insert(curseurImap).values([
+    { boite: "a", uidValidity: 1, uidHaut: 10, uidBas: 1, totalBoite: 10 },
+    { boite: "b", uidValidity: 1, uidHaut: 100, uidBas: 50, totalBoite: 100 },
+  ]);
+  const d = await donneesAccueil(jeff, MAINTENANT);
+  expect(d.installation.etat).toBe("en_cours");
+});
+
+test("Gmail branché sans curseur : en attente de la première relève", async () => {
+  vi.stubEnv("JG_IMAP_UTILISATEUR", "boite@exemple.test");
+  vi.resetModules();
+  const { donneesAccueil: don } = await import("@/lib/accueil/donnees");
+  const { enregistrerSecret: enreg } = await import("@/lib/secrets");
+  await enreg("imap.mot_de_passe_application", "abcd efgh");
+  const d = await don(jeff, MAINTENANT);
+  expect(d.connexions[0]).toEqual({ nom: "Gmail", etat: "ok", texte: "En attente de la première relève" });
+});
+
+test("un seul mail à vérifier : phrase au singulier", async () => {
+  await creerMail({ statut: "a_verifier" });
+  expect((await donneesAccueil(jeff, MAINTENANT)).phrase).toBe("1 mail attend votre avis.");
+});
+
+test("Drive en panne : connexion et phrase", async () => {
+  await enregistrerSecret("drive.compte_service", JSON.stringify({ client_email: "a@exemple.test", private_key: "k" }));
+  await db.insert(executionTache).values({
+    nom: "synchro-drive", intervalleMinutes: 5, derniereReussiteAt: il(120), derniereErreur: "Échec", derniereErreurAt: il(1),
+  });
+  const d = await donneesAccueil(jeff, MAINTENANT);
+  expect(d.connexions[1]).toEqual({ nom: "Google Drive", etat: "attention", texte: "Ne répond pas depuis 2 h" });
+  expect(d.phrase).toBe("Google Drive ne répond pas depuis 2 h.");
+});

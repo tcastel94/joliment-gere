@@ -2,7 +2,7 @@
 // configuration locale. Aucun appel réseau (ni Ollama, ni Paperless, ni Gmail, ni Drive) : l'état d'une connexion se
 // déduit de la présence de son secret ou de son URL et de la table `execution_tache`.
 import { TZDate } from "@date-fns/tz";
-import { count, desc, eq, inArray, isNotNull, min } from "drizzle-orm";
+import { count, desc, eq, inArray, isNotNull, max } from "drizzle-orm";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { ZONE_PARIS } from "@/lib/dates";
@@ -85,7 +85,7 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
       compterEtat(),
       db.select({ nom: utilisateur.nomAffiche }).from(utilisateur).where(eq(utilisateur.id, utilisateurId)),
       db.select().from(executionTache),
-      db.select({ uidBas: min(curseurImap.uidBas) }).from(curseurImap),
+      db.select({ uidBas: max(curseurImap.uidBas) }).from(curseurImap),
       db.select({ n: count() }).from(document).where(inArray(document.origine, ["drive", "depot"])),
       db.select({ n: count() }).from(document),
       db.select({ n: count() }).from(document).where(isNotNull(document.indexeAt)),
@@ -112,7 +112,7 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
   const [gmail, drive, paperless, claude] = configs;
   const tache = (nom: string) => taches.find((t) => t.nom === nom);
 
-  // Installation : trois états selon la boîte (spec §5).
+  // Installation (uid_bas = max des curseurs : tant qu'une boîte a encore de l'historique à relever, c'est « en cours ») : trois états selon la boîte (spec §5).
   const total = etat.mails.boite;
   const uidBas = curseur?.uidBas ?? null;
   let installation: DonneesAccueil["installation"];
@@ -135,7 +135,7 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
   const lire = (noms: string[]) => noms.map(tache).filter((t): t is Tache => t !== undefined);
   const ollama = lire(["tri-mails", "indexation"]);
   const brouillons: Brouillon[] = [
-    { nom: "Gmail", branche: gmail, taches: lire(["releve-mails"]), panne: enPanne(tache("releve-mails")), ok: installation.etat === "en_cours" ? "En cours" : "À jour", absent: "Non branché" },
+    { nom: "Gmail", branche: gmail, taches: lire(["releve-mails"]), panne: enPanne(tache("releve-mails")), ok: installation.etat === "en_cours" ? "En cours" : installation.etat === "pas_branchee" ? "En attente de la première relève" : "À jour", absent: "Non branché" },
     { nom: "Google Drive", branche: drive, taches: lire(["synchro-drive"]), panne: enPanne(tache("synchro-drive")), ok: "À jour", absent: "Non branché" },
     { nom: "Archive", branche: paperless, taches: lire(["envoi-paperless"]), panne: enPanne(tache("envoi-paperless")), ok: "À jour", absent: "Non branché" },
     // Ollama a toujours une configuration par défaut : il est considéré comme branché.
