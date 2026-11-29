@@ -1,10 +1,11 @@
 // Écran « Documents » (maquette `Documents`, direction A). En-tête avec « Ajouter un document » (bouton accent, dépôt
 // existant) et le bouton de thème, puis trois onglets pilotés par `?onglet=` (liens rendus côté serveur) :
-//  - Progression (par défaut) : relève de la boîte mail (barre d'avancement, mails relevés, en attente de tri, en
-//    erreur), quatre tuiles de compteurs (mails gardés, documents archivés, fichiers du Drive, dépôts), « À regarder »
-//    (erreurs, fichiers qui n'ont pas pu être ajoutés avec un lien vers leur mail, pièces jointes non prises en charge)
-//    et les derniers documents. Les compteurs prouvent que rien n'est perdu : les mails à vérifier et écartés sont comptés
-//    dans les onglets, les autres ici.
+//  - Progression (par défaut) : relève de la boîte mail (barre d'avancement, mails relevés, en attente de tri), quatre
+//    tuiles de compteurs (mails gardés et déjà consultables, documents archivés, fichiers du Drive, dépôts), « À regarder »
+//    (totaux exacts : documents non ajoutés, mails en erreur de tri ou d'indexation, pièces jointes non prises en charge ;
+//    puis le détail, limité à 50 lignes par type, avec un lien vers le mail ou le document) et les derniers documents.
+//    Rien n'est perdu de vue : relevés = en attente de tri + gardés + écartés + à vérifier + en erreur, les écartés et
+//    les à vérifier étant comptés dans les onglets, les autres ici.
 //  - À vérifier (`a-verifier`, alias `verifier`) : mails dont le tri doute, Garder / Écarter en un geste.
 //  - Écartés (`ecartes`) : publicités et newsletters, Repêcher en un geste.
 // Tous les chiffres viennent du SQL (`compterEtat`, `listerErreurs`, `resumeDocuments`, `listerMails`).
@@ -20,8 +21,9 @@ import { EntetePage } from "@/components/jg/entete-page";
 import { Initiale } from "@/components/jg/initiale";
 import { Onglets } from "@/components/jg/onglets";
 import { Pastille } from "@/components/jg/pastille";
-import { dureeRelative } from "@/lib/accueil/donnees";
+import { branche, dureeRelative } from "@/lib/accueil/donnees";
 import { exigerSession } from "@/lib/auth/cookie";
+import { configDrive } from "@/lib/connecteurs/config";
 import { db } from "@/lib/db";
 import { document } from "@/lib/db/schema";
 import { formaterDateCourteParis } from "@/lib/dates";
@@ -91,7 +93,7 @@ export default async function PageDocuments({ searchParams }: { searchParams: Pr
 
 async function Progression({ etat }: { etat: EtatCollecte }) {
   const maintenant = new Date();
-  const [docs, erreurs, resume] = await Promise.all([
+  const [docs, erreurs, resume, driveBranche] = await Promise.all([
     db
       .select({ id: document.id, titre: document.titre, date: document.dateDocument, creeAt: document.creeAt })
       .from(document)
@@ -100,16 +102,21 @@ async function Progression({ etat }: { etat: EtatCollecte }) {
       .limit(50),
     listerErreurs(),
     resumeDocuments(),
+    branche(configDrive),
   ]);
-  const { mails, drive, televersements } = etat;
-  const tuiles: { cle: string; libelle: string; valeur: number; detail: string }[] = [
+  const { mails, drive, televersements, piecesJointes } = etat;
+  // Drive jamais branché (secret absent ou illisible) et aucun fichier vu : on le dit au lieu d'afficher « 0 ».
+  const driveAbsent = !driveBranche && drive.vus === 0;
+  const tuiles: { cle: string; libelle: string; valeur: number | null; detail: string }[] = [
     { cle: "mails", libelle: "Gardés pour le foyer", valeur: mails.foyer, detail: pluriel(mails.indexes, "mail déjà consultable", "mails déjà consultables") },
     { cle: "documents", libelle: "Documents archivés", valeur: resume.archives, detail: `${nombre(televersements.enAttente)} en cours d'arrivée` },
     {
       cle: "drive",
       libelle: "Fichiers du Drive",
-      valeur: drive.vus,
-      detail: `${nombre(drive.indexes)} consultables${drive.nonPrisEnCharge > 0 ? `, ${nombre(drive.nonPrisEnCharge)} mis de côté` : ""}`,
+      valeur: driveAbsent ? null : drive.vus,
+      detail: driveAbsent
+        ? "Ses fichiers apparaîtront ici une fois branché."
+        : `${nombre(drive.indexes)} consultables${drive.nonPrisEnCharge > 0 ? `, ${nombre(drive.nonPrisEnCharge)} mis de côté` : ""}`,
     },
     {
       cle: "depots",
@@ -118,14 +125,23 @@ async function Progression({ etat }: { etat: EtatCollecte }) {
       detail: resume.dernierDepot ? `dernier ajout : ${dureeRelative(resume.dernierDepot, maintenant)}` : "photos et PDF ajoutés ici",
     },
   ];
+  // Totaux exacts (les listes de détail sont limitées à 50 lignes par type).
+  const mailsEnErreur = mails.erreurs + mails.erreursIndex;
+  const totaux = [
+    televersements.echecs > 0 ? pluriel(televersements.echecs, "document n'a pas pu être ajouté", "documents n'ont pas pu être ajoutés") : null,
+    mailsEnErreur > 0 ? pluriel(mailsEnErreur, "mail en erreur", "mails en erreur") : null,
+    piecesJointes.nonPrisesEnCharge > 0
+      ? pluriel(piecesJointes.nonPrisesEnCharge, "pièce jointe non prise en charge", "pièces jointes non prises en charge")
+      : null,
+  ].filter((x): x is string => x !== null);
   const problemes =
+    totaux.length +
     erreurs.mailsEnErreur.length +
     erreurs.mailsIndexation.length +
     erreurs.documentsIndexation.length +
     erreurs.driveProbleme.length +
     erreurs.televersementsEchec.length +
-    erreurs.piecesNonPrises.length +
-    televersements.echecs;
+    erreurs.piecesNonPrises.length;
   return (
     <div className="flex flex-col gap-5">
       <Releve mails={mails} resume={resume} />
@@ -138,9 +154,13 @@ async function Progression({ etat }: { etat: EtatCollecte }) {
             style={{ animationDelay: `${80 + i * 60}ms` }}
           >
             <span className="text-[13px] font-bold text-muted-foreground">{t.libelle}</span>
-            <span className="text-[32px] leading-tight font-extrabold tracking-[-0.03em]">
-              <Compteur valeur={t.valeur} />
-            </span>
+            {t.valeur === null ? (
+              <span className="text-lg leading-[38px] font-extrabold text-muted-foreground">Pas encore branché</span>
+            ) : (
+              <span className="text-[32px] leading-tight font-extrabold tracking-[-0.03em]">
+                <Compteur valeur={t.valeur} />
+              </span>
+            )}
             <span className="text-[13px] text-muted-foreground">{t.detail}</span>
           </li>
         ))}
@@ -149,9 +169,9 @@ async function Progression({ etat }: { etat: EtatCollecte }) {
       {problemes > 0 ? (
         <Carte delai={300} className="gap-2.5">
           <h2 className="mb-1 text-[17px] font-extrabold">À regarder</h2>
-          {televersements.echecs > 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {pluriel(televersements.echecs, "document n'a pas pu être ajouté.", "documents n'ont pas pu être ajoutés.")}
+          {totaux.length > 0 ? (
+            <p data-testid="totaux-a-regarder" className="text-sm text-muted-foreground">
+              {totaux.join(" · ")}
             </p>
           ) : null}
           <ul data-testid="a-regarder" className="flex flex-col gap-2.5">
@@ -213,10 +233,8 @@ async function Progression({ etat }: { etat: EtatCollecte }) {
 
 /** Carte de relève de la boîte mail : barre d'avancement (relevés / boîte), ou état « pas branchée » / « à jour ». */
 function Releve({ mails, resume }: { mails: EtatCollecte["mails"]; resume: ResumeDocuments }) {
-  const enAttente = [
-    mails.aClasser > 0 ? pluriel(mails.aClasser, "mail en attente de tri", "mails en attente de tri") : null,
-    mails.erreurs > 0 ? pluriel(mails.erreurs, "mail en erreur", "mails en erreur") : null,
-  ].filter((x): x is string => x !== null);
+  // Les mails en erreur sont comptés dans « À regarder » (avec les erreurs d'indexation).
+  const enAttente = mails.aClasser > 0 ? pluriel(mails.aClasser, "mail en attente de tri", "mails en attente de tri") : null;
   // Même règle que l'accueil : sans boîte relevée (ou boîte vide), rien à faire avancer.
   if (mails.boite === null || mails.boite <= 0 || resume.releveTerminee === null) {
     return (
@@ -246,7 +264,7 @@ function Releve({ mails, resume }: { mails: EtatCollecte["mails"]; resume: Resum
         {`${pluriel(mails.recus, "mail relevé", "mails relevés")} sur ${nombre(mails.boite)}.`}
         {terminee ? " Les nouveaux mails arrivent tout seuls." : " Les plus récents passent en premier."}
       </p>
-      {enAttente.length > 0 ? <p className="text-sm text-muted-foreground">{enAttente.join(" · ")}</p> : null}
+      {enAttente ? <p className="text-sm text-muted-foreground">{enAttente}</p> : null}
     </Carte>
   );
 }

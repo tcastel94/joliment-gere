@@ -51,7 +51,7 @@ export default async function PageDocument({ params }: { params: Promise<{ id: s
   const type = d.typeMime.toLowerCase();
   const questionPreremplie = `/questions?q=${encodeURIComponent(`À propos de « ${d.titre} » : `)}`;
   const infos: { cle: string; valeur: string }[] = [
-    { cle: "Date", valeur: d.dateDocument ? formaterDateLongueParis(d.dateDocument) : "Inconnue" },
+    { cle: "Date", valeur: d.dateDocument ? formaterDateLongueParis(d.dateDocument) : "—" },
     { cle: "Origine", valeur: origine ? `Mail de ${nomExpediteur(origine.expediteur)}` : ORIGINES[d.origine] },
     { cle: "Type", valeur: typeLisible(type) },
     { cle: "Ajouté le", valeur: formaterDateLongueParis(d.creeAt) },

@@ -2,7 +2,8 @@
 // 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée, état réel de chaque pièce,
 // « Écarter ce mail » en un geste), fichiers en échec listés dans « À regarder » et clic sur une source ; onglets
 // (onglet actif annoncé, ouverture directe par ?onglet=, aucun défilement horizontal sur téléphone), quatre compteurs,
-// carte « Classement » d'un mail, étiquettes et « Poser une question dessus » d'un document.
+// carte « Classement » d'un mail, étiquettes et « Poser une question dessus » d'un document ; totaux « zéro perte »
+// (mails en erreur, pièces jointes non prises en charge) et Drive non branché.
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, idMailAEcarter, seConnecter } from "./comptes";
@@ -132,6 +133,17 @@ test("« À regarder » liste le fichier refusé par Paperless, avec un lien ver
   await expect(page).toHaveURL(`/mails/${ID_MAIL_CONSULTATION}`);
 });
 
+test("Progression : totaux exacts des mails en erreur (tri et indexation) et des pièces jointes non prises en charge", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents");
+  const totaux = page.getByTestId("totaux-a-regarder");
+  await expect(totaux).toContainText("2 mails en erreur");
+  await expect(totaux).toContainText("1 pièce jointe non prise en charge");
+  await expect(totaux).toContainText("1 document n'a pas pu être ajouté");
+  // Drive non branché dans l'environnement de test : la tuile le dit au lieu d'afficher « 0 ».
+  await expect(page.getByTestId("compteurs")).toContainText("Pas encore branché");
+});
+
 test("« Écarter ce mail » depuis la page d'un mail gardé à tort, en un geste", async ({ page }, info) => {
   await seConnecter(page, compteDuProjet("documents", info.project.name));
   await page.goto(`/mails/${idMailAEcarter(info.project.name)}`);
@@ -163,12 +175,18 @@ test("/documents?onglet=ecartes ouvre directement les écartés", async ({ page 
   await expect(page.getByTestId("compteurs")).toHaveCount(0);
 });
 
-test("téléphone : aucun défilement horizontal sur les trois onglets", async ({ page }, info) => {
+test("téléphone : aucun défilement horizontal sur les trois onglets, y compris à 360 px", async ({ page }, info) => {
   test.skip(info.project.name !== "telephone");
   await seConnecter(page, compteDuProjet("documents", info.project.name));
-  for (const onglet of ["progression", "a-verifier", "ecartes"]) {
-    await page.goto(`/documents?onglet=${onglet}`);
-    await expect(page.getByRole("tab", { selected: true })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), onglet).toBe(true);
+  // Largeur du Pixel 7, puis 360 px (petits téléphones) : ni la page ni un onglet ne débordent.
+  for (const largeur of [0, 360]) {
+    if (largeur) await page.setViewportSize({ width: largeur, height: 800 });
+    for (const onglet of ["progression", "a-verifier", "ecartes"]) {
+      await page.goto(`/documents?onglet=${onglet}`);
+      await expect(page.getByRole("tab", { selected: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${onglet} ${largeur}`).toBe(true);
+      const onglets = await page.getByRole("tab").evaluateAll((els) => els.map((e) => e.scrollWidth <= e.clientWidth));
+      expect(onglets, `${onglet} ${largeur} : libellé qui déborde de son onglet`).toEqual([true, true, true]);
+    }
   }
 });

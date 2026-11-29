@@ -32,6 +32,7 @@ export default async function preparationGlobale(): Promise<void> {
     await fabriquerMailQuestions(d);
     await fabriquerDocumentsConsultation(d);
     await fabriquerMailsATrier(d);
+    await fabriquerMailsEnErreur(d);
   } finally {
     await pool.end();
   }
@@ -99,4 +100,16 @@ async function fabriquerMailsATrier(d: ReturnType<typeof drizzle>): Promise<void
       insert into mail (id, gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, statut_par)
       values (${idMailAEcarter(projet)}, ${`e2e-foyer-${projet}`}, 12, ${`e2e-fil-f-${projet}`}, 'Magazine <lettre-${sql.raw(projet)}@exemple.test>', ${`Lettre d'information ${projet}`}, '2026-10-07T10:00:00Z', 'Texte', 'foyer', 'ia')`);
   }
+}
+
+// Deux mails en erreur pour les totaux de « À regarder » (documents.spec.ts) : un tri en échec (statut « erreur ») et un
+// mail gardé dont l'indexation a échoué (« erreur_index »). Total attendu : « 2 mails en erreur ». Ni l'un ni l'autre
+// n'est consultable par l'assistant (non indexés).
+async function fabriquerMailsEnErreur(d: ReturnType<typeof drizzle>): Promise<void> {
+  await d.execute(sql`
+    insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, erreur)
+    values ('e2e-erreur-tri', 20, 'e2e-fil-err-1', 'Inconnu <inconnu@exemple.test>', 'Mail illisible', '2026-10-08T10:00:00Z', 'Texte', 'erreur', 'Le tri automatique a échoué.')`);
+  await d.execute(sql`
+    insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, erreur_index, essais_index)
+    values ('e2e-erreur-index', 21, 'e2e-fil-err-2', 'Banque <banque@exemple.test>', 'Relevé illisible', '2026-10-09T10:00:00Z', 'Texte', 'foyer', 'Lecture impossible.', 3)`);
 }

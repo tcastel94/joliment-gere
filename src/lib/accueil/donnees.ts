@@ -62,7 +62,7 @@ function tronquer(texte: string, max: number): string {
 }
 
 /** Une configuration absente OU illisible (secret corrompu) compte comme « non branché », sans jamais lever. */
-async function branche(lire: () => Promise<unknown>): Promise<boolean> {
+export async function branche(lire: () => Promise<unknown>): Promise<boolean> {
   try {
     return (await lire()) !== null;
   } catch {
