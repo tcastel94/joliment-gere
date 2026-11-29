@@ -13,7 +13,11 @@ test("question connue : réponse avec une source cliquable", async ({ page }, in
   await seConnecter(page, compteDuProjet("questions", info.project.name));
   await page.goto("/questions");
   await poser(page, "Quel est le contrat de chaudière de la maison ?");
-  await expect(page.getByText("D'après l'extrait [1].")).toBeVisible();
+  // Le marqueur [1] du texte est rendu en pastille cliquable qui mène à la carte de la source.
+  await expect(page.getByText("D'après l'extrait")).toBeVisible();
+  const marqueur = page.getByRole("link", { name: "1", exact: true });
+  await expect(marqueur).toHaveAttribute("href", "#source-1");
+  await expect(page.locator("#source-1")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
   const lien = page.getByRole("link", { name: /Entretien chaudière/ });
   await expect(lien).toBeVisible();
@@ -23,6 +27,16 @@ test("question connue : réponse avec une source cliquable", async ({ page }, in
   await expect(page).toHaveURL(/\/mails\/[0-9a-f-]{36}$/);
   await expect(page.getByRole("heading", { name: "Entretien chaudière" })).toBeVisible();
   await expect(page.getByTestId("texte-mail")).toContainText("contrat d'entretien de la chaudière");
+});
+
+test("l'historique du foyer liste la question posée", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  await poser(page, "Quel est le contrat de chaudière de la maison ?");
+  await expect(page.getByText("D'après l'extrait")).toBeVisible();
+  await page.reload();
+  const historique = page.getByRole("region", { name: "Vos questions précédentes" });
+  await expect(historique.getByText("Quel est le contrat de chaudière de la maison ?").first()).toBeVisible();
 });
 
 test("réponse locale impossible : accord demandé, puis refus", async ({ page }, info) => {
