@@ -1,4 +1,4 @@
-// Choix du thème (clair, sombre, comme l'appareil) : trois cartes avec aperçu, en groupe de boutons radio.
+// Choix du thème (clair, sombre, comme l'appareil) : trois cartes avec aperçu, en groupe de vrais boutons radio (natifs, transparents et posés sur toute la carte).
 // Le choix est enregistré pour l'utilisateur connecté et appliqué tout de suite à la page (classe .dark, data-theme).
 "use client";
 import { useRouter } from "next/navigation";
@@ -50,24 +50,21 @@ export function SelecteurTheme({ themeInitial }: { themeInitial: Theme }) {
       {CHOIX.map(({ valeur, libelle, fond, bloc }) => {
         const coche = theme === valeur;
         return (
-          <button
+          // Vrai bouton radio natif (transparent, sur toute la carte) dans l'étiquette : flèches, Tab unique et cochage au clavier gérés par le navigateur.
+          <label
             key={valeur}
-            type="button"
-            role="radio"
-            aria-checked={coche}
-            aria-label={libelle}
-            onClick={() => choisir(valeur)}
             className={cn(
-              "flex min-h-11 flex-col gap-3 rounded-[18px] border-2 p-3 text-left text-foreground outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+              "relative flex min-h-11 cursor-pointer flex-col gap-3 rounded-[18px] border-2 p-3 text-left text-foreground transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
               coche ? "border-primary bg-douce" : "border-border bg-transparent hover:bg-douce",
             )}
           >
+            <input type="radio" name="theme" value={valeur} checked={coche} onChange={() => choisir(valeur)} className="absolute inset-0 z-10 size-full cursor-pointer opacity-0" />
             <span aria-hidden="true" className="flex h-[70px] flex-col gap-1.5 rounded-xl p-2.5" style={{ background: fond }}>
               <span className="h-2 w-1/2 rounded bg-primary" />
               <span className="flex-1 rounded-lg opacity-85" style={{ background: bloc }} />
             </span>
-            <span aria-hidden="true" className="text-[15px] font-bold">{libelle}</span>
-          </button>
+            <span className="text-[15px] font-bold">{libelle}</span>
+          </label>
         );
       })}
     </div>

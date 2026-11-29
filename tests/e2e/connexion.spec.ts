@@ -41,7 +41,7 @@ test("page de connexion : visuel et accroche, alerte visible sur mauvais mot de 
   await page.goto("/connexion");
   await expect(page.getByText("Tout est joliment géré chez nous")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Bonjour" })).toBeVisible();
-  await page.getByLabel("E-mail").fill(COMPTES_TEST.a.email);
+  await page.getByLabel("E-mail").fill("inconnu@exemple.test");
   await page.getByLabel("Mot de passe").fill("mauvais-mot-de-passe");
   await page.getByRole("button", { name: "Se connecter" }).click();
   await expect(page.getByRole("alert")).toBeVisible();

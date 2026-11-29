@@ -22,6 +22,8 @@ async function budgetDuMois(): Promise<BudgetClaude | undefined> {
     const { coutMicrodollars, plafond } = await etatConsommation();
     return { depenseDollars: coutMicrodollars / 1_000_000, plafondDollars: plafond / 1_000_000 };
   } catch {
+    // Une seule ligne, sans montant ni identité.
+    console.error("reglages : budget Claude du mois indisponible");
     return undefined;
   }
 }
@@ -49,10 +51,10 @@ export default async function PageReglages() {
       </Carte>
       <Carte titre="Mes appareils" delai={180} className="gap-3.5">
         <ul className="flex flex-col gap-3.5">
-          {appareils.map((a, i) => {
+          {appareils.map((a) => {
             const Icone = /iPhone|iPad|Android/i.test(a.appareil) ? Smartphone : Monitor;
             return (
-              <li key={i} className="flex items-center gap-3.5">
+              <li key={`${a.appareil}|${a.derniereActiviteAt.getTime()}`} className="flex items-center gap-3.5">
                 <span aria-hidden="true" className="flex size-[42px] flex-none items-center justify-center rounded-[14px] bg-douce text-lien">
                   <Icone className="size-5" />
                 </span>

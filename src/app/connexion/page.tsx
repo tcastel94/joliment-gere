@@ -10,11 +10,11 @@ export default async function PageConnexion() {
   return (
     <main className="flex min-h-screen flex-col bg-background text-foreground min-[880px]:flex-row">
       <section
-        className="relative flex min-h-60 flex-1 items-end overflow-hidden bg-[linear-gradient(150deg,#2f7fe0_0%,#4A9EFF_55%,#8cc4ff_100%)] p-[clamp(28px,5vw,64px)] min-[880px]:min-h-80 min-[880px]:basis-[460px]"
+        className="relative flex min-h-60 flex-1 items-end overflow-hidden bg-vedette p-[clamp(28px,5vw,64px)] min-[880px]:min-h-80 min-[880px]:basis-[460px]"
       >
-        <div aria-hidden="true" className="jg-flotte absolute top-[12%] right-[10%] size-[220px] rounded-full bg-white/18" />
-        <div aria-hidden="true" className="jg-flotte absolute top-[34%] right-[30%] size-[140px] rounded-full bg-white/12 [animation-delay:-3s]" />
-        <div aria-hidden="true" className="jg-flotte absolute top-[8%] left-[12%] size-[90px] rotate-12 rounded-[28px] bg-[#0e2a52]/18 [animation-delay:-5s]" />
+        <div aria-hidden="true" className="jg-flotte absolute top-[12%] right-[10%] size-[220px] rounded-full bg-white/15" />
+        <div aria-hidden="true" className="jg-flotte absolute top-[34%] right-[30%] size-[140px] rounded-full bg-white/10 [animation-delay:-3s]" />
+        <div aria-hidden="true" className="jg-flotte absolute top-[8%] left-[12%] size-[90px] rotate-12 rounded-[28px] bg-black/15 [animation-delay:-5s]" />
         <div className="relative flex max-w-[460px] flex-col gap-3.5 text-white">
           <div className="flex items-center gap-3.5">
             <svg aria-hidden="true" width="56" height="56" viewBox="0 0 34 34">
@@ -24,7 +24,7 @@ export default async function PageConnexion() {
             <h1 className="text-xl font-extrabold tracking-[-0.02em]">Joliment Géré</h1>
           </div>
           <span className="text-[clamp(30px,4vw,44px)] leading-[1.05] font-extrabold tracking-[-0.03em]">Tout est joliment géré chez nous</span>
-          <span className="text-lg opacity-90">Les factures, les contrats, les biens et les courriers du foyer, au même endroit.</span>
+          <span className="text-lg">Les factures, les contrats, les biens et les courriers du foyer, au même endroit.</span>
         </div>
       </section>
       <section className="flex flex-1 items-center justify-center p-[clamp(28px,5vw,64px)] min-[880px]:basis-[420px]">
