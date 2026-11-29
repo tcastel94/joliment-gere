@@ -1,27 +1,39 @@
 // Bouton de thème (client) : bascule clair ↔ sombre et enregistre le choix via l'action existante `modifierTheme`.
 // Depuis « systeme », on passe à l'opposé du thème actuellement affiché. La classe est appliquée tout de suite, sans rechargement.
+// L'état affiché (icône, libellé) est lu dans le DOM via useSyncExternalStore : correct dès l'hydratation, sans clignotement.
 "use client";
 import { Moon, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useSyncExternalStore, useTransition } from "react";
 import { toast } from "sonner";
 import { modifierTheme } from "@/app/(app)/reglages/actions";
 import { Bouton } from "@/components/jg/bouton";
 
+const REQUETE_SOMBRE = "(prefers-color-scheme: dark)";
+
 /** Vrai si le thème actuellement affiché est sombre (classe .dark, ou appareil en mode « systeme »). */
 function estSombre(): boolean {
   const html = document.documentElement;
-  if (html.dataset.theme === "systeme") return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  if (html.dataset.theme === "systeme") return window.matchMedia(REQUETE_SOMBRE).matches;
   return html.classList.contains("dark");
+}
+
+/** Prévient React quand la classe ou le thème de <html>, ou le mode de l'appareil, changent. */
+function suivre(rappel: () => void): () => void {
+  const observateur = new MutationObserver(rappel);
+  observateur.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
+  const media = window.matchMedia(REQUETE_SOMBRE);
+  media.addEventListener("change", rappel);
+  return () => {
+    observateur.disconnect();
+    media.removeEventListener("change", rappel);
+  };
 }
 
 export function BoutonTheme() {
   const router = useRouter();
-  const [sombre, setSombre] = useState(false);
+  const sombre = useSyncExternalStore(suivre, estSombre, () => false);
   const [, demarrer] = useTransition();
-
-  // Après l'hydratation, l'icône reflète le thème réellement affiché (le serveur ne le sait pas pour « systeme »).
-  useEffect(() => setSombre(estSombre()), []);
 
   function basculer() {
     const versSombre = !estSombre();
@@ -31,7 +43,6 @@ export function BoutonTheme() {
         const html = document.documentElement;
         html.classList.toggle("dark", versSombre);
         html.dataset.theme = versSombre ? "sombre" : "clair";
-        setSombre(versSombre);
         router.refresh();
       } catch {
         toast.error("Le thème n'a pas pu être enregistré. Réessayez.");
@@ -39,10 +50,9 @@ export function BoutonTheme() {
     });
   }
 
-  const affichageSombre = sombre;
   return (
-    <Bouton variante="secondaire" size="icon" className="size-11 min-w-11 px-0" onClick={basculer} aria-label={affichageSombre ? "Passer en thème clair" : "Passer en thème sombre"}>
-      {affichageSombre ? <Sun /> : <Moon />}
+    <Bouton variante="secondaire" size="icon" className="size-11 min-w-11 px-0" onClick={basculer} aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"}>
+      {sombre ? <Sun /> : <Moon />}
     </Bouton>
   );
 }

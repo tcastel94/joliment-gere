@@ -26,7 +26,7 @@
   color-scheme: light;
   --accent: #4a9eff;
   --accent-foreground: #08182e;
-  --lien: light-dark(#1f6fd1, #7cb8ff);
+  --lien: light-dark(#1a63c4, #7cb8ff);
   --background: light-dark(#f4f6fa, #0e141d);
   --foreground: light-dark(#142033, #e8eef6);
   --card: light-dark(#ffffff, #161e2a);
@@ -47,7 +47,8 @@
   --radius: 0.75rem;
   /* Jetons de la direction A. */
   --douce: light-dark(#eef3fa, #1e2938);
-  --vedette: linear-gradient(135deg, #2f7fe0, #4a9eff);
+  --vedette: linear-gradient(135deg, #1a5fc0, #2a74d6);
+  --ombre-vedette: 0 18px 40px -18px rgba(31, 111, 209, 0.55);
   --vert: #3bb273;
   --orange: #f5a524;
   --ombre-carte: 0 1px 2px rgba(20, 32, 51, 0.06), 0 8px 24px -12px rgba(20, 32, 51, 0.12);
@@ -55,7 +56,7 @@
 
 :root.dark {
   color-scheme: dark;
-  --vedette: linear-gradient(135deg, #2b78d6, #4a9eff);
+  --ombre-vedette: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
   --ombre-carte: 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
@@ -66,7 +67,7 @@
 /* Thème « comme l'appareil » : le dégradé et l'ombre (non gérés par light-dark()) suivent l'appareil. */
 @media (prefers-color-scheme: dark) {
   :root[data-theme="systeme"] {
-    --vedette: linear-gradient(135deg, #2b78d6, #4a9eff);
+    --ombre-vedette: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
     --ombre-carte: 0 1px 0 rgba(255, 255, 255, 0.03);
   }
 }
@@ -82,6 +83,7 @@
   --color-orange: var(--orange);
   --background-image-vedette: var(--vedette);
   --shadow-carte: var(--ombre-carte);
+  --shadow-vedette: var(--ombre-vedette);
   --font-sans: var(--font-manrope), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-heading: var(--font-sans);
   --color-ring: var(--ring);

@@ -13,6 +13,9 @@ export type Jetons = {
   surAccent: string;
   vert: string;
   orange: string;
+  /** Départ et arrivée du dégradé du bandeau vedette (texte blanc dessus ≥ 4,5:1). */
+  vedetteDebut: string;
+  vedetteFin: string;
 };
 
 export const PALETTE: { clair: Jetons; sombre: Jetons } = {
@@ -23,11 +26,13 @@ export const PALETTE: { clair: Jetons; sombre: Jetons } = {
     discret: "#5b6678",
     trait: "#dfe5ee",
     douce: "#eef3fa",
-    lien: "#1f6fd1",
+    lien: "#1a63c4",
     accent: "#4a9eff",
     surAccent: "#08182e",
     vert: "#3bb273",
     orange: "#f5a524",
+    vedetteDebut: "#1a5fc0",
+    vedetteFin: "#2a74d6",
   },
   sombre: {
     fond: "#0e141d",
@@ -41,6 +46,8 @@ export const PALETTE: { clair: Jetons; sombre: Jetons } = {
     surAccent: "#08182e",
     vert: "#3bb273",
     orange: "#f5a524",
+    vedetteDebut: "#1a5fc0",
+    vedetteFin: "#2a74d6",
   },
 };
 
