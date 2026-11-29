@@ -1,6 +1,8 @@
 // Tests e2e des documents : dépôt d'un PDF (message exact) et refus d'un faux PDF, route fichier (401 sans cookie,
 // 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée, état réel de chaque pièce,
-// « Écarter ce mail » en un geste), fichiers en échec listés dans « À regarder » et clic sur une source.
+// « Écarter ce mail » en un geste), fichiers en échec listés dans « À regarder » et clic sur une source ; onglets
+// (onglet actif annoncé, ouverture directe par ?onglet=, aucun défilement horizontal sur téléphone), quatre compteurs,
+// carte « Classement » d'un mail, étiquettes et « Poser une question dessus » d'un document.
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, idMailAEcarter, seConnecter } from "./comptes";
@@ -61,6 +63,10 @@ test("la page d'un document affiche l'aperçu PDF", async ({ page }, info) => {
   await expect(page.getByRole("heading", { name: "Facture de test.pdf" })).toBeVisible();
   await expect(page.locator("iframe[title]")).toHaveAttribute("src", `/api/documents/${ID_DOCUMENT_CONSULTATION}/fichier`);
   await expect(page.getByRole("link", { name: "Télécharger le fichier" })).toHaveAttribute("href", /\?telecharger=1$/);
+  await expect(page.getByTestId("etiquettes-document")).toContainText("PDF");
+  await expect(page.getByTestId("etiquettes-document")).toContainText("Pièce jointe d'un mail");
+  await expect(page.getByRole("heading", { name: "Informations" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Poser une question dessus" })).toHaveAttribute("href", /^\/questions(\?|$)/);
 });
 
 test("la page d'un mail montre son texte brut, sans balise injectée, et la pièce jointe liée", async ({ page }, info) => {
@@ -70,6 +76,8 @@ test("la page d'un mail montre son texte brut, sans balise injectée, et la piè
   const texte = page.getByTestId("texte-mail");
   await expect(texte).toContainText("Voici la facture <b>urgente</b>");
   await expect(texte.locator("b, script")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Classement" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Écarter ce mail" })).toBeVisible();
   await page.getByRole("link", { name: "Facture de test.pdf" }).click();
   await expect(page).toHaveURL(`/documents/${ID_DOCUMENT_CONSULTATION}`);
 });
@@ -90,6 +98,7 @@ test("Garder fait disparaître le mail de « À vérifier »", async ({ page }, 
   await expect(page.getByText(objet)).toHaveCount(0);
   await page.goto("/documents");
   await expect(page.getByTestId("compteurs")).toContainText("mail");
+  await expect(page.getByTestId("compteurs").getByRole("listitem")).toHaveCount(4);
 });
 
 test("Repêcher fait sortir le mail de « Écartés »", async ({ page }, info) => {
@@ -131,4 +140,35 @@ test("« Écarter ce mail » depuis la page d'un mail gardé à tort, en un gest
   await expect(page.getByRole("button", { name: "Repêcher ce mail" })).toBeVisible();
   await page.goto("/documents?onglet=ecartes");
   await expect(page.getByText(`Lettre d'information ${info.project.name}`)).toBeVisible();
+});
+
+test("l'onglet actif est annoncé ; Progression par défaut", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents");
+  const onglets = page.getByRole("tablist", { name: "Vues des documents" });
+  await expect(onglets.getByRole("tab", { name: /Progression/ })).toHaveAttribute("aria-selected", "true");
+  await expect(onglets.getByRole("tab", { name: /À vérifier/ })).toHaveAttribute("aria-selected", "false");
+  await onglets.getByRole("tab", { name: /À vérifier/ }).click();
+  await expect(page).toHaveURL(/\/documents\?onglet=a-verifier$/);
+  await expect(onglets.getByRole("tab", { name: /À vérifier/ })).toHaveAttribute("aria-selected", "true");
+  await expect(onglets.getByRole("tab", { name: /Progression/ })).toHaveAttribute("aria-selected", "false");
+});
+
+test("/documents?onglet=ecartes ouvre directement les écartés", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents?onglet=ecartes");
+  const onglets = page.getByRole("tablist", { name: "Vues des documents" });
+  await expect(onglets.getByRole("tab", { name: /Écartés/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Publicités et newsletters, mises de côté.")).toBeVisible();
+  await expect(page.getByTestId("compteurs")).toHaveCount(0);
+});
+
+test("téléphone : aucun défilement horizontal sur les trois onglets", async ({ page }, info) => {
+  test.skip(info.project.name !== "telephone");
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  for (const onglet of ["progression", "a-verifier", "ecartes"]) {
+    await page.goto(`/documents?onglet=${onglet}`);
+    await expect(page.getByRole("tab", { selected: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), onglet).toBe(true);
+  }
 });

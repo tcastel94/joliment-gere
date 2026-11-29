@@ -8,7 +8,7 @@ export function EntetePage({ surtitre, titre, sousTitre, actions }: { surtitre?:
         <h1 className="text-3xl font-extrabold tracking-tight">{titre}</h1>
         {sousTitre ? <p className="mt-1 text-muted-foreground">{sousTitre}</p> : null}
       </div>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex items-start gap-2.5">{actions}</div> : null}
     </header>
   );
 }

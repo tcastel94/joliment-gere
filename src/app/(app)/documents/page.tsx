@@ -1,26 +1,47 @@
-// Écran « Documents » : trois onglets (liens, rendus côté serveur) — Progression (compteurs qui prouvent que rien
-// n'est perdu, « À regarder » : erreurs, fichiers qui n'ont pas pu être ajoutés avec un lien vers leur mail, pièces
-// jointes non prises en charge ; documents récents, ajout), À vérifier (mails dont le tri doute) et Écartés
-// (publicités, repêchage en un geste).
+// Écran « Documents » (maquette `Documents`, direction A). En-tête avec « Ajouter un document » (bouton accent, dépôt
+// existant) et le bouton de thème, puis trois onglets pilotés par `?onglet=` (liens rendus côté serveur) :
+//  - Progression (par défaut) : relève de la boîte mail (barre d'avancement, mails relevés, en attente de tri, en
+//    erreur), quatre tuiles de compteurs (mails gardés, documents archivés, fichiers du Drive, dépôts), « À regarder »
+//    (erreurs, fichiers qui n'ont pas pu être ajoutés avec un lien vers leur mail, pièces jointes non prises en charge)
+//    et les derniers documents. Les compteurs prouvent que rien n'est perdu : les mails à vérifier et écartés sont comptés
+//    dans les onglets, les autres ici.
+//  - À vérifier (`a-verifier`, alias `verifier`) : mails dont le tri doute, Garder / Écarter en un geste.
+//  - Écartés (`ecartes`) : publicités et newsletters, Repêcher en un geste.
+// Tous les chiffres viennent du SQL (`compterEtat`, `listerErreurs`, `resumeDocuments`, `listerMails`).
 import { desc, isNull } from "drizzle-orm";
+import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import Link from "next/link";
+import { BoutonTheme } from "@/components/jg/bouton-theme";
+import { Barre } from "@/components/jg/barre";
+import { Bouton } from "@/components/jg/bouton";
+import { Carte } from "@/components/jg/carte";
+import { Compteur } from "@/components/jg/compteur";
+import { EntetePage } from "@/components/jg/entete-page";
+import { Initiale } from "@/components/jg/initiale";
+import { Onglets } from "@/components/jg/onglets";
+import { Pastille } from "@/components/jg/pastille";
+import { dureeRelative } from "@/lib/accueil/donnees";
 import { exigerSession } from "@/lib/auth/cookie";
 import { db } from "@/lib/db";
 import { document } from "@/lib/db/schema";
-import { formaterDateParis } from "@/lib/dates";
-import { compterEtat, listerErreurs, listerMails, TAILLE_PAGE, type LigneMail } from "@/lib/documents/etat";
+import { formaterDateCourteParis } from "@/lib/dates";
+import { compterEtat, listerErreurs, listerMails, resumeDocuments, TAILLE_PAGE, type EtatCollecte, type LigneMail, type ResumeDocuments } from "@/lib/documents/etat";
+import { nomExpediteur } from "@/lib/mails/expediteur";
 import { cn } from "@/lib/utils";
 import { AjoutDocument } from "./ajout-document";
 import { DecisionMail } from "./decision-mail";
 
 type Onglet = "progression" | "a-verifier" | "ecartes";
-const ONGLETS: { id: Onglet; libelle: string }[] = [
-  { id: "progression", libelle: "Progression" },
-  { id: "a-verifier", libelle: "À vérifier" },
-  { id: "ecartes", libelle: "Écartés" },
+const ONGLETS: { id: Onglet; libelle: string; href: string }[] = [
+  { id: "progression", libelle: "Progression", href: "/documents" },
+  { id: "a-verifier", libelle: "À vérifier", href: "/documents?onglet=a-verifier" },
+  { id: "ecartes", libelle: "Écartés", href: "/documents?onglet=ecartes" },
 ];
+/** Identifiants acceptés dans l'URL (la spec parle de `verifier`, l'accueil et l'historique utilisent `a-verifier`). */
+const ALIAS: Record<string, Onglet> = { progression: "progression", "a-verifier": "a-verifier", verifier: "a-verifier", ecartes: "ecartes" };
 
-const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
+const nombre = (n: number) => n.toLocaleString("fr-FR");
+const pluriel = (n: number, un: string, plusieurs: string) => `${nombre(n)} ${n > 1 ? plusieurs : un}`;
 
 /** Provenance d'un fichier qui n'a pas pu être ajouté, en mots simples. */
 const ORIGINE_TELEVERSEMENT = {
@@ -32,29 +53,33 @@ const ORIGINE_TELEVERSEMENT = {
 export default async function PageDocuments({ searchParams }: { searchParams: Promise<{ onglet?: string; page?: string }> }) {
   await exigerSession();
   const { onglet: o, page: p } = await searchParams;
-  const onglet: Onglet = ONGLETS.find((x) => x.id === o)?.id ?? "progression";
+  const onglet: Onglet = (typeof o === "string" ? ALIAS[o] : undefined) ?? "progression";
   const page = Math.max(1, Number.parseInt(p ?? "1", 10) || 1);
   const etat = await compterEtat();
-  const aVerifier = etat.mails.aVerifier;
+  const { aVerifier, ecartes } = etat.mails;
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Documents</h1>
-      <nav aria-label="Sections des documents" className="flex gap-2 overflow-x-auto">
-        {ONGLETS.map((x) => (
-          <Link
-            key={x.id}
-            href={x.id === "progression" ? "/documents" : `/documents?onglet=${x.id}`}
-            aria-current={x.id === onglet ? "page" : undefined}
-            className={cn(
-              "inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border px-4 text-base",
-              x.id === onglet ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
-            )}
-          >
-            {x.libelle}
-            {x.id === "a-verifier" && aVerifier > 0 ? ` (${aVerifier})` : ""}
-          </Link>
-        ))}
-      </nav>
+    <div className="flex flex-col gap-5 sm:gap-[26px]">
+      <div className="jg-entree">
+        <EntetePage
+          titre="Documents"
+          sousTitre="Tout ce qui arrive de vos mails, du Drive et de vos photos."
+          actions={
+            <>
+              <AjoutDocument />
+              <BoutonTheme className="flex-none rounded-[14px] sm:size-12 sm:rounded-2xl [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-[22px]" />
+            </>
+          }
+        />
+      </div>
+      <Onglets
+        libelle="Vues des documents"
+        actif={onglet}
+        onglets={ONGLETS.map((x) => ({
+          ...x,
+          nombre: x.id === "a-verifier" && aVerifier > 0 ? aVerifier : x.id === "ecartes" && ecartes > 0 ? ecartes : undefined,
+          attention: x.id === "a-verifier",
+        }))}
+      />
       {onglet === "progression" ? <Progression etat={etat} /> : null}
       {onglet === "a-verifier" ? <ListeMails statut="a_verifier" page={page} /> : null}
       {onglet === "ecartes" ? <ListeMails statut="ecarte" page={page} /> : null}
@@ -62,8 +87,11 @@ export default async function PageDocuments({ searchParams }: { searchParams: Pr
   );
 }
 
-async function Progression({ etat }: { etat: Awaited<ReturnType<typeof compterEtat>> }) {
-  const [docs, erreurs] = await Promise.all([
+// ── Progression ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+async function Progression({ etat }: { etat: EtatCollecte }) {
+  const maintenant = new Date();
+  const [docs, erreurs, resume] = await Promise.all([
     db
       .select({ id: document.id, titre: document.titre, date: document.dateDocument, creeAt: document.creeAt })
       .from(document)
@@ -71,20 +99,24 @@ async function Progression({ etat }: { etat: Awaited<ReturnType<typeof compterEt
       .orderBy(desc(document.creeAt))
       .limit(50),
     listerErreurs(),
+    resumeDocuments(),
   ]);
-  const { mails, drive, televersements, piecesJointes } = etat;
-  const lignes: { cle: string; texte: string }[] = [
-    { cle: "indexes", texte: mails.boite !== null ? `${mails.indexes} mails sur ${mails.boite} indexés` : `${mails.indexes} mails indexés` },
-    { cle: "recus", texte: `${pluriel(mails.recus, "mail reçu", "mails reçus")} jusqu'ici` },
-    { cle: "attente", texte: `${pluriel(mails.aClasser, "mail en attente de tri", "mails en attente de tri")}` },
-    { cle: "ecartes", texte: `${pluriel(mails.ecartes, "mail écarté", "mails écartés")}` },
-    { cle: "verifier", texte: `${pluriel(mails.aVerifier, "mail à vérifier", "mails à vérifier")}` },
-    { cle: "erreurs", texte: `${pluriel(mails.erreurs + mails.erreursIndex, "mail en erreur", "mails en erreur")}` },
-    { cle: "drive", texte: `${drive.indexes} fichiers du Drive indexés sur ${drive.vus} vus` },
-    { cle: "televersements", texte: `${pluriel(televersements.enAttente, "document en cours d'ajout", "documents en cours d'ajout")}` },
-    ...(piecesJointes.nonPrisesEnCharge > 0
-      ? [{ cle: "pieces", texte: pluriel(piecesJointes.nonPrisesEnCharge, "pièce jointe non prise en charge", "pièces jointes non prises en charge") }]
-      : []),
+  const { mails, drive, televersements } = etat;
+  const tuiles: { cle: string; libelle: string; valeur: number; detail: string }[] = [
+    { cle: "mails", libelle: "Gardés pour le foyer", valeur: mails.foyer, detail: pluriel(mails.indexes, "mail déjà consultable", "mails déjà consultables") },
+    { cle: "documents", libelle: "Documents archivés", valeur: resume.archives, detail: `${nombre(televersements.enAttente)} en cours d'arrivée` },
+    {
+      cle: "drive",
+      libelle: "Fichiers du Drive",
+      valeur: drive.vus,
+      detail: `${nombre(drive.indexes)} consultables${drive.nonPrisEnCharge > 0 ? `, ${nombre(drive.nonPrisEnCharge)} mis de côté` : ""}`,
+    },
+    {
+      cle: "depots",
+      libelle: "Déposés depuis l'appli",
+      valeur: resume.deposes,
+      detail: resume.dernierDepot ? `dernier ajout : ${dureeRelative(resume.dernierDepot, maintenant)}` : "photos et PDF ajoutés ici",
+    },
   ];
   const problemes =
     erreurs.mailsEnErreur.length +
@@ -95,92 +127,158 @@ async function Progression({ etat }: { etat: Awaited<ReturnType<typeof compterEt
     erreurs.piecesNonPrises.length +
     televersements.echecs;
   return (
-    <>
-      <AjoutDocument />
-      <ul data-testid="compteurs" className="flex flex-col gap-1 text-base">
-        {lignes.map((l) => (
-          <li key={l.cle}>{l.texte}</li>
+    <div className="flex flex-col gap-5">
+      <Releve mails={mails} resume={resume} />
+
+      <ul data-testid="compteurs" className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 sm:gap-4 min-[1100px]:grid-cols-4">
+        {tuiles.map((t, i) => (
+          <li
+            key={t.cle}
+            className="jg-entree flex flex-col gap-1.5 rounded-[22px] bg-card p-5 text-card-foreground shadow-carte"
+            style={{ animationDelay: `${80 + i * 60}ms` }}
+          >
+            <span className="text-[13px] font-bold text-muted-foreground">{t.libelle}</span>
+            <span className="text-[32px] leading-tight font-extrabold tracking-[-0.03em]">
+              <Compteur valeur={t.valeur} />
+            </span>
+            <span className="text-[13px] text-muted-foreground">{t.detail}</span>
+          </li>
         ))}
       </ul>
+
       {problemes > 0 ? (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-lg font-semibold">À regarder</h2>
+        <Carte delai={300} className="gap-2.5">
+          <h2 className="mb-1 text-[17px] font-extrabold">À regarder</h2>
           {televersements.echecs > 0 ? (
-            <p className="text-base">{pluriel(televersements.echecs, "document n'a pas pu être ajouté.", "documents n'ont pas pu être ajoutés.")}</p>
+            <p className="text-sm text-muted-foreground">
+              {pluriel(televersements.echecs, "document n'a pas pu être ajouté.", "documents n'ont pas pu être ajoutés.")}
+            </p>
           ) : null}
-          <ul data-testid="a-regarder" className="flex flex-col gap-2 text-base">
+          <ul data-testid="a-regarder" className="flex flex-col gap-2.5">
             {erreurs.televersementsEchec.map((t) => (
-              <li key={t.id}>
-                {t.mailId ? (
-                  <Link href={`/mails/${t.mailId}`} className="underline-offset-4 hover:underline">
-                    {t.nom}
-                  </Link>
-                ) : (
-                  t.nom
-                )}
-                <span className="block text-sm text-muted-foreground">
-                  {ORIGINE_TELEVERSEMENT[t.origine]} : {t.message}
-                </span>
-              </li>
+              <LigneARegarder
+                key={t.id}
+                href={t.mailId ? `/mails/${t.mailId}` : undefined}
+                puce="orange"
+                titre={t.nom}
+                texte={`${ORIGINE_TELEVERSEMENT[t.origine]} : ${t.message}`}
+              />
             ))}
             {erreurs.piecesNonPrises.map((p) => (
-              <li key={p.id}>
-                <Link href={`/mails/${p.mailId}`} className="underline-offset-4 hover:underline">
-                  {p.nom}
-                </Link>
-                <span className="block text-sm text-muted-foreground">{`Pièce jointe d'un mail, non prise en charge : ${p.raison}`}</span>
-              </li>
+              <LigneARegarder key={p.id} href={`/mails/${p.mailId}`} puce="accent" titre={p.nom} texte={`Pièce jointe d'un mail, non prise en charge : ${p.raison}`} />
             ))}
             {[...erreurs.mailsEnErreur, ...erreurs.mailsIndexation].map((m) => (
-              <li key={m.id}>
-                <Link href={`/mails/${m.id}`} className="underline-offset-4 hover:underline">
-                  {m.objet || "(sans objet)"}
-                </Link>
-                <span className="block text-sm text-muted-foreground">{m.message}</span>
-              </li>
+              <LigneARegarder key={m.id} href={`/mails/${m.id}`} puce="orange" titre={m.objet || "(sans objet)"} texte={m.message ?? ""} />
             ))}
             {erreurs.documentsIndexation.map((d) => (
-              <li key={d.id}>
-                <Link href={`/documents/${d.id}`} className="underline-offset-4 hover:underline">
-                  {d.titre}
-                </Link>
-                <span className="block text-sm text-muted-foreground">{d.message}</span>
-              </li>
+              <LigneARegarder key={d.id} href={`/documents/${d.id}`} puce="orange" titre={d.titre} texte={d.message ?? ""} />
             ))}
             {erreurs.driveProbleme.map((f) => (
-              <li key={`${f.statut}-${f.nom}`}>
-                {f.nom}
-                <span className="block text-sm text-muted-foreground">
-                  {f.statut === "non_pris_en_charge" ? "Ce type de fichier du Drive n'est pas pris en charge." : (f.message ?? "Ce fichier du Drive n'a pas pu être lu.")}
-                </span>
+              <LigneARegarder
+                key={`${f.statut}-${f.nom}`}
+                puce={f.statut === "non_pris_en_charge" ? "gris" : "orange"}
+                titre={f.nom}
+                texte={f.statut === "non_pris_en_charge" ? "Ce type de fichier du Drive n'est pas pris en charge." : (f.message ?? "Ce fichier du Drive n'a pas pu être lu.")}
+              />
+            ))}
+          </ul>
+        </Carte>
+      ) : null}
+
+      <Carte delai={360} titre="Derniers documents" className="gap-3">
+        {docs.length === 0 ? (
+          <p className="text-muted-foreground">Aucun document pour le moment.</p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {docs.map((d) => (
+              <li key={d.id}>
+                <Link
+                  href={`/documents/${d.id}`}
+                  className="-mx-2 flex min-h-11 items-center gap-3 rounded-2xl px-2 py-2 outline-none hover:bg-douce focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <Pastille icone={<FileText />} />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="text-[15px] font-bold break-words">{d.titre}</span>
+                    <span className="text-[13px] text-muted-foreground">{formaterDateCourteParis(d.date ?? d.creeAt)}</span>
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
-      {docs.length === 0 ? (
-        <p className="text-base text-muted-foreground">Aucun document pour le moment.</p>
-      ) : (
-        <ul className="flex flex-col">
-          {docs.map((d) => (
-            <li key={d.id}>
-              <Link href={`/documents/${d.id}`} className="flex min-h-11 flex-col justify-center py-1 text-base underline-offset-4 hover:underline">
-                <span className="font-medium">{d.titre}</span>
-                <span className="text-sm text-muted-foreground">{formaterDateParis(d.date ?? d.creeAt)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
+        )}
+      </Carte>
+    </div>
   );
 }
 
-/** Nom affiché de l'expéditeur : « Nom <adresse> » → « Nom » ; sans nom, l'adresse. */
-function nomExpediteur(brut: string): string {
-  const nom = brut.replace(/<[^<>]*>/, "").replace(/^"|"$/g, "").trim();
-  return nom || brut.replace(/[<>]/g, "").trim() || "(expéditeur inconnu)";
+/** Carte de relève de la boîte mail : barre d'avancement (relevés / boîte), ou état « pas branchée » / « à jour ». */
+function Releve({ mails, resume }: { mails: EtatCollecte["mails"]; resume: ResumeDocuments }) {
+  const enAttente = [
+    mails.aClasser > 0 ? pluriel(mails.aClasser, "mail en attente de tri", "mails en attente de tri") : null,
+    mails.erreurs > 0 ? pluriel(mails.erreurs, "mail en erreur", "mails en erreur") : null,
+  ].filter((x): x is string => x !== null);
+  // Même règle que l'accueil : sans boîte relevée (ou boîte vide), rien à faire avancer.
+  if (mails.boite === null || mails.boite <= 0 || resume.releveTerminee === null) {
+    return (
+      <Carte className="gap-2">
+        <h2 className="text-[19px] font-extrabold">Boîte mail</h2>
+        <p className="text-sm text-muted-foreground">La boîte mail n&apos;est pas encore branchée.</p>
+      </Carte>
+    );
+  }
+  const terminee = resume.releveTerminee;
+  const part = Math.min(1, mails.recus / mails.boite);
+  // Jamais 100 % tant que l'historique n'est pas entièrement relevé.
+  const pct = terminee ? 100 : Math.min(99, Math.floor(part * 100));
+  return (
+    <Carte className="gap-3.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className="text-[19px] font-extrabold">{terminee ? "Boîte mail relevée" : "Installation de la boîte mail"}</h2>
+        <span className="text-sm text-muted-foreground">{terminee ? "À jour" : `${pct} %`}</span>
+      </div>
+      <Barre
+        valeur={terminee ? 1 : pct / 100}
+        ton={terminee ? "vert" : "accent"}
+        libelle={terminee ? "Boîte mail entièrement relevée" : "Avancement de la relève de la boîte mail"}
+        className="h-3.5"
+      />
+      <p className="text-sm text-muted-foreground">
+        {`${pluriel(mails.recus, "mail relevé", "mails relevés")} sur ${nombre(mails.boite)}.`}
+        {terminee ? " Les nouveaux mails arrivent tout seuls." : " Les plus récents passent en premier."}
+      </p>
+      {enAttente.length > 0 ? <p className="text-sm text-muted-foreground">{enAttente.join(" · ")}</p> : null}
+    </Carte>
+  );
 }
+
+const PUCES = { orange: "bg-orange", accent: "bg-primary", gris: "bg-muted-foreground/50" } as const;
+
+/** Ligne de « À regarder » : puce de couleur, titre et explication ; toute la ligne mène au mail ou au document. */
+function LigneARegarder({ href, puce, titre, texte }: { href?: string; puce: keyof typeof PUCES; titre: string; texte: string }) {
+  const contenu = (
+    <>
+      <span aria-hidden="true" className={cn("size-2.5 flex-none rounded-full", PUCES[puce])} />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-[15px] font-bold break-words">{titre}</span>
+        <span className="text-[13px] break-words text-muted-foreground">{texte}</span>
+      </span>
+    </>
+  );
+  const classe = "flex min-h-11 items-center gap-3.5 rounded-2xl bg-douce px-3.5 py-3";
+  return (
+    <li>
+      {href ? (
+        <Link href={href} className={cn(classe, "outline-none hover:brightness-[.98] focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:brightness-110")}>
+          {contenu}
+        </Link>
+      ) : (
+        <div className={classe}>{contenu}</div>
+      )}
+    </li>
+  );
+}
+
+// ── À vérifier / Écartés ──────────────────────────────────────────────────────────────────────────────────────────
 
 async function ListeMails({ statut, page }: { statut: "a_verifier" | "ecarte"; page: number }) {
   const { lignes, total } = await listerMails(statut, page);
@@ -188,38 +286,76 @@ async function ListeMails({ statut, page }: { statut: "a_verifier" | "ecarte"; p
   const pages = Math.max(1, Math.ceil(total / TAILLE_PAGE));
   const base = aVerifier ? "/documents?onglet=a-verifier" : "/documents?onglet=ecartes";
   if (total === 0) {
-    return <p className="text-base text-muted-foreground">{aVerifier ? "Rien à vérifier pour le moment." : "Aucun mail écarté."}</p>;
+    return (
+      <div className="jg-entree rounded-3xl bg-card p-8 text-center text-[17px] font-bold shadow-carte">
+        {aVerifier ? "Tout est trié. Merci !" : "Aucun mail écarté."}
+      </div>
+    );
   }
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-base text-muted-foreground">
+    <section className="flex flex-col gap-3">
+      <p className="jg-entree text-[15px] text-muted-foreground">
         {aVerifier
-          ? "Le tri hésite sur ces mails : gardez ceux qui concernent le foyer, écartez les autres."
-          : "Ces mails ont été écartés (publicités, newsletters). Repêchez ceux qui comptent."}
+          ? "Le tri automatique hésite pour ces mails. Gardez ceux qui concernent le foyer, écartez les publicités. Cochez « toujours » pour que l'assistant retienne l'expéditeur."
+          : "Publicités et newsletters, mises de côté. Rien n'est supprimé : repêchez un mail en un geste."}
       </p>
-      <ul className="flex flex-col divide-y">
-        {lignes.map((m: LigneMail) => (
-          <li key={m.id} className="flex flex-col gap-2 py-3">
-            <Link href={`/mails/${m.id}`} className="flex flex-col text-base underline-offset-4 hover:underline">
-              <span className="font-medium break-words">{m.objet || "(sans objet)"}</span>
-              <span className="text-sm text-muted-foreground break-words">
-                {nomExpediteur(m.expediteur)} · {formaterDateParis(m.dateMail ?? m.creeAt)}
-              </span>
-            </Link>
-            <DecisionMail
-              mailId={m.id}
-              boutons={aVerifier ? [{ decision: "foyer", libelle: "Garder" }, { decision: "ecarte", libelle: "Écarter" }] : [{ decision: "foyer", libelle: "Repêcher" }]}
-            />
-          </li>
-        ))}
+      <ul className="flex flex-col gap-2.5">
+        {lignes.map((m: LigneMail, i) => {
+          const nom = nomExpediteur(m.expediteur);
+          return (
+            <li
+              key={m.id}
+              className="jg-entree flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[20px] bg-card px-[18px] py-4 text-card-foreground shadow-carte"
+              style={{ animationDelay: `${Math.min(i, 10) * 50}ms` }}
+            >
+              <Initiale nom={nom} ton={aVerifier ? "couleur" : "neutre"} />
+              <Link
+                href={`/mails/${m.id}`}
+                className="flex min-w-0 flex-[1_1_220px] flex-col gap-[3px] rounded-lg text-foreground outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                <span className={cn("text-[15px] break-words", aVerifier ? "font-extrabold" : "font-bold")}>{m.objet || "(sans objet)"}</span>
+                <span className="text-[13px] break-words text-muted-foreground">
+                  {nom} · {formaterDateCourteParis(m.dateMail ?? m.creeAt)}
+                </span>
+              </Link>
+              <DecisionMail
+                mailId={m.id}
+                boutons={
+                  aVerifier
+                    ? [
+                        { decision: "foyer", libelle: "Garder", variante: "primaire" },
+                        { decision: "ecarte", libelle: "Écarter", variante: "secondaire" },
+                      ]
+                    : [{ decision: "foyer", libelle: "Repêcher", variante: "lien" }]
+                }
+              />
+            </li>
+          );
+        })}
       </ul>
       {pages > 1 ? (
-        <div className="flex items-center gap-4 text-base">
-          {page > 1 ? <Link href={`${base}&page=${page - 1}`} className="inline-flex min-h-11 items-center underline">Précédent</Link> : null}
-          <span>Page {page} sur {pages}</span>
-          {page < pages ? <Link href={`${base}&page=${page + 1}`} className="inline-flex min-h-11 items-center underline">Suivant</Link> : null}
-        </div>
+        <nav aria-label="Pages" className="flex flex-wrap items-center gap-3 text-[15px]">
+          {page > 1 ? (
+            <Bouton variante="secondaire" asChild className="rounded-[14px]">
+              <Link href={`${base}&page=${page - 1}`}>
+                <ChevronLeft aria-hidden="true" />
+                Précédent
+              </Link>
+            </Bouton>
+          ) : null}
+          <span className="text-muted-foreground">
+            Page {page} sur {pages}
+          </span>
+          {page < pages ? (
+            <Bouton variante="secondaire" asChild className="rounded-[14px]">
+              <Link href={`${base}&page=${page + 1}`}>
+                Suivant
+                <ChevronRight aria-hidden="true" />
+              </Link>
+            </Bouton>
+          ) : null}
+        </nav>
       ) : null}
-    </div>
+    </section>
   );
 }
