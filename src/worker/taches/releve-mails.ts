@@ -1,6 +1,6 @@
 // Tâche « releve-mails » : lit la boîte Gmail du foyer (dossier « Tous les messages », EN LECTURE SEULE) et enregistre
 // les mails, leurs pièces jointes et un curseur de reprise. Les mails neufs passent d'abord, puis l'historique est
-// remonté du plus récent au plus ancien, au plus 300 mails par exécution (lots de 50, une transaction par lot).
+// remonté du plus récent au plus ancien, au plus 2 000 numéros de mails par exécution (lots de 50, une transaction par lot).
 //
 // Lecture seule : la boîte est ouverte avec EXAMINE (`readOnly: true`) et imapflow lit les sources avec BODY.PEEK ;
 // aucun indicateur (\Seen, étiquette…) n'est jamais posé. Le dossier est repéré par son attribut `\All`, jamais par son
@@ -17,8 +17,10 @@ import { eq } from "drizzle-orm";
 import type { DefinitionTache } from "@/worker/planificateur";
 
 export const NOM_RELEVE_MAILS = "releve-mails";
-export const INTERVALLE_RELEVE_MAILS_MINUTES = 15;
-const MAILS_MAX_PAR_EXECUTION = 300;
+export const INTERVALLE_RELEVE_MAILS_MINUTES = 5;
+// 300 numéros prenaient environ 1 min : 2 000 tiennent largement dans l'expiration de 15 min, et le premier passage
+// sur une boîte de ~140 000 numéros prend quelques heures au lieu de plusieurs jours.
+const MAILS_MAX_PAR_EXECUTION = 2000;
 const TAILLE_LOT = 50;
 
 async function releverMails(signal: AbortSignal): Promise<void> {
