@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, expect, test } from "vitest";
 import { db } from "@/lib/db";
 import { curseurImap, document, fichierDrive, journalAudit, mail, pieceJointe, regleTri, televersement } from "@/lib/db/schema";
-import { compterEtat, deciderMail, listerMails } from "@/lib/documents/etat";
+import { compterEtat, deciderMail, listerErreurs, listerMails } from "@/lib/documents/etat";
 
 let n = 0;
 async function creerMail(o: { statut?: "a_classer" | "foyer" | "ecarte" | "a_verifier" | "erreur"; expediteur?: string; indexe?: boolean; erreurIndex?: string; erreur?: string; pieces?: number } = {}) {
@@ -109,3 +109,34 @@ test("listerMails : pagination, plus récent d'abord, total", async () => {
   expect((await listerMails("ecarte", 2, 2)).lignes).toHaveLength(1);
 });
 
+
+test("pièces jointes non prises en charge comptées et listées ; téléversements en échec listés avec le lien vers le mail", async () => {
+  const id = await creerMail({ statut: "foyer" });
+  const [ics] = await db
+    .insert(pieceJointe)
+    .values({ mailId: id, nom: "invitation.ics", typeMime: "text/calendar", taille: 3, sha256: "ics", statut: "non_pris_en_charge" })
+    .returning();
+  const [pj] = await db
+    .insert(pieceJointe)
+    .values({ mailId: id, nom: "scan.pdf", typeMime: "application/pdf", taille: 3, sha256: "scan", statut: "a_envoyer" })
+    .returning();
+  await db.insert(televersement).values([
+    { origine: "piece_jointe", origineId: pj!.id, nom: "scan.pdf", typeMime: "application/pdf", statut: "echec", erreur: "Paperless a refusé le fichier." },
+    { origine: "depot", origineId: "d1", nom: "photo.jpg", typeMime: "image/jpeg", statut: "echec", erreur: null },
+    { origine: "depot", origineId: "d2", nom: "ok.pdf", typeMime: "application/pdf", statut: "termine" },
+  ]);
+  const e = await compterEtat();
+  expect(e.piecesJointes).toEqual({ nonPrisesEnCharge: 1 });
+  expect(e.televersements.echecs).toBe(2);
+  const l = await listerErreurs();
+  expect(l.piecesNonPrises).toEqual([
+    { id: ics!.id, nom: "invitation.ics", mailId: id, raison: "Format non pris en charge (invitation, carte de visite ou signature)." },
+  ]);
+  expect(l.televersementsEchec).toEqual(
+    expect.arrayContaining([
+      { id: expect.any(String), nom: "scan.pdf", origine: "piece_jointe", message: "Paperless a refusé le fichier.", mailId: id },
+      { id: expect.any(String), nom: "photo.jpg", origine: "depot", message: "Paperless n'a pas pu ajouter ce fichier.", mailId: null },
+    ]),
+  );
+  expect(l.televersementsEchec).toHaveLength(2);
+});

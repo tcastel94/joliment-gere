@@ -1,5 +1,7 @@
 // Écran « Documents » : trois onglets (liens, rendus côté serveur) — Progression (compteurs qui prouvent que rien
-// n'est perdu, documents récents, ajout), À vérifier (mails dont le tri doute) et Écartés (publicités, repêchage en un geste).
+// n'est perdu, « À regarder » : erreurs, fichiers qui n'ont pas pu être ajoutés avec un lien vers leur mail, pièces
+// jointes non prises en charge ; documents récents, ajout), À vérifier (mails dont le tri doute) et Écartés
+// (publicités, repêchage en un geste).
 import { desc, isNull } from "drizzle-orm";
 import Link from "next/link";
 import { exigerSession } from "@/lib/auth/cookie";
@@ -19,6 +21,13 @@ const ONGLETS: { id: Onglet; libelle: string }[] = [
 ];
 
 const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
+
+/** Provenance d'un fichier qui n'a pas pu être ajouté, en mots simples. */
+const ORIGINE_TELEVERSEMENT = {
+  piece_jointe: "Pièce jointe d'un mail",
+  drive: "Fichier du Drive",
+  depot: "Document ajouté depuis l'appli",
+} as const;
 
 export default async function PageDocuments({ searchParams }: { searchParams: Promise<{ onglet?: string; page?: string }> }) {
   await exigerSession();
@@ -63,7 +72,7 @@ async function Progression({ etat }: { etat: Awaited<ReturnType<typeof compterEt
       .limit(50),
     listerErreurs(),
   ]);
-  const { mails, drive, televersements } = etat;
+  const { mails, drive, televersements, piecesJointes } = etat;
   const lignes: { cle: string; texte: string }[] = [
     { cle: "indexes", texte: mails.boite !== null ? `${mails.indexes} mails sur ${mails.boite} indexés` : `${mails.indexes} mails indexés` },
     { cle: "recus", texte: `${pluriel(mails.recus, "mail reçu", "mails reçus")} jusqu'ici` },
@@ -73,9 +82,18 @@ async function Progression({ etat }: { etat: Awaited<ReturnType<typeof compterEt
     { cle: "erreurs", texte: `${pluriel(mails.erreurs + mails.erreursIndex, "mail en erreur", "mails en erreur")}` },
     { cle: "drive", texte: `${drive.indexes} fichiers du Drive indexés sur ${drive.vus} vus` },
     { cle: "televersements", texte: `${pluriel(televersements.enAttente, "document en cours d'ajout", "documents en cours d'ajout")}` },
+    ...(piecesJointes.nonPrisesEnCharge > 0
+      ? [{ cle: "pieces", texte: pluriel(piecesJointes.nonPrisesEnCharge, "pièce jointe non prise en charge", "pièces jointes non prises en charge") }]
+      : []),
   ];
   const problemes =
-    erreurs.mailsEnErreur.length + erreurs.mailsIndexation.length + erreurs.documentsIndexation.length + erreurs.driveProbleme.length + televersements.echecs;
+    erreurs.mailsEnErreur.length +
+    erreurs.mailsIndexation.length +
+    erreurs.documentsIndexation.length +
+    erreurs.driveProbleme.length +
+    erreurs.televersementsEchec.length +
+    erreurs.piecesNonPrises.length +
+    televersements.echecs;
   return (
     <>
       <AjoutDocument />
@@ -90,7 +108,29 @@ async function Progression({ etat }: { etat: Awaited<ReturnType<typeof compterEt
           {televersements.echecs > 0 ? (
             <p className="text-base">{pluriel(televersements.echecs, "document n'a pas pu être ajouté.", "documents n'ont pas pu être ajoutés.")}</p>
           ) : null}
-          <ul className="flex flex-col gap-2 text-base">
+          <ul data-testid="a-regarder" className="flex flex-col gap-2 text-base">
+            {erreurs.televersementsEchec.map((t) => (
+              <li key={t.id}>
+                {t.mailId ? (
+                  <Link href={`/mails/${t.mailId}`} className="underline-offset-4 hover:underline">
+                    {t.nom}
+                  </Link>
+                ) : (
+                  t.nom
+                )}
+                <span className="block text-sm text-muted-foreground">
+                  {ORIGINE_TELEVERSEMENT[t.origine]} : {t.message}
+                </span>
+              </li>
+            ))}
+            {erreurs.piecesNonPrises.map((p) => (
+              <li key={p.id}>
+                <Link href={`/mails/${p.mailId}`} className="underline-offset-4 hover:underline">
+                  {p.nom}
+                </Link>
+                <span className="block text-sm text-muted-foreground">{`Pièce jointe d'un mail, non prise en charge : ${p.raison}`}</span>
+              </li>
+            ))}
             {[...erreurs.mailsEnErreur, ...erreurs.mailsIndexation].map((m) => (
               <li key={m.id}>
                 <Link href={`/mails/${m.id}`} className="underline-offset-4 hover:underline">

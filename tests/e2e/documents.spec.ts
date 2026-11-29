@@ -1,5 +1,6 @@
 // Tests e2e des documents : dépôt d'un PDF (message exact) et refus d'un faux PDF, route fichier (401 sans cookie,
-// 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée) et clic sur une source.
+// 404, PDF servi), page d'un mail (texte brut, aucune balise injectée, pièce jointe liée, état réel de chaque pièce),
+// fichiers en échec listés dans « À regarder » et clic sur une source.
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { compteDuProjet, ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, seConnecter } from "./comptes";
@@ -99,4 +100,25 @@ test("Repêcher fait sortir le mail de « Écartés »", async ({ page }, info) 
   await expect(ligne).toBeVisible();
   await ligne.getByRole("button", { name: "Repêcher" }).click();
   await expect(page.getByText(objet)).toHaveCount(0);
+});
+
+test("la page d'un mail montre l'état réel de chaque pièce jointe", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto(`/mails/${ID_MAIL_CONSULTATION}`);
+  const pieces = page.getByRole("listitem");
+  await expect(pieces.filter({ hasText: "invitation.ics" })).toContainText(
+    "non prise en charge : Format non pris en charge (invitation, carte de visite ou signature).",
+  );
+  await expect(pieces.filter({ hasText: "scan-refuse.pdf" })).toContainText("n'a pas pu être ajoutée : Paperless a refusé le fichier.");
+  await expect(page.getByRole("link", { name: "Facture de test.pdf" })).toBeVisible();
+});
+
+test("« À regarder » liste le fichier refusé par Paperless, avec un lien vers son mail", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("documents", info.project.name));
+  await page.goto("/documents");
+  const aRegarder = page.getByTestId("a-regarder");
+  await expect(aRegarder).toContainText("Pièce jointe d'un mail : Paperless a refusé le fichier.");
+  await expect(aRegarder).toContainText("invitation.ics");
+  await aRegarder.getByRole("link", { name: "scan-refuse.pdf" }).click();
+  await expect(page).toHaveURL(`/mails/${ID_MAIL_CONSULTATION}`);
 });

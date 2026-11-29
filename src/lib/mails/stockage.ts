@@ -1,10 +1,12 @@
 // Enregistrement d'un lot de mails relevés, en UNE transaction (contrat des tâches du worker) : mails, pièces jointes
 // et curseur de reprise avancent ensemble ou pas du tout. Idempotent : un mail déjà connu (même X-GM-MSGID, quel que
-// soit son UID ou ses libellés) n'est jamais réécrit.
+// soit son UID ou ses libellés) n'est jamais réécrit. Une pièce jointe dans un format que Paperless ne lit pas
+// (src/lib/mails/pieces.ts) est enregistrée « non_pris_en_charge », sans son contenu ; une petite image en ligne, « ignoree ».
 import { db } from "@/lib/db";
 import { curseurImap, mail, pieceJointe } from "@/lib/db/schema";
 import type { MailAnalyse } from "@/lib/mails/analyse";
 import type { CurseurImap } from "@/lib/mails/curseur";
+import { raisonPieceNonPriseEnCharge } from "@/lib/mails/pieces";
 
 export type MailRecu = {
   gmMsgid: string;
@@ -39,6 +41,8 @@ async function ecrireMail(tx: Tx, m: MailRecu): Promise<void> {
   if (!cree || "erreur" in m.analyse) return;
   for (const p of m.analyse.pieces) {
     const ignoree = p.enLigne && p.taille < TAILLE_MIN_IMAGE_EN_LIGNE;
+    // Format que Paperless ne lit pas (même règle que le Drive, plus invitations et signatures) : ni envoyé ni gardé.
+    const nonPrise = !ignoree && raisonPieceNonPriseEnCharge({ typeMime: p.type, nom: p.nom, taille: p.taille }) !== null;
     await tx
       .insert(pieceJointe)
       .values({
@@ -47,8 +51,8 @@ async function ecrireMail(tx: Tx, m: MailRecu): Promise<void> {
         typeMime: p.type,
         taille: p.taille,
         sha256: p.sha256,
-        contenu: ignoree ? null : p.contenu,
-        statut: ignoree ? "ignoree" : "en_attente_tri",
+        contenu: ignoree || nonPrise ? null : p.contenu,
+        statut: ignoree ? "ignoree" : nonPrise ? "non_pris_en_charge" : "en_attente_tri",
       })
       .onConflictDoNothing({ target: [pieceJointe.mailId, pieceJointe.sha256] });
   }

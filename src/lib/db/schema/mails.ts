@@ -13,7 +13,7 @@ export const STATUTS_MAIL = ["a_classer", "foyer", "ecarte", "a_verifier", "erre
 export const AUTEURS_STATUT_MAIL = ["regle", "ia", "humain"] as const;
 export const TYPES_REGLE_TRI = ["expediteur", "domaine"] as const;
 export const DECISIONS_REGLE_TRI = ["foyer", "ecarte"] as const;
-export const STATUTS_PIECE_JOINTE = ["en_attente_tri", "a_envoyer", "envoyee", "ignoree"] as const;
+export const STATUTS_PIECE_JOINTE = ["en_attente_tri", "a_envoyer", "envoyee", "ignoree", "non_pris_en_charge"] as const;
 
 export const mail = pgTable("mail", {
   id: uuid("id").primaryKey().defaultRandom(),

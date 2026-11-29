@@ -69,6 +69,19 @@ async function fabriquerDocumentsConsultation(d: ReturnType<typeof drizzle>): Pr
   await d.execute(sql`
     insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut, televersement_id)
     values (${ID_MAIL_CONSULTATION}, 'Facture de test.pdf', 'application/pdf', 10, 'e2e-sha-1', 'envoyee', ${t.rows[0]!.id})`);
+  // Une invitation (non prise en charge) et un scan que Paperless a refusé (échec visible, lien vers le mail).
+  await d.execute(sql`
+    insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut)
+    values (${ID_MAIL_CONSULTATION}, 'invitation.ics', 'text/calendar', 10, 'e2e-sha-2', 'non_pris_en_charge')`);
+  const pj = await d.execute<{ id: string }>(sql`
+    insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut)
+    values (${ID_MAIL_CONSULTATION}, 'scan-refuse.pdf', 'application/pdf', 10, 'e2e-sha-3', 'a_envoyer')
+    returning id`);
+  const echec = await d.execute<{ id: string }>(sql`
+    insert into televersement (origine, origine_id, nom, type_mime, statut, essais, erreur)
+    values ('piece_jointe', ${pj.rows[0]!.id}, 'scan-refuse.pdf', 'application/pdf', 'echec', 1, 'Paperless a refusé le fichier.')
+    returning id`);
+  await d.execute(sql`update piece_jointe set televersement_id = ${echec.rows[0]!.id} where id = ${pj.rows[0]!.id}`);
 }
 
 // Un mail « à vérifier » et un mail écarté par projet Playwright (pc, telephone) : les deux projets tournent en

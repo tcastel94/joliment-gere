@@ -143,3 +143,14 @@ test("appliquerDecision : idempotent, et repêchage foyer → écarté → foyer
   expect((await piecesDe(id)).every((p) => p.statut === "a_envoyer" && p.contenu === null)).toBe(true);
   expect(await statutDe(id)).toMatchObject({ statut: "foyer", statutPar: "humain" });
 });
+
+test("mail foyer : une pièce non prise en charge restée en attente n'est jamais envoyée à Paperless", async () => {
+  const id = await creerMail({ pieces: 1 });
+  await db.insert(pieceJointe).values({ mailId: id, nom: "invitation.ics", typeMime: "text/calendar", taille: 3, sha256: "ics", contenu: Buffer.from("ics") });
+  await appliquerDecision(id, "foyer", "humain");
+  const pieces = await piecesDe(id);
+  expect(pieces.find((p) => p.nom === "invitation.ics")).toMatchObject({ statut: "non_pris_en_charge", contenu: null, televersementId: null });
+  expect(pieces.find((p) => p.nom === "p0.pdf")).toMatchObject({ statut: "a_envoyer" });
+  const tel = await db.select().from(televersement);
+  expect(tel.map((t) => t.nom)).toEqual(["p0.pdf"]);
+});

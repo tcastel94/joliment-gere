@@ -14,6 +14,7 @@ import { db } from "@/lib/db";
 import { mail, pieceJointe, type RegleTri } from "@/lib/db/schema";
 import { ErreurIaReponseInvalide, type ClientIa } from "@/lib/ia/ollama";
 import { ajouterTeleversement } from "@/lib/documents/televersement";
+import { raisonPieceNonPriseEnCharge } from "@/lib/mails/pieces";
 
 export const SEUIL_CONFIANCE_TRI = 0.85;
 const MOTS_MAX_ENVOYES_A_L_IA = 300;
@@ -110,7 +111,8 @@ type Executeur = Pick<typeof db, "select" | "update" | "insert" | "transaction">
  * Applique une décision de tri (règle, IA ou humain). Idempotente et réversible :
  * - `foyer` : chaque pièce jointe `en_attente_tri` devient un téléversement (origine = la pièce) ; la pièce passe à
  *   `a_envoyer`, garde l'id du téléversement et perd son contenu (il vit désormais dans le téléversement) ; la date du
- *   mail est transmise à Paperless comme date du document. Les pièces
+ *   mail est transmise à Paperless comme date du document. Une pièce dans un format non pris en charge passe à
+ *   `non_pris_en_charge` (contenu effacé) sans jamais être envoyée. Les pièces
  *   déjà en file ou envoyées ne sont pas retouchées : rejouer ne duplique rien.
  * - `ecarte` : les pièces gardent leur contenu (`en_attente_tri`) pour qu'un repêchage humain puisse les envoyer ;
  *   celles déjà mises en file (foyer puis écarté) restent suivies par la file d'envoi.
@@ -129,6 +131,11 @@ export async function appliquerDecision(
     const pieces = await t.select().from(pieceJointe).where(eq(pieceJointe.mailId, mailId));
     for (const p of pieces) {
       if (p.statut !== "en_attente_tri" || !p.contenu) continue;
+      // Pièce enregistrée avant la règle « non pris en charge » : jamais envoyée, contenu effacé.
+      if (raisonPieceNonPriseEnCharge(p) !== null) {
+        await t.update(pieceJointe).set({ statut: "non_pris_en_charge", contenu: null }).where(eq(pieceJointe.id, p.id));
+        continue;
+      }
       const televersementId = await ajouterTeleversement(
         { origine: "piece_jointe", origineId: p.id, nom: p.nom, typeMime: p.typeMime, contenu: p.contenu, dateDocument: m?.dateMail ?? null },
         t,

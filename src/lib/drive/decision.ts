@@ -40,7 +40,7 @@ export function formatExport(mime: string): { mime: string; extension: string } 
 }
 
 /** Raison fixe (affichable) pour laquelle un fichier n'est pas copié, ou `null` s'il l'est. */
-export function raisonNonPrisEnCharge(f: FichierDrive): string | null {
+export function raisonNonPrisEnCharge(f: Pick<FichierDrive, "typeMime" | "nom" | "taille">): string | null {
   const m = f.typeMime;
   if (m.startsWith("video/") || m.startsWith("audio/") || MIME_ARCHIVES.has(m) || /\.(zip|rar|7z)$/i.test(f.nom)) {
     return "Format non pris en charge (vidéo, audio ou archive).";

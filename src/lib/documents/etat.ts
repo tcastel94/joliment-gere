@@ -1,5 +1,6 @@
 // État de la collecte et décisions humaines sur les mails : compteurs « zéro perte » de l'écran Documents, listes
-// paginées (À vérifier, Écartés, erreurs) et décision Garder / Écarter / Repêcher.
+// paginées (À vérifier, Écartés, erreurs, téléversements en échec, pièces jointes non prises en charge) et décision
+// Garder / Écarter / Repêcher.
 //
 // Invariant des compteurs de mails (vérifié par tests/integration/etat-documents.test.ts) :
 //   recus = aClasser + foyer + ecartes + aVerifier + erreurs
@@ -8,8 +9,9 @@
 // l'invariant et rien ne disparaît. `boite` (messages présents dans la boîte) est null avant la première relève.
 import { and, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { curseurImap, document, fichierDrive, mail, regleTri, televersement } from "@/lib/db/schema";
+import { curseurImap, document, fichierDrive, mail, pieceJointe, regleTri, televersement } from "@/lib/db/schema";
 import { journaliser } from "@/lib/audit";
+import { raisonPieceNonPriseEnCharge } from "@/lib/mails/pieces";
 import { adresseNue, appliquerDecision } from "@/lib/mails/tri";
 
 export type EtatCollecte = {
@@ -26,12 +28,13 @@ export type EtatCollecte = {
   };
   drive: { vus: number; envoyes: number; indexes: number; nonPrisEnCharge: number; erreurs: number };
   televersements: { enAttente: number; echecs: number };
+  piecesJointes: { nonPrisesEnCharge: number };
 };
 
 export const TAILLE_PAGE = 50;
 
 export async function compterEtat(): Promise<EtatCollecte> {
-  const [parStatut, [boite], [indexes], [erreursIndex], driveStatuts, [driveIndexes], televersements] = await Promise.all([
+  const [parStatut, [boite], [indexes], [erreursIndex], driveStatuts, [driveIndexes], televersements, [piecesNonPrises]] = await Promise.all([
     db.select({ statut: mail.statut, n: count() }).from(mail).groupBy(mail.statut),
     db.select({ n: sql<number>`coalesce(sum(${curseurImap.totalBoite}), 0)::int`, nb: count() }).from(curseurImap),
     db.select({ n: count() }).from(mail).where(and(eq(mail.statut, "foyer"), isNotNull(mail.indexeAt))),
@@ -43,6 +46,7 @@ export async function compterEtat(): Promise<EtatCollecte> {
       .innerJoin(document, eq(document.id, fichierDrive.documentId))
       .where(and(eq(fichierDrive.statut, "envoye"), isNotNull(document.indexeAt))),
     db.select({ statut: televersement.statut, n: count() }).from(televersement).groupBy(televersement.statut),
+    db.select({ n: count() }).from(pieceJointe).where(eq(pieceJointe.statut, "non_pris_en_charge")),
   ]);
   const m = (s: string) => parStatut.find((l) => l.statut === s)?.n ?? 0;
   const d = (s: string) => driveStatuts.find((l) => l.statut === s)?.n ?? 0;
@@ -67,6 +71,7 @@ export async function compterEtat(): Promise<EtatCollecte> {
       erreurs: d("erreur"),
     },
     televersements: { enAttente: t("a_envoyer") + t("en_cours"), echecs: t("echec") },
+    piecesJointes: { nonPrisesEnCharge: piecesNonPrises?.n ?? 0 },
   };
 }
 
@@ -92,15 +97,46 @@ export async function listerMails(
   return { lignes, total: total?.n ?? 0 };
 }
 
-/** Mails et documents en erreur, avec leurs messages fixes (jamais de contenu) : au plus 50 de chaque. */
+/** Message affiché pour un téléversement en échec sans message enregistré. */
+export const MESSAGE_TELEVERSEMENT_ECHEC = "Paperless n'a pas pu ajouter ce fichier.";
+
+/**
+ * Mails, documents, fichiers et pièces jointes à regarder, avec leurs messages fixes (jamais de contenu) : au plus 50
+ * de chaque. Un téléversement en échec issu d'une pièce jointe porte l'id de son mail (lien vers la page du mail).
+ */
 export async function listerErreurs() {
-  const [mailsEnErreur, mailsIndexation, documentsIndexation, driveProbleme] = await Promise.all([
+  const [mailsEnErreur, mailsIndexation, documentsIndexation, driveProbleme, echecs, piecesNonPrises] = await Promise.all([
     db.select({ id: mail.id, expediteur: mail.expediteur, objet: mail.objet, message: mail.erreur }).from(mail).where(eq(mail.statut, "erreur")).limit(TAILLE_PAGE),
     db.select({ id: mail.id, expediteur: mail.expediteur, objet: mail.objet, message: mail.erreurIndex }).from(mail).where(and(eq(mail.statut, "foyer"), isNotNull(mail.erreurIndex))).limit(TAILLE_PAGE),
     db.select({ id: document.id, titre: document.titre, message: document.erreurIndex }).from(document).where(isNotNull(document.erreurIndex)).limit(TAILLE_PAGE),
     db.select({ nom: fichierDrive.nom, statut: fichierDrive.statut, message: fichierDrive.erreur }).from(fichierDrive).where(inArray(fichierDrive.statut, ["non_pris_en_charge", "erreur"])).orderBy(fichierDrive.nom).limit(TAILLE_PAGE),
+    db
+      .select({ id: televersement.id, nom: televersement.nom, origine: televersement.origine, message: televersement.erreur, mailId: pieceJointe.mailId })
+      .from(televersement)
+      .leftJoin(pieceJointe, and(eq(televersement.origine, "piece_jointe"), sql`${pieceJointe.id}::text = ${televersement.origineId}`))
+      .where(eq(televersement.statut, "echec"))
+      .orderBy(desc(televersement.majAt), televersement.id)
+      .limit(TAILLE_PAGE),
+    db
+      .select({ id: pieceJointe.id, nom: pieceJointe.nom, typeMime: pieceJointe.typeMime, taille: pieceJointe.taille, mailId: pieceJointe.mailId })
+      .from(pieceJointe)
+      .where(eq(pieceJointe.statut, "non_pris_en_charge"))
+      .orderBy(pieceJointe.nom, pieceJointe.id)
+      .limit(TAILLE_PAGE),
   ]);
-  return { mailsEnErreur, mailsIndexation, documentsIndexation, driveProbleme };
+  return {
+    mailsEnErreur,
+    mailsIndexation,
+    documentsIndexation,
+    driveProbleme,
+    televersementsEchec: echecs.map((t) => ({ ...t, message: t.message ?? MESSAGE_TELEVERSEMENT_ECHEC })),
+    piecesNonPrises: piecesNonPrises.map((p) => ({
+      id: p.id,
+      nom: p.nom,
+      mailId: p.mailId,
+      raison: raisonPieceNonPriseEnCharge(p) ?? "Format non pris en charge.",
+    })),
+  };
 }
 
 /**

@@ -86,6 +86,16 @@ test("pièce en ligne < 20 Ko : ignorée et contenu non conservé ; en ligne plu
   expect(photo.contenu).not.toBeNull();
 });
 
+test("pièce non prise en charge (invitation, vidéo) : statut non_pris_en_charge, contenu non conservé", async () => {
+  const invitation = { ...piece("invitation.ics", Buffer.from("BEGIN:VCALENDAR")), type: "text/calendar" };
+  const video = { ...piece("film.mp4", Buffer.from("video")), type: "video/mp4" };
+  await enregistrerLot(BOITE, curseur(10), [recu("g5", 13, analyse([invitation, video, piece("a.pdf", Buffer.from("pdf"))]))]);
+  const pj = await db.select().from(pieceJointe);
+  expect(pj.find((p) => p.nom === "invitation.ics")).toMatchObject({ statut: "non_pris_en_charge", contenu: null });
+  expect(pj.find((p) => p.nom === "film.mp4")).toMatchObject({ statut: "non_pris_en_charge", contenu: null });
+  expect(pj.find((p) => p.nom === "a.pdf")).toMatchObject({ statut: "en_attente_tri" });
+});
+
 test("le curseur est enregistré avec le lot", async () => {
   await enregistrerLot(BOITE, curseur(10), [recu("g4", 10, analyse())]);
   const [c] = await db.select().from(curseurImap);
