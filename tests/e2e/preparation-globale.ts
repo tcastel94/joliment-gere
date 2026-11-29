@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
+import { clientIaFactice } from "../../src/lib/ia/factices";
 import { verifierBaseDeTest } from "../garde-base-test";
 import { TOUS_LES_COMPTES } from "./comptes";
 
@@ -28,7 +29,24 @@ export default async function preparationGlobale(): Promise<void> {
         sql`insert into utilisateur (email, nom_affiche, hash_mdp) values (${c.email}, ${c.nom}, ${await hacherMotDePasse(c.mdp)})`,
       );
     }
+    await fabriquerMailQuestions(d);
   } finally {
     await pool.end();
   }
+}
+
+// Un mail « foyer » et son fragment indexé, pour que l'écran « Questions » trouve une réponse connue. Le vecteur vient du
+// faux client IA (le même que celui du serveur lancé avec JG_CONNECTEURS_FACTICES=1). Adresse @exemple.test uniquement.
+async function fabriquerMailQuestions(d: ReturnType<typeof drizzle>): Promise<void> {
+  const texte = "Le contrat d'entretien de la chaudière de la maison est renouvelé chaque année en septembre.";
+  const [vecteur] = await clientIaFactice.incorporer([texte]);
+  const litteral = `[${vecteur!.join(",")}]`;
+  const lignes = await d.execute<{ id: string }>(sql`
+    insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+    values ('e2e-questions-1', 1, 'e2e-fil-1', 'Chaudières Dupont <contrat@exemple.test>', 'Entretien chaudière', '2026-09-15T10:00:00Z', ${texte}, 'foyer')
+    returning id`);
+  const mailId = lignes.rows[0]!.id;
+  await d.execute(sql`
+    insert into fragment (source_type, mail_id, position, texte, vecteur, date_source)
+    values ('mail', ${mailId}, 0, ${texte}, ${litteral}::vector, '2026-09-15T10:00:00Z')`);
 }

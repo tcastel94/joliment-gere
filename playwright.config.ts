@@ -33,7 +33,9 @@ export default defineConfig({
     command: `pnpm build && pnpm start`,
     // Attente par port TCP : la page peut répondre 404 avant d'exister.
     port: PORT,
-    env: { PORT: String(PORT), DATABASE_URL: process.env.DATABASE_URL_TEST ?? "" },
+    // JG_CONNECTEURS_FACTICES=1 : faux Ollama, faux Claude et faux Paperless, sans réseau (accepté par l'appli seulement
+    // parce que le nom de la base de test finit par « _test »).
+    env: { PORT: String(PORT), DATABASE_URL: process.env.DATABASE_URL_TEST ?? "", JG_CONNECTEURS_FACTICES: "1" },
     reuseExistingServer: false,
     timeout: 240_000,
   },

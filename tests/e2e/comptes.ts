@@ -20,6 +20,16 @@ export const COMPTES_DEDIES = {
     pc: { email: "verrou-pc@exemple.test", nom: "Verrou PC", mdp: "mot-de-passe-test-verrou-pc" },
     telephone: { email: "verrou-telephone@exemple.test", nom: "Verrou Téléphone", mdp: "mot-de-passe-test-verrou-tel" },
   },
+  // Écran « Questions » (questions posées, secours refusé) et réglage du secours Claude : deux comptes distincts,
+  // car le réglage change l'état d'un compte que les questions lisent.
+  questions: {
+    pc: { email: "questions-pc@exemple.test", nom: "Questions PC", mdp: "mot-de-passe-test-questions-pc" },
+    telephone: { email: "questions-telephone@exemple.test", nom: "Questions Téléphone", mdp: "mot-de-passe-test-questions-tel" },
+  },
+  secours: {
+    pc: { email: "secours-pc@exemple.test", nom: "Secours PC", mdp: "mot-de-passe-test-secours-pc" },
+    telephone: { email: "secours-telephone@exemple.test", nom: "Secours Téléphone", mdp: "mot-de-passe-test-secours-tel" },
+  },
 } as const satisfies Record<string, Record<string, CompteTest>>;
 
 /** Tous les comptes à créer dans la base de test (tests/e2e/preparation-globale.ts). */

@@ -1,0 +1,72 @@
+// Tests e2e de l'écran « Questions » : réponse sourcée, demande d'accord pour Claude, refus, rien trouvé, et réglage
+// du secours automatique. Le serveur e2e tourne avec JG_CONNECTEURS_FACTICES=1 (faux Ollama et faux Claude) ; les mails
+// et fragments sont fabriqués par tests/e2e/preparation-globale.ts.
+import { expect, test } from "@playwright/test";
+import { compteDuProjet, seConnecter } from "./comptes";
+
+async function poser(page: import("@playwright/test").Page, texte: string) {
+  await page.getByLabel("Votre question").fill(texte);
+  await page.getByRole("button", { name: "Demander" }).click();
+}
+
+test("question connue : réponse avec une source cliquable", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  await poser(page, "Quel est le contrat de chaudière de la maison ?");
+  await expect(page.getByText("D'après l'extrait [1].")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
+  const lien = page.getByRole("link", { name: /Entretien chaudière/ });
+  await expect(lien).toBeVisible();
+  await expect(lien).toHaveAttribute("href", /^\/mails\/[0-9a-f-]{36}$/);
+  await expect(page.getByText("Réponse rédigée par Claude")).toHaveCount(0);
+});
+
+test("réponse locale impossible : accord demandé, puis refus", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  await poser(page, "[incertain] Quel est le contrat de chaudière de la maison ?");
+  await expect(
+    page.getByText("La réponse locale n'est pas possible. Demander à Claude ? Les extraits concernés seront envoyés à Anthropic."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Oui" })).toBeVisible();
+  await page.getByRole("button", { name: "Non" }).click();
+  await expect(page.getByText("Je n'ai pas pu répondre.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Oui" })).toHaveCount(0);
+});
+
+test("réponse locale impossible : accord donné, réponse de Claude", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  await poser(page, "[incertain] Quel est le contrat de chaudière de la maison ?");
+  await page.getByRole("button", { name: "Oui" }).click();
+  await expect(page.getByText("Réponse rédigée par Claude (Anthropic).")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Entretien chaudière/ })).toBeVisible();
+});
+
+test("question sans rapport : rien trouvé, sans bouton", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.goto("/questions");
+  await poser(page, "xylophone zébu quartz");
+  await expect(page.getByText("Je n'ai rien trouvé dans vos documents.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Oui" })).toHaveCount(0);
+});
+
+test("l'accueil ouvre l'écran des questions avec la question préremplie", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("questions", info.project.name));
+  await page.getByLabel("Poser une question").fill("chaudière");
+  await page.getByRole("button", { name: "Poser la question" }).click();
+  await expect(page).toHaveURL(/\/questions\?q=chaudi/);
+  await expect(page.getByLabel("Votre question")).toHaveValue("chaudière");
+});
+
+test("réglage du secours Claude : décoché par défaut et mémorisé", async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("secours", info.project.name));
+  await page.goto("/reglages");
+  const case_ = page.getByLabel("Autoriser Claude automatiquement quand la réponse locale n'est pas possible");
+  await expect(case_).not.toBeChecked();
+  await expect(page.getByText("Les extraits concernés seront alors envoyés à Anthropic sans vous le demander.")).toBeVisible();
+  await case_.check();
+  await expect(page.getByText("Réglage enregistré")).toBeVisible();
+  await page.reload();
+  await expect(case_).toBeChecked();
+});
