@@ -221,7 +221,7 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   [[ "$output" == *"Restauration OK : 2 utilisateurs, 14 tables"* ]]
   grep -q "^age -d -i $JG_AGE_IDENTITE" "$JOURNAL_APPELS"
   ligne="$(grep '^podman run' "$JOURNAL_APPELS")"
-  [[ "$ligne" == *"--rm"* ]] && [[ "$ligne" == *"--name jg-restauration-"* ]] && [[ "$ligne" == *"postgres:16"* ]]
+  [[ "$ligne" == *"--rm"* ]] && [[ "$ligne" == *"--name jg-restauration-"* ]] && [[ "$ligne" == *"pgvector/pgvector:0.8.7-pg16-trixie"* ]]
   [[ "$ligne" != *" -p "* ]] && [[ "$ligne" != *"--publish"* ]]
   grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
@@ -234,6 +234,23 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   [[ "$output" == *"table de production absente : journal_audit"* ]]
   grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "restauration : table du bloc 1a absente (fragment) -> échec, nettoyage fait" {
+  fichier 2026-11-27
+  FAUX_TABLE_ABSENTE=fragment run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"table de production absente : fragment"* ]]
+  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+}
+
+@test "restauration : les tables du bloc 1a sont vérifiées" {
+  fichier 2026-11-27
+  run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -eq 0 ]
+  for table in mail piece_jointe document televersement fragment question; do
+    grep -q "public.${table}'" "$JOURNAL_APPELS"
+  done
 }
 
 @test "restauration : 3 utilisateurs au lieu de 2 -> échec" {

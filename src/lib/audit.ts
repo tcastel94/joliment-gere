@@ -2,14 +2,23 @@
 import { db } from "@/lib/db";
 import { journalAudit } from "@/lib/db/schema";
 
-/** Actions du bloc 0 ; les blocs suivants étendront cette union. */
+/** Actions du bloc 0, puis de l'assistant (bloc 1a) ; les blocs suivants étendront cette union. */
 export type ActionAudit =
   | "connexion.reussie"
   | "connexion.echec"
   | "connexion.verrouillee"
   | "deconnexion"
   | "deconnexion.partout"
-  | "theme.modifie";
+  | "theme.modifie"
+  // Assistant : détails = questionId, modele, fragments (nombre)… jamais le texte de la question ni la réponse.
+  | "assistant.question"
+  | "assistant.secours_claude"
+  | "assistant.secours_refuse"
+  | "reglage.secours_claude"
+  // Dépôt d'un document depuis l'appli : détails = taille (octets) uniquement, jamais le nom du fichier.
+  | "document.depose"
+  // Décision humaine sur un mail (À vérifier / Écartés) : détails = mailId, decision, regle (booléen). Ni adresse ni objet.
+  | "mail.tri_manuel";
 
 /** Erreur levée quand les détails contiendraient une donnée sensible (le message ne cite jamais la valeur). */
 export class ErreurAudit extends Error {

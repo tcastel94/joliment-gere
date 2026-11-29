@@ -4,7 +4,7 @@ name: joliment-gere
 
 services:
   db-dev:
-    image: postgres:16
+    image: docker.io/pgvector/pgvector:0.8.7-pg16-trixie
     restart: unless-stopped
     environment:
       POSTGRES_USER: jg
@@ -16,7 +16,7 @@ services:
       - jg-dev-donnees:/var/lib/postgresql/data
 
   db-test:
-    image: postgres:16
+    image: docker.io/pgvector/pgvector:0.8.7-pg16-trixie
     restart: unless-stopped
     environment:
       POSTGRES_USER: jg

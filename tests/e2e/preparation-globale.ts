@@ -6,8 +6,9 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
+import { clientIaFactice } from "../../src/lib/ia/factices";
 import { verifierBaseDeTest } from "../garde-base-test";
-import { TOUS_LES_COMPTES } from "./comptes";
+import { ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, idMailAEcarter, TOUS_LES_COMPTES } from "./comptes";
 
 export default async function preparationGlobale(): Promise<void> {
   const url = process.env.DATABASE_URL_TEST;
@@ -28,7 +29,74 @@ export default async function preparationGlobale(): Promise<void> {
         sql`insert into utilisateur (email, nom_affiche, hash_mdp) values (${c.email}, ${c.nom}, ${await hacherMotDePasse(c.mdp)})`,
       );
     }
+    await fabriquerMailQuestions(d);
+    await fabriquerDocumentsConsultation(d);
+    await fabriquerMailsATrier(d);
   } finally {
     await pool.end();
+  }
+}
+
+// Un mail « foyer » et son fragment indexé, pour que l'écran « Questions » trouve une réponse connue. Le vecteur vient du
+// faux client IA (le même que celui du serveur lancé avec JG_CONNECTEURS_FACTICES=1). Adresse @exemple.test uniquement.
+async function fabriquerMailQuestions(d: ReturnType<typeof drizzle>): Promise<void> {
+  const texte = "Le contrat d'entretien de la chaudière de la maison est renouvelé chaque année en septembre.";
+  const [vecteur] = await clientIaFactice.incorporer([texte]);
+  const litteral = `[${vecteur!.join(",")}]`;
+  const lignes = await d.execute<{ id: string }>(sql`
+    insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+    values ('e2e-questions-1', 1, 'e2e-fil-1', 'Chaudières Dupont <contrat@exemple.test>', 'Entretien chaudière', '2026-09-15T10:00:00Z', ${texte}, 'foyer')
+    returning id`);
+  const mailId = lignes.rows[0]!.id;
+  await d.execute(sql`
+    insert into fragment (source_type, mail_id, position, texte, vecteur, date_source)
+    values ('mail', ${mailId}, 0, ${texte}, ${litteral}::vector, '2026-09-15T10:00:00Z')`);
+}
+
+// Un document déjà dans Paperless (faux), un mail dont le texte ressemble à du HTML, et sa pièce jointe liée au document.
+async function fabriquerDocumentsConsultation(d: ReturnType<typeof drizzle>): Promise<void> {
+  await d.execute(sql`
+    insert into document (id, paperless_id, titre, type_mime, origine, date_document)
+    values (${ID_DOCUMENT_CONSULTATION}, 9001, 'Facture de test.pdf', 'application/pdf', 'piece_jointe', '2026-10-01T10:00:00Z')`);
+  const t = await d.execute<{ id: string }>(sql`
+    insert into televersement (origine, origine_id, nom, type_mime, statut, document_id)
+    values ('piece_jointe', 'e2e-pj-1', 'Facture de test.pdf', 'application/pdf', 'termine', ${ID_DOCUMENT_CONSULTATION})
+    returning id`);
+  await d.execute(sql`
+    insert into mail (id, gm_msgid, uid, fil_id, expediteur, destinataires, objet, date_mail, texte, statut)
+    values (${ID_MAIL_CONSULTATION}, 'e2e-consultation-1', 2, 'e2e-fil-2', 'Fournisseur <facture@exemple.test>', '{foyer@exemple.test}',
+      'Votre facture', '2026-10-01T09:00:00Z', E'Bonjour,\nVoici la facture <b>urgente</b> <script>alert(1)</script>', 'foyer')`);
+  await d.execute(sql`
+    insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut, televersement_id)
+    values (${ID_MAIL_CONSULTATION}, 'Facture de test.pdf', 'application/pdf', 10, 'e2e-sha-1', 'envoyee', ${t.rows[0]!.id})`);
+  // Une invitation (non prise en charge) et un scan que Paperless a refusé (échec visible, lien vers le mail).
+  await d.execute(sql`
+    insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut)
+    values (${ID_MAIL_CONSULTATION}, 'invitation.ics', 'text/calendar', 10, 'e2e-sha-2', 'non_pris_en_charge')`);
+  const pj = await d.execute<{ id: string }>(sql`
+    insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut)
+    values (${ID_MAIL_CONSULTATION}, 'scan-refuse.pdf', 'application/pdf', 10, 'e2e-sha-3', 'a_envoyer')
+    returning id`);
+  const echec = await d.execute<{ id: string }>(sql`
+    insert into televersement (origine, origine_id, nom, type_mime, statut, essais, erreur)
+    values ('piece_jointe', ${pj.rows[0]!.id}, 'scan-refuse.pdf', 'application/pdf', 'echec', 1, 'Paperless a refusé le fichier.')
+    returning id`);
+  await d.execute(sql`update piece_jointe set televersement_id = ${echec.rows[0]!.id} where id = ${pj.rows[0]!.id}`);
+}
+
+// Un mail « à vérifier » et un mail écarté par projet Playwright (pc, telephone) : les deux projets tournent en
+// parallèle et chacun en modifie un. Adresses @exemple.test uniquement.
+async function fabriquerMailsATrier(d: ReturnType<typeof drizzle>): Promise<void> {
+  for (const projet of ["pc", "telephone"]) {
+    await d.execute(sql`
+      insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+      values (${`e2e-verifier-${projet}`}, 10, ${`e2e-fil-v-${projet}`}, 'Syndic <syndic-${sql.raw(projet)}@exemple.test>', ${`Appel de fonds ${projet}`}, '2026-10-05T10:00:00Z', 'Texte', 'a_verifier')`);
+    await d.execute(sql`
+      insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+      values (${`e2e-ecarte-${projet}`}, 11, ${`e2e-fil-e-${projet}`}, 'Boutique <promo-${sql.raw(projet)}@exemple.test>', ${`Soldes ${projet}`}, '2026-10-06T10:00:00Z', 'Texte', 'ecarte')`);
+    // Une lettre d'information gardée à tort (« foyer »), à écarter depuis la page du mail.
+    await d.execute(sql`
+      insert into mail (id, gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, statut_par)
+      values (${idMailAEcarter(projet)}, ${`e2e-foyer-${projet}`}, 12, ${`e2e-fil-f-${projet}`}, 'Magazine <lettre-${sql.raw(projet)}@exemple.test>', ${`Lettre d'information ${projet}`}, '2026-10-07T10:00:00Z', 'Texte', 'foyer', 'ia')`);
   }
 }

@@ -1,13 +1,15 @@
 // Navigation principale : barre latérale sur PC (≥ 1024 px), barre en bas sur téléphone (< 1024 px).
 // Une seule des deux est visible à la fois (l'autre est masquée par CSS, donc absente de l'affichage et de l'accessibilité).
 "use client";
-import { HomeIcon, SettingsIcon } from "lucide-react";
+import { FileTextIcon, HomeIcon, MessageCircleQuestionIcon, SettingsIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const ENTREES = [
   { href: "/", libelle: "Accueil", Icone: HomeIcon },
+  { href: "/questions", libelle: "Questions", Icone: MessageCircleQuestionIcon },
+  { href: "/documents", libelle: "Documents", Icone: FileTextIcon },
   { href: "/reglages", libelle: "Réglages", Icone: SettingsIcon },
 ] as const;
 

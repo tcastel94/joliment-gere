@@ -1,0 +1,18 @@
+From: banque@exemple.test
+To: foyer@exemple.test
+Subject: Releve
+Date: Thu, 05 Nov 2026 09:00:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B1"
+
+--B1
+Content-Type: text/plain; charset=utf-8
+
+Voir le releve joint.
+--B1
+Content-Type: application/pdf; name="releve.pdf"
+Content-Disposition: attachment; filename="releve.pdf"
+Content-Transfer-Encoding: base64
+
+SGVsbG8gUERG
+--B1--

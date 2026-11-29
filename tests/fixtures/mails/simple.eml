@@ -1,0 +1,10 @@
+From: Alice Martin <alice@exemple.test>
+To: foyer@exemple.test, Bob <bob@exemple.test>
+Subject: Facture electricite
+Date: Mon, 02 Nov 2026 10:00:00 +0100
+Message-ID: <1@exemple.test>
+List-Unsubscribe: <mailto:stop@exemple.test>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+
+Bonjour, votre facture est disponible.

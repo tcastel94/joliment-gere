@@ -16,6 +16,12 @@ test("sans cookie → redirection vers /connexion", () => {
   expect(new URL(r.headers.get("location") ?? "").pathname).toBe("/connexion");
 });
 
+test("sans cookie, une route d'API répond 401 sans redirection", () => {
+  const r = middleware(new NextRequest(`${BASE}/api/documents/x/fichier`));
+  expect(r.status).toBe(401);
+  expect(r.headers.get("location")).toBeNull();
+});
+
 test("navigation GET → cookie de session repoussé", () => {
   expect(middleware(requete("/reglages")).cookies.get("jg_session")?.value).toBe("jeton-test");
 });

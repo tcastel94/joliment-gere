@@ -20,6 +20,21 @@ export const COMPTES_DEDIES = {
     pc: { email: "verrou-pc@exemple.test", nom: "Verrou PC", mdp: "mot-de-passe-test-verrou-pc" },
     telephone: { email: "verrou-telephone@exemple.test", nom: "Verrou Téléphone", mdp: "mot-de-passe-test-verrou-tel" },
   },
+  // Écran « Questions » (questions posées, secours refusé) et réglage du secours Claude : deux comptes distincts,
+  // car le réglage change l'état d'un compte que les questions lisent.
+  questions: {
+    pc: { email: "questions-pc@exemple.test", nom: "Questions PC", mdp: "mot-de-passe-test-questions-pc" },
+    telephone: { email: "questions-telephone@exemple.test", nom: "Questions Téléphone", mdp: "mot-de-passe-test-questions-tel" },
+  },
+  secours: {
+    pc: { email: "secours-pc@exemple.test", nom: "Secours PC", mdp: "mot-de-passe-test-secours-pc" },
+    telephone: { email: "secours-telephone@exemple.test", nom: "Secours Téléphone", mdp: "mot-de-passe-test-secours-tel" },
+  },
+  // Écran « Documents » : dépôt et consultation.
+  documents: {
+    pc: { email: "documents-pc@exemple.test", nom: "Documents PC", mdp: "mot-de-passe-test-documents-pc" },
+    telephone: { email: "documents-telephone@exemple.test", nom: "Documents Téléphone", mdp: "mot-de-passe-test-documents-tel" },
+  },
 } as const satisfies Record<string, Record<string, CompteTest>>;
 
 /** Tous les comptes à créer dans la base de test (tests/e2e/preparation-globale.ts). */
@@ -44,3 +59,11 @@ export async function seConnecter(page: Page, compte: keyof typeof COMPTES_TEST 
   await page.getByRole("button", { name: "Se connecter" }).click();
   await expect(page.getByRole("heading", { name: `Bonjour ${nom}` })).toBeVisible();
 }
+
+/** Identifiants fixes du mail et du document de consultation, créés par preparation-globale.ts (documents.spec.ts). */
+export const ID_MAIL_CONSULTATION = "aaaaaaaa-0000-4000-8000-000000000001";
+export const ID_DOCUMENT_CONSULTATION = "aaaaaaaa-0000-4000-8000-000000000002";
+
+/** Mail « foyer » propre à chaque projet Playwright, à écarter depuis sa page (les deux projets tournent en parallèle). */
+export const idMailAEcarter = (projet: string): string =>
+  projet === "pc" ? "aaaaaaaa-0000-4000-8000-000000000010" : "aaaaaaaa-0000-4000-8000-000000000011";

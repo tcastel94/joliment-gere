@@ -2,7 +2,7 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { env } from "@/lib/env";
-import { resumerErreur } from "@/worker/resume-erreur";
+import { resumerErreur } from "@/lib/resume-erreur";
 import * as schema from "./schema";
 
 /** Délai maximal pour ouvrir une connexion : base arrêtée ou injoignable → échec rapide au lieu d'une attente sans fin. */

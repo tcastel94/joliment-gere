@@ -3,7 +3,7 @@
 Description=Joliment Géré - base PostgreSQL
 
 [Container]
-Image=docker.io/library/postgres:16
+Image=docker.io/pgvector/pgvector:0.8.7-pg16-trixie
 # Nom de conteneur par défaut des quadlets : systemd-joliment-db (utilisé par DATABASE_URL et jg-demarrer.sh).
 Network=joliment.network
 Volume=joliment-db-data:/var/lib/postgresql/data:Z

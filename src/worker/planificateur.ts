@@ -28,7 +28,7 @@ import PgBoss from "pg-boss";
 import { db } from "@/lib/db";
 import { executionTache } from "@/lib/db/schema";
 import { env } from "@/lib/env";
-import { resumerErreur } from "@/worker/resume-erreur";
+import { resumerErreur } from "@/lib/resume-erreur";
 
 export type DefinitionTache = {
   nom: string;

@@ -1,0 +1,1 @@
+ALTER TABLE "televersement" ADD COLUMN "date_document" timestamp with time zone;
