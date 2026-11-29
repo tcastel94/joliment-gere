@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { document, mail, pieceJointe, televersement } from "@/lib/db/schema";
 import { ErreurPaperless, type ClientPaperless } from "@/lib/paperless/client";
 import { ajouterTeleversement } from "@/lib/documents/televersement";
+import { appliquerDecision } from "@/lib/mails/tri";
 import { creerTacheEnvoiPaperless } from "@/worker/taches/envoi-paperless";
 
 type Etat = Awaited<ReturnType<ClientPaperless["etatTeleversement"]>>;
@@ -299,4 +300,36 @@ test("le contenu est lu juste avant chaque envoi, pas dans la liste du passage",
   };
   await lancer(client);
   expect(recus).toEqual(["premier", "nouveau"]);
+});
+
+test("une pièce jointe d'un mail « foyer » part avec la date du mail ; le document la reprend", async () => {
+  const dateMail = new Date("2026-05-02T08:30:00Z");
+  const [m] = await db.insert(mail).values({ gmMsgid: "g-date", uid: 2, filId: "f", dateMail }).returning();
+  await db
+    .insert(pieceJointe)
+    .values({ mailId: m!.id, nom: "a.pdf", typeMime: "application/pdf", taille: 3, sha256: "y", contenu: Buffer.from("abc") });
+  await appliquerDecision(m!.id, "foyer", "humain");
+  const dates: (Date | undefined)[] = [];
+  const { client } = fauxClient();
+  const vrai = client.televerser;
+  client.televerser = async (f, s) => {
+    dates.push(f.creeLe);
+    return vrai(f, s);
+  };
+  await lancer(client);
+  await lancer(client);
+  expect(dates).toEqual([dateMail]);
+  expect((await db.select().from(document))[0]!.dateDocument).toEqual(dateMail);
+});
+
+test("un dépôt sans date n'envoie pas de date à Paperless", async () => {
+  await ajouter("d1");
+  const dates: (Date | undefined)[] = [];
+  const { client } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  client.televerser = async (f) => {
+    dates.push(f.creeLe);
+    return "tache-1";
+  };
+  await lancer(client);
+  expect(dates).toEqual([undefined]);
 });

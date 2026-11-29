@@ -4,6 +4,7 @@
 // jamais d'écriture partielle. Idempotent : réindexer remplace les fragments, ne les double pas.
 // - Mail qui n'est plus « foyer » : ses fragments sont supprimés et il n'est plus indexé.
 // - Document remplacé (`remplace_par`) : idem.
+// - Document : sa date chez Paperless (`created`) devient `document.date_document` et la date de ses fragments.
 // - Document sans texte (OCR vide) : « vide », `indexe_at` posé pour ne pas le retenter indéfiniment.
 // - Paperless absent ou en panne temporaire : « reporte », rien n'est écrit.
 // Erreurs : ErreurIaIndisponible / ErreurIaReponseInvalide et toute erreur inattendue remontent à l'appelant.
@@ -42,6 +43,7 @@ export async function indexerSource(
   // 1. Lecture de la source (et du texte chez Paperless pour un document).
   let texte: string;
   let dateSource: Date | null;
+  let dateLue: Date | null = null;
   if (s.type === "mail") {
     const [m] = await db.select().from(mail).where(eq(mail.id, s.id));
     if (!m) return "vide";
@@ -65,13 +67,17 @@ export async function indexerSource(
       return "vide";
     }
     if (!deps.paperless) return "reporte";
+    let lu: Awaited<ReturnType<ClientPaperless["lireDocument"]>>;
     try {
-      texte = (await deps.paperless.lireDocument(d.paperlessId, signal)).contenu;
+      lu = await deps.paperless.lireDocument(d.paperlessId, signal);
     } catch (e) {
       if (e instanceof ErreurPaperless && e.temporaire) return "reporte";
       throw e;
     }
-    dateSource = d.dateDocument;
+    texte = lu.contenu;
+    // Date du document selon Paperless (lue dans le document ou transmise à l'envoi) ; sinon celle déjà connue.
+    dateLue = lu.creeLe;
+    dateSource = lu.creeLe ?? d.dateDocument;
   }
 
   // 2. Fragmentation et vectorisation (hors transaction).
@@ -111,7 +117,7 @@ export async function indexerSource(
     }
     const succes = { indexeAt: sql`now()`, essaisIndex: 0, erreurIndex: null };
     if (s.type === "mail") await tx.update(mail).set(succes).where(eq(mail.id, s.id));
-    else await tx.update(document).set(succes).where(eq(document.id, s.id));
+    else await tx.update(document).set(dateLue ? { ...succes, dateDocument: dateLue } : succes).where(eq(document.id, s.id));
     return textes.length > 0 ? "indexe" : "vide";
   });
 }

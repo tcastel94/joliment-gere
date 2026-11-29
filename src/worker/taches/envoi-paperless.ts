@@ -42,6 +42,7 @@ const colonnesSansContenu = {
   nom: televersement.nom,
   typeMime: televersement.typeMime,
   tachePaperless: televersement.tachePaperless,
+  dateDocument: televersement.dateDocument,
   statut: televersement.statut,
   essais: televersement.essais,
   majAt: televersement.majAt,
@@ -63,7 +64,7 @@ async function terminer(t: Ligne, paperlessId: number, m: Date): Promise<void> {
     if (!encore) return;
     await tx
       .insert(document)
-      .values({ paperlessId, titre: t.nom, typeMime: t.typeMime, origine: t.origine })
+      .values({ paperlessId, titre: t.nom, typeMime: t.typeMime, origine: t.origine, dateDocument: t.dateDocument })
       .onConflictDoNothing({ target: document.paperlessId });
     const [doc] = await tx.select({ id: document.id }).from(document).where(eq(document.paperlessId, paperlessId));
     await tx
@@ -189,7 +190,7 @@ async function envoyer(t: Ligne, client: ClientPaperless, m: Date, signal: Abort
       await ecrireSansPropager(t, () => echouer(t, "Contenu du fichier absent.", m, "a_envoyer"));
       return null;
     }
-    uuid = await client.televerser({ nom: t.nom, type: t.typeMime, contenu }, signal);
+    uuid = await client.televerser({ nom: t.nom, type: t.typeMime, contenu, creeLe: t.dateDocument ?? undefined }, signal);
   } catch (e) {
     if (signal.aborted) return "interrompu";
     if (!(e instanceof ErreurPaperless)) {

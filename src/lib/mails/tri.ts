@@ -109,7 +109,8 @@ type Executeur = Pick<typeof db, "select" | "update" | "insert" | "transaction">
 /**
  * Applique une décision de tri (règle, IA ou humain). Idempotente et réversible :
  * - `foyer` : chaque pièce jointe `en_attente_tri` devient un téléversement (origine = la pièce) ; la pièce passe à
- *   `a_envoyer`, garde l'id du téléversement et perd son contenu (il vit désormais dans le téléversement). Les pièces
+ *   `a_envoyer`, garde l'id du téléversement et perd son contenu (il vit désormais dans le téléversement) ; la date du
+ *   mail est transmise à Paperless comme date du document. Les pièces
  *   déjà en file ou envoyées ne sont pas retouchées : rejouer ne duplique rien.
  * - `ecarte` : les pièces gardent leur contenu (`en_attente_tri`) pour qu'un repêchage humain puisse les envoyer ;
  *   celles déjà mises en file (foyer puis écarté) restent suivies par la file d'envoi.
@@ -122,14 +123,14 @@ export async function appliquerDecision(
   tx: Executeur = db,
 ): Promise<void> {
   await tx.transaction(async (t) => {
-    await t.select({ id: mail.id }).from(mail).where(eq(mail.id, mailId)).for("update");
+    const [m] = await t.select({ id: mail.id, dateMail: mail.dateMail }).from(mail).where(eq(mail.id, mailId)).for("update");
     await t.update(mail).set({ statut, statutPar: par, majAt: sql`now()` }).where(eq(mail.id, mailId));
     if (statut !== "foyer") return;
     const pieces = await t.select().from(pieceJointe).where(eq(pieceJointe.mailId, mailId));
     for (const p of pieces) {
       if (p.statut !== "en_attente_tri" || !p.contenu) continue;
       const televersementId = await ajouterTeleversement(
-        { origine: "piece_jointe", origineId: p.id, nom: p.nom, typeMime: p.typeMime, contenu: p.contenu },
+        { origine: "piece_jointe", origineId: p.id, nom: p.nom, typeMime: p.typeMime, contenu: p.contenu, dateDocument: m?.dateMail ?? null },
         t,
       );
       await t.update(pieceJointe).set({ statut: "a_envoyer", televersementId, contenu: null }).where(eq(pieceJointe.id, p.id));

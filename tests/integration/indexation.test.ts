@@ -215,3 +215,26 @@ test("signal déclenché : la tâche s'arrête sans rien indexer", async () => {
   await creerTacheIndexation({ ia: () => clientIaFactice, paperless: async () => null }).executer({ signal: c.signal });
   expect((await mailDe(id)).indexeAt).toBeNull();
 });
+
+test("document : la date lue chez Paperless devient date_document et la date des fragments", async () => {
+  const id = await creerDocument();
+  const cree = new Date("2026-03-14T00:00:00Z");
+  const paperless: ClientPaperless = {
+    ...clientPaperlessFactice,
+    lireDocument: async (pid) => ({ id: pid, titre: "t", contenu: long(300), typeMime: "text/plain", creeLe: cree }),
+  };
+  expect(await indexerSource({ type: "document", id }, { ia: clientIaFactice, paperless })).toBe("indexe");
+  expect((await docDe(id)).dateDocument).toEqual(cree);
+  const fr = await fragmentsDeDoc(id);
+  expect(fr.length).toBeGreaterThan(0);
+  for (const f of fr) expect(f.dateSource).toEqual(cree);
+});
+
+test("document sans date chez Paperless : date_document existante conservée", async () => {
+  const id = await creerDocument();
+  const connue = new Date("2026-02-01T00:00:00Z");
+  await db.update(document).set({ dateDocument: connue }).where(eq(document.id, id));
+  await indexerSource({ type: "document", id }, deps);
+  expect((await docDe(id)).dateDocument).toEqual(connue);
+  for (const f of await fragmentsDeDoc(id)) expect(f.dateSource).toEqual(connue);
+});

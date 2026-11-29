@@ -39,6 +39,8 @@ export const televersement = pgTable(
     typeMime: text("type_mime").notNull(),
     contenu: octets("contenu"),
     tachePaperless: text("tache_paperless"),
+    /** Date du document transmise à Paperless (`created`) : date du mail pour une pièce jointe ; null sinon. */
+    dateDocument: timestamp("date_document", { withTimezone: true }),
     statut: text("statut", { enum: STATUTS_TELEVERSEMENT }).notNull().default("a_envoyer"),
     essais: integer("essais").notNull().default(0),
     erreur: text("erreur"),
