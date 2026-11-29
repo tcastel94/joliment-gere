@@ -2,9 +2,9 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { db } from "@/lib/db";
 import { document, fragment, mail } from "@/lib/db/schema";
-import { DIMENSION_EMBEDDING, type ClientIa } from "@/lib/ia/ollama";
+import { DIMENSION_EMBEDDING, ErreurIaIndisponible, type ClientIa } from "@/lib/ia/ollama";
 import { clientIaFactice } from "@/lib/ia/factices";
-import { rechercher, SEUIL_PERTINENCE } from "@/lib/index/recherche";
+import { rechercher, rechercherDetaille, SEUIL_PERTINENCE } from "@/lib/index/recherche";
 
 /** Vecteur unitaire sur l'axe i : deux axes différents sont orthogonaux (similarité 0). */
 const axe = (i: number) => Array.from({ length: DIMENSION_EMBEDDING }, (_, k) => (k === i ? 1 : 0));
@@ -96,4 +96,23 @@ test("question vide : tableau vide sans appeler l'IA", async () => {
   const incorporer = vi.fn(async () => [axe(0)]);
   expect(await rechercher("   ", { limite: 5, ia: { ...clientIaFactice, incorporer } })).toEqual([]);
   expect(incorporer).not.toHaveBeenCalled();
+});
+
+test("Ollama injoignable pour le vecteur de la question : repli sur les mots exacts seulement", async () => {
+  const d = await creerDoc({ titre: "Assurance" });
+  const avecMots = await creerFragment(d, "contrat assurance habitation renouvelé", axe(0), 0);
+  await creerFragment(d, "recette de cuisine", axe(0), 1); // proche par le sens, mais sans les mots
+  const iaMorte: ClientIa = {
+    ...clientIaFactice,
+    incorporer: async () => {
+      throw new ErreurIaIndisponible();
+    },
+  };
+  const r = await rechercherDetaille("assurance habitation", { limite: 10, ia: iaMorte });
+  expect(r.parMotsSeulement).toBe(true);
+  expect(r.fragments.map((x) => x.fragmentId)).toEqual([avecMots]);
+  expect(r.fragments[0]).toMatchObject({ motsCles: true, pertinent: true, similarite: 0 });
+  expect(await rechercher("assurance habitation", { limite: 10, ia: iaMorte })).toHaveLength(1);
+  expect(await rechercher("piscine", { limite: 10, ia: iaMorte })).toEqual([]);
+  expect((await rechercherDetaille("assurance", { limite: 10, ia: iaSurAxe(0) })).parMotsSeulement).toBe(false);
 });

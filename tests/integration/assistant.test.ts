@@ -44,6 +44,17 @@ const iaEnPanne: ClientIa = {
   },
 };
 
+/** Ollama complètement arrêté (NAS éteint) : ni vecteur de la question, ni discussion. */
+const discuterMort = vi.fn(async () => {
+  throw new ErreurIaIndisponible();
+});
+const iaArretee: ClientIa = {
+  incorporer: async () => {
+    throw new ErreurIaIndisponible();
+  },
+  discuterJson: async () => discuterMort(),
+};
+
 let n = 0;
 async function ajouterFragments(textes: string[]) {
   n++;
@@ -301,4 +312,37 @@ test("etatConsommation : mois de Paris, alerte à partir de 80 % du plafond", as
   await db.update(consommationClaude).set({ coutMicrodollars: Math.ceil(plafond * 0.8) });
   expect((await etatConsommation(instant)).alerte).toBe(true);
   expect(await etatConsommation(new Date("2026-06-15T12:00:00Z"))).toMatchObject({ mois: "2026-06", coutMicrodollars: 0 });
+});
+
+test("Ollama complètement arrêté : repli sur les mots, secours Claude proposé sans appeler Ollama ni Claude", async () => {
+  discuterMort.mockClear();
+  await ajouterFragments(["Facture EDF de mars : 84,20 €"]);
+  const c = fauxClaude();
+  const r = await poserQuestion(jeff, "facture EDF mars", { ia: iaArretee, ...c.deps });
+  expect(r).toEqual({ type: "secours_propose", questionId: expect.any(String), raison: "ollama_indisponible" });
+  expect(c.repondre).not.toHaveBeenCalled();
+  expect(discuterMort).not.toHaveBeenCalled();
+  expect((await ligneQuestion(r.questionId)).etat).toBe("secours_propose");
+
+  // Accord de l'auteur : la recherche élargie fait le même repli, Claude répond avec la source.
+  const apres = await demanderAClaude(r.questionId, jeff, { ...c.deps, ia: iaArretee });
+  expect(apres).toMatchObject({ type: "reponse", externe: true });
+  expect(c.repondre).toHaveBeenCalledTimes(1);
+});
+
+test("Ollama complètement arrêté et secours automatique : Claude appelé directement", async () => {
+  await db.update(utilisateur).set({ secoursClaudeAuto: true }).where(eq(utilisateur.id, jeff));
+  await ajouterFragments(["Facture EDF de mars : 84,20 €"]);
+  const c = fauxClaude();
+  const r = await poserQuestion(jeff, "facture EDF mars", { ia: iaArretee, ...c.deps });
+  expect(r).toMatchObject({ type: "reponse", externe: true });
+  expect(c.repondre).toHaveBeenCalledTimes(1);
+});
+
+test("Ollama complètement arrêté et aucun mot trouvé : rien_trouve, Claude jamais proposé", async () => {
+  await ajouterFragments(["Facture EDF de mars : 84,20 €"]);
+  const c = fauxClaude();
+  const r = await poserQuestion(jeff, "piscine municipale", { ia: iaArretee, ...c.deps });
+  expect(r.type).toBe("rien_trouve");
+  expect(c.repondre).not.toHaveBeenCalled();
 });

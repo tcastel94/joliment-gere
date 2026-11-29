@@ -5,6 +5,8 @@
 // extrait qui « demande » d'envoyer des données à Claude n'a aucun effet.
 // Garanties :
 // - aucun fragment pertinent → « rien trouvé », sans proposer Claude (il ne doit pas répondre de mémoire) ;
+// - Ollama complètement arrêté (pas de vecteur pour la question) : la recherche se replie sur les mots exacts ; si elle
+//   trouve des extraits, le secours est proposé (ou appelé selon le réglage), Claude ne voit que ces extraits ;
 // - toute réponse (Ollama comme Claude) doit citer des extraits existants, et chacun de ses chiffres doit figurer dans
 //   un extrait cité (garde des chiffres) ; sinon elle n'est pas affichée ;
 // - plafond mensuel de dépense vérifié AVANT chaque appel à Claude, consommation ajoutée après ;
@@ -26,7 +28,7 @@ import {
 } from "@/lib/ia/claude";
 import { ErreurIaIndisponible, ErreurIaReponseInvalide, obtenirClientIa, type ClientIa } from "@/lib/ia/ollama";
 import { reserverIaPourQuestion } from "@/lib/ia/priorite";
-import { rechercher, type FragmentTrouve, type SourceFragment } from "@/lib/index/recherche";
+import { rechercher, rechercherDetaille, type FragmentTrouve, type SourceFragment } from "@/lib/index/recherche";
 import { resumerErreur } from "@/lib/resume-erreur";
 import { chiffresNonJustifies, numerosCites } from "./garde-chiffres";
 import { ajouterConsommation, consommationDuMois, moisParis, plafondMensuel, SEUIL_ALERTE } from "./consommation";
@@ -235,10 +237,14 @@ async function repondre(
   libererIa: () => Promise<void>,
 ): Promise<{ resultat: ResultatQuestion; fragments: number }> {
   let trouves: FragmentTrouve[];
+  let parMotsSeulement: boolean;
   try {
-    trouves = (await rechercher(texte, { limite: FRAGMENTS_OLLAMA, ia: deps.ia })).filter((f) => f.pertinent);
+    // Ollama arrêté (pas de vecteur pour la question) : la recherche se replie sur les mots exacts.
+    const r = await rechercherDetaille(texte, { limite: FRAGMENTS_OLLAMA, ia: deps.ia });
+    trouves = r.fragments.filter((f) => f.pertinent);
+    parMotsSeulement = r.parMotsSeulement;
   } catch (e) {
-    // Sans vecteur de la question, aucune recherche : ni Ollama ni Claude n'auraient d'extrait à lire.
+    // Réponse illisible d'Ollama pour le vecteur : aucune recherche fiable, ni Ollama ni Claude n'auraient d'extrait.
     if (!estErreurIa(e)) throw e;
     await majQuestion(questionId, { etat: "erreur" });
     return { resultat: { type: "indisponible", questionId, raison: "ollama_indisponible" }, fragments: 0 };
@@ -249,33 +255,38 @@ async function repondre(
   }
 
   let raison: Raison;
-  try {
-    const r = await deps.ia.discuterJson({
-      systeme: CONSIGNES_SYSTEME,
-      utilisateur: promptUtilisateur(texte, trouves),
-      schema: schemaReponseIa,
-      delaiMs: DELAI_OLLAMA_MS,
-    });
-    const numeros = citationsFiables(r, trouves);
-    if (numeros) {
-      const modele = configOllama().modele;
-      await majQuestion(questionId, {
-        etat: "repondue",
-        reponse: r.reponse,
-        sources: sourcesEnregistrees(numeros, trouves),
-        modele,
-        repondueAt: new Date(),
+  if (parMotsSeulement) {
+    // Ollama n'a pas su produire un vecteur : inutile d'attendre sa réponse, le secours est proposé directement.
+    raison = "ollama_indisponible";
+  } else {
+    try {
+      const r = await deps.ia.discuterJson({
+        systeme: CONSIGNES_SYSTEME,
+        utilisateur: promptUtilisateur(texte, trouves),
+        schema: schemaReponseIa,
+        delaiMs: DELAI_OLLAMA_MS,
       });
-      return {
-        resultat: { type: "reponse", questionId, texte: r.reponse, sources: sourcesCitees(numeros, trouves), modele, externe: false },
-        fragments: trouves.length,
-      };
+      const numeros = citationsFiables(r, trouves);
+      if (numeros) {
+        const modele = configOllama().modele;
+        await majQuestion(questionId, {
+          etat: "repondue",
+          reponse: r.reponse,
+          sources: sourcesEnregistrees(numeros, trouves),
+          modele,
+          repondueAt: new Date(),
+        });
+        return {
+          resultat: { type: "reponse", questionId, texte: r.reponse, sources: sourcesCitees(numeros, trouves), modele, externe: false },
+          fragments: trouves.length,
+        };
+      }
+      raison = "pas_de_reponse_fiable";
+    } catch (e) {
+      if (e instanceof ErreurIaIndisponible) raison = "ollama_indisponible";
+      else if (e instanceof ErreurIaReponseInvalide) raison = "pas_de_reponse_fiable";
+      else throw e;
     }
-    raison = "pas_de_reponse_fiable";
-  } catch (e) {
-    if (e instanceof ErreurIaIndisponible) raison = "ollama_indisponible";
-    else if (e instanceof ErreurIaReponseInvalide) raison = "pas_de_reponse_fiable";
-    else throw e;
   }
 
   const client = await deps.claude();
