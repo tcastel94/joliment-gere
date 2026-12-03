@@ -121,14 +121,19 @@ export function lireOfx(octets: Buffer): ReleveOfx {
   const texte = decoder(octets);
   if (!/<OFX[\s>]/i.test(texte)) throw new ErreurOfx(MSG_ILLISIBLE);
 
-  const nbReleves = (texte.match(/<STMTRS>/gi) ?? []).length;
-  if (nbReleves === 0) {
-    if (/<(CCSTMTRS|INVSTMTRS)>/i.test(texte)) {
-      throw new ErreurOfx("Ce fichier ne concerne pas un compte bancaire (carte ou placement) : il n'est pas pris en charge.");
-    }
-    throw new ErreurOfx(MSG_ILLISIBLE);
+  // Un relevé de carte ou de placement est refusé même s'il accompagne un relevé de compte : le fichier ne serait
+  // importé qu'à moitié.
+  if (/<(CCSTMTRS|INVSTMTRS)>/i.test(texte)) {
+    throw new ErreurOfx("Ce fichier ne concerne pas un compte bancaire (carte ou placement) : il n'est pas pris en charge.");
   }
+  const nbReleves = (texte.match(/<STMTRS>/gi) ?? []).length;
+  if (nbReleves === 0) throw new ErreurOfx(MSG_ILLISIBLE);
   if (nbReleves > 1) throw new ErreurOfx("Ce fichier contient plusieurs comptes ; importez un relevé par compte.");
+  // Montants en centimes d'euro uniquement : une autre devise déclarée est refusée (absente = euro).
+  const devise = valeur(texte, "CURDEF");
+  if (devise !== null && devise.toUpperCase() !== "EUR") {
+    throw new ErreurOfx("Ce relevé n'est pas en euros : il n'est pas pris en charge.");
+  }
 
   const idBanque = valeur(texte, "BANKID");
   const idCompte = valeur(texte, "ACCTID");

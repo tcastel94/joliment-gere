@@ -106,9 +106,18 @@ describe("fichiers refusés", () => {
     ["opération sans date", Buffer.from(corps(`<STMTRS>${enTete}<STMTTRN><TRNAMT>1.00</STMTTRN></STMTRS>`))],
     ["carte bancaire seule", Buffer.from(corps(`<CCSTMTRS>${enTete}<LEDGERBAL><BALAMT>1<DTASOF>20240101</LEDGERBAL></CCSTMTRS>`))],
     ["placement seul", Buffer.from(corps(`<INVSTMTRS>${enTete}</INVSTMTRS>`))],
+    ["compte et carte bancaire", Buffer.from(corps(`<STMTRS>${enTete}<LEDGERBAL><BALAMT>1<DTASOF>20240101</LEDGERBAL></STMTRS><CCSTMTRS>${enTete}<LEDGERBAL><BALAMT>1<DTASOF>20240101</LEDGERBAL></CCSTMTRS>`))],
+    ["compte et placement", Buffer.from(corps(`<STMTRS>${enTete}<LEDGERBAL><BALAMT>1<DTASOF>20240101</LEDGERBAL></STMTRS><INVSTMTRS>${enTete}</INVSTMTRS>`))],
+    ["devise autre que l'euro", Buffer.from(corps(`<STMTRS><CURDEF>USD${enTete}<LEDGERBAL><BALAMT>1<DTASOF>20240101</LEDGERBAL></STMTRS>`))],
     ["sans identifiant de compte", Buffer.from(corps(`<STMTRS><STMTTRN><DTPOSTED>20240101<TRNAMT>1.00</STMTTRN></STMTRS>`))],
   ])("%s", (_nom, octets) => {
     expect(() => lireOfx(octets)).toThrow(ErreurOfx);
+  });
+
+  test("devise : EUR (toute casse) ou absente est acceptée", () => {
+    const solde = "<LEDGERBAL><BALAMT>1<DTASOF>20240101</LEDGERBAL>";
+    expect(lireOfx(Buffer.from(corps(`<STMTRS><CURDEF>eur${enTete}${solde}</STMTRS>`))).solde?.centimes).toBe(100);
+    expect(lireOfx(Buffer.from(corps(`<STMTRS>${enTete}${solde}</STMTRS>`))).solde?.centimes).toBe(100);
   });
 
   test("le message ne contient aucune donnée du fichier", () => {

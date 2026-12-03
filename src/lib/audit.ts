@@ -2,7 +2,7 @@
 import { db } from "@/lib/db";
 import { journalAudit } from "@/lib/db/schema";
 
-/** Actions du bloc 0, puis de l'assistant (bloc 1a) ; les blocs suivants étendront cette union. */
+/** Actions du bloc 0, puis de l'assistant (bloc 1a), puis des comptes (bloc 2a) ; les blocs suivants étendront cette union. */
 export type ActionAudit =
   | "connexion.reussie"
   | "connexion.echec"
@@ -18,7 +18,10 @@ export type ActionAudit =
   // Dépôt d'un document depuis l'appli : détails = taille (octets) uniquement, jamais le nom du fichier.
   | "document.depose"
   // Décision humaine sur un mail (À vérifier / Écartés) : détails = mailId, decision, regle (booléen). Ni adresse ni objet.
-  | "mail.tri_manuel";
+  | "mail.tri_manuel"
+  // Import d'un relevé bancaire : détails = compteurs (lues, ajoutees…) et résultat du contrôle. Ni libellé, ni montant,
+  // ni nom de fichier, ni numéro de compte.
+  | "comptes.import";
 
 /** Erreur levée quand les détails contiendraient une donnée sensible (le message ne cite jamais la valeur). */
 export class ErreurAudit extends Error {
