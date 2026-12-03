@@ -12,12 +12,14 @@
 //
 // Années incomplètes (spec §7, « Trous ») : une année passée est incomplète si `comptesNonCouverts` (couverture.ts, la
 // seule définition de la couverture, classeur compris) signale un compte sur l'année ; `incompletes[année]` donne
-// alors les libellés. L'année en cours est toujours incomplète : elle figure dans `incompletes` avec une liste vide
-// (elle est « en cours », pas trouée ; aucune vérification de couverture n'est faite pour elle). L'écart de résultat
-// est null pour la première année et dès que l'une des deux années comparées est incomplète.
+// alors les libellés. L'année en cours est toujours incomplète (« en cours ») : elle figure toujours dans
+// `incompletes`, avec les comptes non couverts sur ses mois écoulés, du 1er janvier au 1er du mois en cours exclu
+// (le jour même n'est presque jamais encore couvert par un relevé) ; liste vide en janvier. Une vérification par
+// année, en série. L'écart de résultat est null pour la première année et dès que l'une des deux années comparées est
+// incomplète (donc toujours pour l'année en cours).
 //
-// Lignes par catégorie : une par (nom, sens), dont « À classer » et, en vue foyer, « Non réparti », comme sur l'écran
-// Comptes ; montant positif ; 0 pour une année sans opération. Les entrées d'abord, puis les sorties, chacune triée par
+// Lignes par catégorie : regroupées comme sur l'écran Comptes (sens, genre, catégorie), dont « À classer » et, en vue
+// foyer, « Non réparti » : une catégorie qui porterait l'un de ces noms reste une ligne à part ; montant positif ; 0 pour une année sans opération. Les entrées d'abord, puis les sorties, chacune triée par
 // le montant de la dernière année complète (à défaut, de la dernière année), décroissant, puis par nom.
 //
 // Aucun montant ni libellé n'est journalisé.
@@ -44,7 +46,7 @@ export type Comparaison = {
 
 type SommesSql = { annee: number; entrees: string; sorties: string };
 type SommesMoisSql = SommesSql & { mois: number };
-type LigneSql = { annee: number; sens: "entree" | "sortie"; nom: string; total: string };
+type LigneSql = { annee: number; sens: "entree" | "sortie"; genre: string; categorie_id: string | null; nom: string; total: string };
 
 const chiffres = (entrees: number, sorties: number): ChiffresPeriode => ({
   entreesCentimes: entrees,
@@ -52,13 +54,17 @@ const chiffres = (entrees: number, sorties: number): ChiffresPeriode => ({
   resultatCentimes: entrees - sorties,
 });
 
-/** Année civile en cours, en heure de Paris. */
-const anneeCourante = () => new TZDate(new Date(), ZONE_PARIS).getFullYear();
 const debutAnnee = (annee: number) => instantDuJour(`${annee}-01-01`);
+const deux = (n: number) => String(n).padStart(2, "0");
 
-/** Comparaison des années, de la première opération à l'année en cours, dans une vue. */
-export async function comparaisonAnnuelle(vue: Vue): Promise<Comparaison> {
-  const courante = anneeCourante();
+/**
+ * Comparaison des années, de la première opération à l'année en cours, dans une vue. `maintenant` (par défaut l'instant
+ * présent) fixe l'année et le mois en cours ; les tests le fixent pour ne pas dépendre de la date du jour.
+ */
+export async function comparaisonAnnuelle(vue: Vue, maintenant: Date = new Date()): Promise<Comparaison> {
+  const ici = new TZDate(maintenant, ZONE_PARIS);
+  const courante = ici.getFullYear();
+  const moisCourant = ici.getMonth() + 1;
 
   const { premiere, annuels, mensuels, lignes } = await db.transaction(
     async (tx) => {
@@ -90,9 +96,10 @@ export async function comparaisonAnnuelle(vue: Vue): Promise<Comparaison> {
       const lignes = (
         await tx.execute<LigneSql>(sql`
           with ${datees}
-          select annee, sens, nom, abs(sum(montant_centimes))::bigint as total
+          select annee, sens, genre, categorie_id, nom, abs(sum(montant_centimes))::bigint as total
           from (
-            select annee, sens, montant_centimes,
+            select annee, sens, genre, montant_centimes,
+              case when genre = 'categorie' then categorie_id end as categorie_id,
               case genre
                 when 'a_classer' then ${NOM_A_CLASSER}
                 when 'non_reparti' then ${NOM_NON_REPARTI}
@@ -100,7 +107,7 @@ export async function comparaisonAnnuelle(vue: Vue): Promise<Comparaison> {
               end as nom
             from datees
           ) l
-          group by annee, sens, nom
+          group by annee, sens, genre, categorie_id, nom
         `)
       ).rows;
       return { premiere, annuels, mensuels, lignes };
@@ -111,13 +118,14 @@ export async function comparaisonAnnuelle(vue: Vue): Promise<Comparaison> {
   const debut = Math.min(premiere ?? courante, courante);
   const annees = Array.from({ length: courante - debut + 1 }, (_, i) => debut + i);
 
-  // Couverture : un seul appel par année passée ; l'année en cours est incomplète par nature.
-  const manquants = await Promise.all(
-    annees.slice(0, -1).map(async (a) => [a, await comptesNonCouverts(debutAnnee(a), debutAnnee(a + 1))] as const),
-  );
+  // Couverture : un appel par année, en série (une seule connexion à la fois). Année en cours : ses mois écoulés.
   const incompletes: Record<number, string[]> = {};
-  for (const [a, libelles] of manquants) if (libelles.length > 0) incompletes[a] = libelles;
-  incompletes[courante] = [];
+  for (const a of annees.slice(0, -1)) {
+    const libelles = await comptesNonCouverts(debutAnnee(a), debutAnnee(a + 1));
+    if (libelles.length > 0) incompletes[a] = libelles;
+  }
+  incompletes[courante] =
+    moisCourant === 1 ? [] : await comptesNonCouverts(debutAnnee(courante), instantDuJour(`${courante}-${deux(moisCourant)}-01`));
   const estIncomplete = (a: number) => a in incompletes;
 
   const totaux: Comparaison["totaux"] = {};
@@ -140,10 +148,10 @@ export async function comparaisonAnnuelle(vue: Vue): Promise<Comparaison> {
     return { mois: i + 1, parAnnee };
   });
 
-  // Une ligne par (nom, sens), complétée de zéros.
+  // Une ligne par (sens, genre, catégorie), complétée de zéros.
   const parCle = new Map<string, Comparaison["parCategorie"][number]>();
   for (const l of lignes) {
-    const cle = `${l.sens}|${l.nom}`;
+    const cle = `${l.sens}|${l.genre}|${l.categorie_id ?? ""}`;
     let ligne = parCle.get(cle);
     if (!ligne) {
       ligne = { nom: l.nom, sens: l.sens, parAnnee: Object.fromEntries(annees.map((a) => [a, 0])) };

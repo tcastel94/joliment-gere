@@ -3,13 +3,24 @@
 // quand il demande une action (`attention`). Sur téléphone, les onglets se partagent la largeur (chacun au moins la
 // largeur de son libellé, qui ne se coupe jamais), la bulle passe sous le libellé s'il manque de place et, sous 400 px,
 // le texte et les marges rétrécissent : jamais de défilement horizontal, même à 360 px.
-// Props : libelle (nom du tablist), onglets {id, libelle, nombre?, attention?, href}[], actif (id).
+// Props : libelle (nom du tablist), onglets {id, libelle, nombre?, attention?, href}[], actif (id), defilement? (false :
+// la page garde sa position au changement d'onglet, pour des onglets placés plus bas que le haut de l'écran).
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 export type OngletDef = { id: string; libelle: string; nombre?: number; attention?: boolean; href: string };
 
-export function Onglets({ libelle, onglets, actif }: { libelle: string; onglets: OngletDef[]; actif: string }) {
+export function Onglets({
+  libelle,
+  onglets,
+  actif,
+  defilement = true,
+}: {
+  libelle: string;
+  onglets: OngletDef[];
+  actif: string;
+  defilement?: boolean;
+}) {
   return (
     <div role="tablist" aria-label={libelle} className="flex w-full gap-1.5 rounded-[18px] bg-douce p-1.5 max-[400px]:gap-1 max-[400px]:p-1 sm:w-auto sm:self-start">
       {onglets.map((o) => {
@@ -18,6 +29,7 @@ export function Onglets({ libelle, onglets, actif }: { libelle: string; onglets:
           <Link
             key={o.id}
             href={o.href}
+            scroll={defilement}
             role="tab"
             aria-selected={choisi}
             className={cn(

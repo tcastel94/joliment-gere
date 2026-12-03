@@ -22,6 +22,7 @@ import { EntetePage } from "@/components/jg/entete-page";
 import { EtatVide } from "@/components/jg/etat-vide";
 import { Onglets } from "@/components/jg/onglets";
 import { exigerSession } from "@/lib/auth/cookie";
+import { lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
 import { TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
 import { chiffresDuMois, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
@@ -32,7 +33,6 @@ import { cn } from "@/lib/utils";
 import { AjoutReleve } from "./ajout-releve";
 import { DetailCategorie, type OperationDetail } from "./detail-categorie";
 
-type TypeVue = Vue["type"];
 type Sens = "entree" | "sortie";
 /** Ligne ouverte : sens et clé (identifiant de catégorie, ou ligne « À classer » / « Non réparti »). */
 type Detail = { sens: Sens; cle: string };
@@ -40,11 +40,6 @@ type Etat = { vue: TypeVue; bienId: string | null; mois: string; detail: Detail 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MOIS = /^(\d{4})-(0[1-9]|1[0-2])$/;
-const VUES: { id: TypeVue; libelle: string }[] = [
-  { id: "foyer", libelle: "Tout le foyer" },
-  { id: "maison", libelle: "La maison" },
-  { id: "locatif", libelle: "Le locatif" },
-];
 const CLE_A_CLASSER = "a_classer";
 const CLE_NON_REPARTI = "non_reparti";
 
@@ -66,7 +61,7 @@ function nomDuMois(mois: string): string {
 
 /** Lit l'adresse ; toute valeur invalide est remplacée par le défaut. */
 function lireEtat(p: Parametres, moisCourant: string): Etat {
-  const vue = VUES.some((v) => v.id === un(p.vue)) ? (un(p.vue) as TypeVue) : "foyer";
+  const vue = lireVue(un(p.vue));
   const bienId = vue === "locatif" && UUID.test(un(p.bien)) ? un(p.bien) : null;
   const m = MOIS.exec(un(p.mois));
   const mois = m && Number(m[1]) >= 1900 && un(p.mois) <= moisCourant ? un(p.mois) : moisCourant;
@@ -88,8 +83,6 @@ function adresse(e: Etat): string {
   return `/comptes?${q.toString()}`;
 }
 
-/** Montant signé, avec un vrai signe moins : « + 1 234,00 € », « − 56,00 € ». */
-const signe = (centimes: number) => `${centimes < 0 ? "−" : "+"} ${formaterEuros(Math.abs(centimes))}`;
 const cleDeLigne = (l: LigneCategorie) => l.categorieId ?? (l.nom === NOM_NON_REPARTI ? CLE_NON_REPARTI : CLE_A_CLASSER);
 
 export default async function PageComptes({ searchParams }: { searchParams: Promise<Parametres> }) {
@@ -135,7 +128,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
       id: o.id,
       quand: o.precisionDate === "mois" ? nomDuMois(format(new TZDate(o.date, ZONE_PARIS), "yyyy-MM")) : formaterDateParis(o.date),
       libelle: o.libelle,
-      montant: signe(o.montantCentimes),
+      montant: montantSigne(o.montantCentimes),
       compte: o.compte,
       categorieId: o.etat === "sur" && o.categorie ? (idCategorie.get(o.categorie) ?? null) : null,
       bienId: o.bien ? (idBien.get(o.bien) ?? null) : null,
@@ -217,7 +210,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
         <li className="jg-entree flex flex-col gap-1.5 rounded-[22px] bg-vedette p-5 text-white shadow-vedette">
           <span className="text-[13px] font-bold">Résultat du mois</span>
           <span data-testid="chiffre-resultat" className="text-[28px] leading-tight font-extrabold tracking-[-0.02em] tabular-nums">
-            {signe(chiffres.resultatCentimes)}
+            {montantSigne(chiffres.resultatCentimes)}
           </span>
           <span className="text-[13px]">Entrées moins sorties</span>
         </li>

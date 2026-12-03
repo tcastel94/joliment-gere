@@ -1,13 +1,15 @@
 // Écran « Année par année » (spec Bloc 2 §10, livraison 2a), ouvert depuis le lien de l'écran Comptes : pour la vue
 // choisie (Tout le foyer, La maison, Le locatif), les années côte à côte, de la première opération à l'année en cours.
-// Tout l'état est dans l'adresse, rendue côté serveur : /comptes/annees?vue=foyer|maison|locatif (défaut : tout le
-// foyer ; une valeur invalide revient au défaut, jamais une erreur).
+// Tout l'état est dans l'adresse, rendue côté serveur :
+//   /comptes/annees?vue=foyer|maison|locatif&mesure=resultat|entrees|sorties
+// (défaut : tout le foyer, résultat ; une valeur invalide revient au défaut, jamais une erreur).
 // Contenu : onglets de vue ; tableau des totaux (entrées, sorties, résultat, écart avec l'année d'avant, « — » quand il
-// n'a pas de sens) ; lignes des années incomplètes (« 2024 incomplet : il manque … ») ; tableau par catégorie (entrées
-// puis sorties) ; tableau du résultat mois par mois. L'en-tête de chaque année porte « en cours » (année en cours) ou
-// « incomplet » (un compte n'est pas couvert). Sur téléphone, les tableaux défilent horizontalement, la première
-// colonne restant visible. Chaque chiffre vient du SQL (`comparaisonAnnuelle`) ; les montants s'écrivent avec
-// `formaterEuros`. Rien n'est journalisé.
+// n'a pas de sens) ; lignes des années incomplètes (« 2024 incomplet : il manque … », et pour l'année en cours
+// « 2026 en cours : il manque … » si un compte manque sur ses mois écoulés) ; tableau par catégorie (entrées puis
+// sorties) ; tableau mois par mois, avec un sélecteur résultat / entrées / sorties. L'en-tête de chaque année porte
+// « en cours » (année en cours) ou « incomplet » (un compte n'est pas couvert). Sur téléphone, les tableaux défilent
+// horizontalement, la première colonne restant visible. Chaque chiffre vient du SQL (`comparaisonAnnuelle`) ; les
+// montants s'écrivent avec `formaterEuros` / `montantSigne`. Rien n'est journalisé.
 import { BoutonTheme } from "@/components/jg/bouton-theme";
 import { Carte } from "@/components/jg/carte";
 import { EntetePage } from "@/components/jg/entete-page";
@@ -15,46 +17,54 @@ import { EtatVide } from "@/components/jg/etat-vide";
 import { LienRetour } from "@/components/jg/lien-retour";
 import { Onglets } from "@/components/jg/onglets";
 import { exigerSession } from "@/lib/auth/cookie";
-import { comparaisonAnnuelle, type Comparaison } from "@/lib/comptes/comparaison";
-import type { Vue } from "@/lib/comptes/totaux";
+import { lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
+import { comparaisonAnnuelle, type ChiffresPeriode, type Comparaison } from "@/lib/comptes/comparaison";
 import { formaterEuros } from "@/lib/montants";
 import { cn } from "@/lib/utils";
 
-type TypeVue = Vue["type"];
-const VUES: { id: TypeVue; libelle: string }[] = [
-  { id: "foyer", libelle: "Tout le foyer" },
-  { id: "maison", libelle: "La maison" },
-  { id: "locatif", libelle: "Le locatif" },
-];
 const NOMS_MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 
-type Parametres = { vue?: string | string[] };
+/** Chiffre affiché dans le tableau mois par mois. */
+type Mesure = "resultat" | "entrees" | "sorties";
+const MESURES: { id: Mesure; libelle: string; titre: string; valeur: (c: ChiffresPeriode) => string }[] = [
+  { id: "resultat", libelle: "Résultat", titre: "Résultat de chaque mois, par année", valeur: (c) => montantSigne(c.resultatCentimes) },
+  { id: "entrees", libelle: "Entrées", titre: "Entrées de chaque mois, par année", valeur: (c) => formaterEuros(c.entreesCentimes) },
+  { id: "sorties", libelle: "Sorties", titre: "Sorties de chaque mois, par année", valeur: (c) => formaterEuros(c.sortiesCentimes) },
+];
 
-/** Montant signé, avec un vrai signe moins : « + 1 234,00 € », « − 56,00 € ». */
-const signe = (centimes: number) => `${centimes < 0 ? "−" : "+"} ${formaterEuros(Math.abs(centimes))}`;
-const suffixeVue = (vue: TypeVue) => (vue === "foyer" ? "" : `?vue=${vue}`);
+type Parametres = { vue?: string | string[]; mesure?: string | string[] };
+
+/** Adresse de l'écran (valeurs par défaut omises). */
+function adresse(vue: TypeVue, mesure: Mesure): string {
+  const q = new URLSearchParams();
+  if (vue !== "foyer") q.set("vue", vue);
+  if (mesure !== "resultat") q.set("mesure", mesure);
+  const texte = q.toString();
+  return texte ? `/comptes/annees?${texte}` : "/comptes/annees";
+}
 
 export default async function PageAnnees({ searchParams }: { searchParams: Promise<Parametres> }) {
   await exigerSession();
-  const brut = (await searchParams).vue;
-  const vue: TypeVue = VUES.some((v) => v.id === brut) ? (brut as TypeVue) : "foyer";
+  const p = await searchParams;
+  const vue = lireVue(p.vue);
+  const mesure = MESURES.find((m) => m.id === p.mesure) ?? MESURES[0]!;
   const c = await comparaisonAnnuelle({ type: vue });
   const courante = c.annees[c.annees.length - 1]!;
   const vide = c.annees.length === 1 && c.parCategorie.length === 0;
-  // Années passées trouées, avec les comptes qui manquent (l'année en cours est seulement « en cours »).
-  const trouees = c.annees.filter((a) => a !== courante && (c.incompletes[a]?.length ?? 0) > 0);
+  // Années dont un compte manque : années passées trouées, et année en cours si un compte manque sur ses mois écoulés.
+  const trouees = c.annees.filter((a) => (c.incompletes[a]?.length ?? 0) > 0);
 
   return (
     <div className="flex min-w-0 flex-col gap-5 sm:gap-[26px]">
       <div className="jg-entree flex flex-col gap-2">
-        <LienRetour href={`/comptes${suffixeVue(vue)}`}>Retour aux comptes</LienRetour>
+        <LienRetour href={vue === "foyer" ? "/comptes" : `/comptes?vue=${vue}`}>Retour aux comptes</LienRetour>
         <EntetePage titre="Année par année" sousTitre="Ce qui entre et ce qui sort, d'une année à l'autre." actions={<BoutonTheme />} />
       </div>
 
       <Onglets
         libelle="Vues des comptes"
         actif={vue}
-        onglets={VUES.map((v) => ({ id: v.id, libelle: v.libelle, href: `/comptes/annees${suffixeVue(v.id)}` }))}
+        onglets={VUES.map((v) => ({ id: v.id, libelle: v.libelle, href: adresse(v.id, mesure.id) }))}
       />
 
       {vide ? (
@@ -68,20 +78,20 @@ export default async function PageAnnees({ searchParams }: { searchParams: Promi
               <tbody>
                 {(
                   [
-                  ["Entrées", (a: number) => formaterEuros(c.totaux[a]!.entreesCentimes)],
-                  ["Sorties", (a: number) => formaterEuros(c.totaux[a]!.sortiesCentimes)],
-                  ["Résultat", (a: number) => signe(c.totaux[a]!.resultatCentimes)],
-                  [
-                    "Écart avec l'année d'avant",
-                    (a: number) => {
-                      const e = c.totaux[a]!.ecartResultatCentimes;
-                      return e === null ? "—" : signe(e);
-                    },
-                  ],
-                ] as const
-              ).map(([libelle, valeur]) => (
-                <Ligne key={libelle} libelle={libelle} annees={c.annees} valeur={valeur} forte={libelle === "Résultat"} />
-              ))}
+                    ["Entrées", (a: number) => formaterEuros(c.totaux[a]!.entreesCentimes)],
+                    ["Sorties", (a: number) => formaterEuros(c.totaux[a]!.sortiesCentimes)],
+                    ["Résultat", (a: number) => montantSigne(c.totaux[a]!.resultatCentimes)],
+                    [
+                      "Écart avec l'année d'avant",
+                      (a: number) => {
+                        const e = c.totaux[a]!.ecartResultatCentimes;
+                        return e === null ? "—" : montantSigne(e);
+                      },
+                    ],
+                  ] as const
+                ).map(([libelle, valeur]) => (
+                  <Ligne key={libelle} libelle={libelle} annees={c.annees} valeur={valeur} forte={libelle === "Résultat"} />
+                ))}
               </tbody>
             </Tableau>
             {trouees.length > 0 ? (
@@ -90,7 +100,7 @@ export default async function PageAnnees({ searchParams }: { searchParams: Promi
                   <li key={a} className="flex items-start gap-2.5">
                     <span aria-hidden="true" className="mt-1.5 size-2.5 flex-none rounded-full bg-orange" />
                     <span>
-                      {a} incomplet : il manque {c.incompletes[a]!.join(", ")}.
+                      {a} {a === courante ? "en cours" : "incomplet"} : il manque {c.incompletes[a]!.join(", ")}.
                     </span>
                   </li>
                 ))}
@@ -120,8 +130,9 @@ export default async function PageAnnees({ searchParams }: { searchParams: Promi
                           {sens === "entree" ? "Entrées" : "Sorties"}
                         </th>
                       </tr>
-                      {lignes.map((l) => (
-                        <Ligne key={l.nom} libelle={l.nom} annees={c.annees} valeur={(a) => formaterEuros(l.parAnnee[a] ?? 0)} />
+                      {/* Clé par position : deux lignes peuvent porter le même nom (catégorie homonyme d'une ligne spéciale). */}
+                      {lignes.map((l, n) => (
+                        <Ligne key={n} libelle={l.nom} annees={c.annees} valeur={(a) => formaterEuros(l.parAnnee[a] ?? 0)} />
                       ))}
                     </tbody>
                   );
@@ -130,16 +141,17 @@ export default async function PageAnnees({ searchParams }: { searchParams: Promi
             )}
           </Carte>
 
-          <Carte titre="Résultat mois par mois" delai={180} className="gap-3">
-            <Tableau testid="tableau-mois" legende="Résultat de chaque mois, par année" annees={c.annees} incompletes={c.incompletes} premiere="Mois">
+          <Carte titre="Mois par mois" delai={180} className="gap-3">
+            <Onglets
+              libelle="Chiffre affiché par mois"
+              actif={mesure.id}
+              defilement={false}
+              onglets={MESURES.map((m) => ({ id: m.id, libelle: m.libelle, href: adresse(vue, m.id) }))}
+            />
+            <Tableau testid="tableau-mois" legende={mesure.titre} annees={c.annees} incompletes={c.incompletes} premiere="Mois">
               <tbody>
                 {c.parMois.map((m) => (
-                  <Ligne
-                    key={m.mois}
-                    libelle={NOMS_MOIS[m.mois - 1]!}
-                    annees={c.annees}
-                    valeur={(a) => signe(m.parAnnee[a]!.resultatCentimes)}
-                  />
+                  <Ligne key={m.mois} libelle={NOMS_MOIS[m.mois - 1]!} annees={c.annees} valeur={(a) => mesure.valeur(m.parAnnee[a]!)} />
                 ))}
               </tbody>
             </Tableau>

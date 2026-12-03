@@ -10,6 +10,7 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Carte } from "@/components/jg/carte";
 import { EtatVide } from "@/components/jg/etat-vide";
+import { montantSigne } from "@/lib/comptes/affichage";
 import type { GroupeAClasser } from "@/lib/comptes/regles";
 import type { PropositionVirement } from "@/lib/comptes/virements";
 import { ZONE_PARIS } from "@/lib/dates";
@@ -50,9 +51,6 @@ export function phraseVirement(p: PropositionVirement): string {
     `entrés sur ${p.compteEntree} le ${e.jour} ${e.mois} ${e.annee} : c'est un virement entre vos comptes ?`
   );
 }
-
-/** Montant signé, avec un vrai signe moins : « + 1 234,00 € », « − 56,00 € ». */
-const signe = (centimes: number) => `${centimes < 0 ? "−" : "+"} ${formaterEuros(Math.abs(centimes))}`;
 
 export function ListeAClasser({
   propositions,
@@ -104,7 +102,7 @@ export function ListeAClasser({
                     </span>
                     <span className="text-[13px] text-muted-foreground">{textePeriode(g.nombre, g.premier, g.dernier)}</span>
                   </span>
-                  <span className="text-[15px] font-extrabold whitespace-nowrap tabular-nums">{signe(g.totalCentimes)}</span>
+                  <span className="text-[15px] font-extrabold whitespace-nowrap tabular-nums">{montantSigne(g.totalCentimes)}</span>
                 </div>
                 <FormulaireGroupe libelle={g.libelleNormalise} sens={g.sens} categories={categories} biens={biens} />
               </li>

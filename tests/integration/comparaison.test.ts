@@ -1,9 +1,10 @@
 // Tests d'intégration de la comparaison année par année (spec Bloc 2 §10, « Année par année ») : années de la première
 // opération à l'année en cours, totaux égaux aux sommes du jeu, écart avec l'année d'avant, années incomplètes
 // (Review Focus 5 : compte non couvert → libellé, écart null pour l'année et la suivante), lignes par catégorie
-// (« À classer », « Non réparti », zéros, tri), mêmes règles de vue que l'écran Comptes (somme des douze mois de
+// (« À classer », « Non réparti », zéros, tri, catégorie homonyme d'une ligne spéciale), couverture des mois écoulés de
+// l'année en cours, mêmes règles de vue que l'écran Comptes (somme des douze mois de
 // `chiffresDuMois` = chiffres de l'année), base vide.
-// Jeu fabriqué de 2019 à l'année en cours : 2 comptes « Banque Exemple », libellés inventés, biens du référentiel.
+// Jeu fabriqué de 2019 à 2026, « maintenant » fixé au 15 juin 2026 : 2 comptes « Banque Exemple », libellés inventés, biens du référentiel.
 import { randomUUID } from "node:crypto";
 import { TZDate } from "@date-fns/tz";
 import { eq } from "drizzle-orm";
@@ -18,7 +19,10 @@ import type { NATURES } from "@/lib/db/schema/comptes";
 
 type TypeVue = "foyer" | "maison" | "locatif";
 const VUES: Record<TypeVue, Vue> = { foyer: { type: "foyer" }, maison: { type: "maison" }, locatif: { type: "locatif" } };
-const COURANTE = new TZDate(new Date(), ZONE_PARIS).getFullYear();
+// « Maintenant » fixé (paramètre de `comparaisonAnnuelle`) : les tests ne dépendent pas de la date du jour. Toutes les
+// périodes vérifiées sont passées, si bien que le `now()` SQL de la couverture ne change rien.
+const COURANTE = 2026;
+const MAINTENANT = instantDuJour("2026-06-15");
 const ANNEES = Array.from({ length: COURANTE - 2019 + 1 }, (_, i) => 2019 + i);
 
 /** Opération du jeu, avec les vues où elle doit compter (vide : nulle part). */
@@ -119,14 +123,14 @@ beforeEach(async () => {
   cats.loisirs = await creerCategorie("T12 Loisirs", "confort");
   cats.transfert = (await db.select().from(categorie).where(eq(categorie.nom, "Transfert interne")))[0]!.id;
 
-  // Compte A : classeur de mars 2019 à décembre 2023, puis relevés 2024-2025 → toutes les années passées complètes.
-  // Compte B : suivi depuis 2024, relevés de 2025 seulement → 2024 incomplète pour lui.
+  // Compte A : classeur de mars 2019 à décembre 2023, puis relevés 2024-2026 → toutes les années passées complètes.
+  // Compte B : suivi depuis 2024, relevés de 2025-2026 seulement → 2024 incomplète pour lui.
   comptes.A = await creerCompte("Compte A", "2019-03-01");
   comptes.B = await creerCompte("Compte B", "2024-01-01");
   const classeur = await creerImport("classeur", null, "2019-03-01", "2023-12-31");
   const imports = {
-    A: await creerImport("ofx", comptes.A, "2024-01-01", "2025-12-31"),
-    B: await creerImport("ofx", comptes.B, "2025-01-01", "2025-12-31"),
+    A: await creerImport("ofx", comptes.A, "2024-01-01", "2026-12-31"),
+    B: await creerImport("ofx", comptes.B, "2025-01-01", "2026-12-31"),
   };
 
   for (const o of JEU) {
@@ -152,14 +156,14 @@ beforeEach(async () => {
 describe("comparaison annuelle", () => {
   test("années de 2019 à l'année en cours, les mêmes dans chaque vue", async () => {
     for (const vue of Object.values(VUES)) {
-      expect((await comparaisonAnnuelle(vue)).annees).toEqual(ANNEES);
+      expect((await comparaisonAnnuelle(vue, MAINTENANT)).annees).toEqual(ANNEES);
     }
     expect(ANNEES).toHaveLength(COURANTE - 2018);
   });
 
   test("totaux de chaque année égaux aux sommes du jeu, dans chaque vue", async () => {
     for (const [nom, vue] of Object.entries(VUES) as [TypeVue, Vue][]) {
-      const c = await comparaisonAnnuelle(vue);
+      const c = await comparaisonAnnuelle(vue, MAINTENANT);
       for (const a of ANNEES) {
         expect(c.totaux[a], `${nom} ${a}`).toMatchObject(attendu(nom, a));
       }
@@ -167,7 +171,7 @@ describe("comparaison annuelle", () => {
   });
 
   test("Review Focus 5 : année non couverte → incomplète avec le libellé ; écart null pour elle et la suivante", async () => {
-    const c = await comparaisonAnnuelle(VUES.foyer);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
     expect(c.incompletes).toEqual({ 2024: ["Compte B"], [COURANTE]: [] });
     const r = (a: number) => attendu("foyer", a).resultatCentimes;
     expect(c.totaux[2019]!.ecartResultatCentimes).toBeNull();
@@ -180,7 +184,7 @@ describe("comparaison annuelle", () => {
 
   test("une fois 2024 couverte, plus rien d'incomplet hors l'année en cours ; 2024 et 2025 comparées", async () => {
     await creerImport("ofx", comptes.B, "2024-01-01", "2024-12-31");
-    const c = await comparaisonAnnuelle(VUES.foyer);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
     expect(c.incompletes).toEqual({ [COURANTE]: [] });
     const r = (a: number) => attendu("foyer", a).resultatCentimes;
     expect(c.totaux[2024]!.ecartResultatCentimes).toBe(r(2024) - r(2023));
@@ -189,7 +193,7 @@ describe("comparaison annuelle", () => {
 
   test("mêmes règles que l'écran Comptes : somme des douze mois de `chiffresDuMois` = chiffres de l'année", async () => {
     for (const [nom, vue] of Object.entries(VUES) as [TypeVue, Vue][]) {
-      const c = await comparaisonAnnuelle(vue);
+      const c = await comparaisonAnnuelle(vue, MAINTENANT);
       for (const annee of [2022, 2024]) {
         let entrees = 0;
         let sorties = 0;
@@ -215,7 +219,7 @@ describe("comparaison annuelle", () => {
   });
 
   test("par mois : douze lignes, bornes en heure de Paris", async () => {
-    const c = await comparaisonAnnuelle(VUES.foyer);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
     expect(c.parMois.map((m) => m.mois)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     // La course du 1er janvier 2022 00:30 (Paris) tombe en janvier 2022, pas en décembre 2021.
     expect(c.parMois[0]!.parAnnee[2022]).toEqual({ entreesCentimes: 0, sortiesCentimes: 1_000, resultatCentimes: -1_000 });
@@ -225,7 +229,7 @@ describe("comparaison annuelle", () => {
   });
 
   test("par catégorie : « À classer », « Non réparti » (foyer), zéros pour les années manquantes, pas de transfert", async () => {
-    const c = await comparaisonAnnuelle(VUES.foyer);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
     expect(ligne(c, "T12 Salaire", "entree")!.parAnnee).toMatchObject({ 2019: 200_000, 2025: 260_000, [COURANTE]: 1_000 });
     expect(ligne(c, "Non réparti", "sortie")!.parAnnee).toMatchObject({ 2021: 0, 2022: 10_000, 2023: 0 });
     expect(ligne(c, "À classer", "sortie")!.parAnnee).toMatchObject({ 2023: 0, 2024: 2_000, 2025: 0 });
@@ -234,15 +238,15 @@ describe("comparaison annuelle", () => {
     expect(c.parCategorie.map((l) => l.nom)).not.toContain("Transfert interne");
     expect(c.parCategorie.map((l) => l.nom)).not.toContain("T12 Taxe foncière");
 
-    const maison = await comparaisonAnnuelle(VUES.maison);
+    const maison = await comparaisonAnnuelle(VUES.maison, MAINTENANT);
     expect(maison.parCategorie.map((l) => l.nom)).not.toContain("Non réparti");
     expect(maison.parCategorie.map((l) => l.nom)).not.toContain("À classer");
-    const locatif = await comparaisonAnnuelle(VUES.locatif);
+    const locatif = await comparaisonAnnuelle(VUES.locatif, MAINTENANT);
     expect(locatif.parCategorie.map((l) => `${l.sens}|${l.nom}`)).toEqual(["entree|T12 Loyer perçu"]);
   });
 
   test("tri : entrées puis sorties, chacune par le montant de la dernière année complète, décroissant", async () => {
-    const c = await comparaisonAnnuelle(VUES.foyer);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
     const entrees = c.parCategorie.filter((l) => l.sens === "entree").map((l) => l.nom);
     const sorties = c.parCategorie.filter((l) => l.sens === "sortie").map((l) => l.nom);
     expect(c.parCategorie.map((l) => l.sens)).toEqual([...entrees.map(() => "entree"), ...sorties.map(() => "sortie")]);
@@ -254,16 +258,51 @@ describe("comparaison annuelle", () => {
   });
 
   test("filtre par bien : seulement ce bien locatif", async () => {
-    const chessy = await comparaisonAnnuelle({ type: "locatif", bienId: biens.Chessy });
+    const chessy = await comparaisonAnnuelle({ type: "locatif", bienId: biens.Chessy }, MAINTENANT);
     expect(chessy.totaux[2020]).toMatchObject({ entreesCentimes: 30_000, sortiesCentimes: 0 });
-    const magny = await comparaisonAnnuelle({ type: "locatif", bienId: biens.Magny });
+    const magny = await comparaisonAnnuelle({ type: "locatif", bienId: biens.Magny }, MAINTENANT);
     expect(magny.totaux[2020]).toMatchObject({ entreesCentimes: 0, sortiesCentimes: 0 });
     expect(magny.parCategorie).toEqual([]);
   });
 
+  test("année en cours : comptes non couverts sur ses mois écoulés (pas le mois en cours) ; rien en janvier", async () => {
+    // Compte C : suivi depuis le 1er janvier, relevé seulement à partir du 1er avril.
+    const compteC = await creerCompte("Compte C", `${COURANTE}-01-01`);
+    await creerImport("ofx", compteC, `${COURANTE}-04-01`, `${COURANTE}-12-31`);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
+    expect(c.incompletes).toEqual({ 2024: ["Compte B"], [COURANTE]: ["Compte C"] });
+    expect(c.totaux[COURANTE]!.ecartResultatCentimes).toBeNull();
+    // En avril, janvier à mars sont écoulés : signalé. En janvier, aucun mois écoulé : rien.
+    expect((await comparaisonAnnuelle(VUES.foyer, instantDuJour(`${COURANTE}-04-10`))).incompletes[COURANTE]).toEqual(["Compte C"]);
+    expect((await comparaisonAnnuelle(VUES.foyer, instantDuJour(`${COURANTE}-01-20`))).incompletes[COURANTE]).toEqual([]);
+    // Une fois janvier à mars couverts aussi : plus rien ne manque.
+    await creerImport("ofx", compteC, `${COURANTE}-01-01`, `${COURANTE}-03-31`);
+    expect((await comparaisonAnnuelle(VUES.foyer, MAINTENANT)).incompletes[COURANTE]).toEqual([]);
+  });
+
+  test("une catégorie nommée « À classer » reste une ligne à part de la ligne « À classer »", async () => {
+    cats.homonyme = await creerCategorie("À classer", "vie_courante");
+    await db.insert(operation).values({
+      compteId: comptes.A,
+      dateOperation: instantDuJour("2025-09-01"),
+      precisionDate: "jour",
+      montantCentimes: -3_000,
+      libelleOrigine: "Opération inventée",
+      libelleNormalise: "OPERATION INVENTEE",
+      categorieId: cats.homonyme,
+      etat: "sur",
+      source: "fichier",
+      importId: (await db.select().from(importFichier).where(eq(importFichier.compteId, comptes.A)))[0]!.id,
+      empreinte: randomUUID(),
+    });
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
+    const homonymes = c.parCategorie.filter((l) => l.nom === "À classer" && l.sens === "sortie");
+    expect(homonymes.map((l) => [l.parAnnee[2024], l.parAnnee[2025]]).sort()).toEqual([[0, 3_000], [2_000, 0]].sort());
+  });
+
   test("aucune opération : l'année en cours seule, tout à zéro", async () => {
     await db.delete(operation);
-    const c = await comparaisonAnnuelle(VUES.foyer);
+    const c = await comparaisonAnnuelle(VUES.foyer, MAINTENANT);
     expect(c.annees).toEqual([COURANTE]);
     expect(c.parCategorie).toEqual([]);
     expect(c.incompletes).toEqual({ [COURANTE]: [] });

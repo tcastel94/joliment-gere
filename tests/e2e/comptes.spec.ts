@@ -16,7 +16,8 @@ import {
   COMPTE_ANNEE_ANCIENNE,
   compteDuProjet,
   marqueAClasser,
-  MOIS_COMPTES,   moisAClasser,
+  MOIS_COMPTES,
+  moisAClasser,
   moisReclassement,
   seConnecter,
   virementsAClasser,
@@ -227,7 +228,7 @@ test("mois en cours : chiffres provisoires, sans bandeau « Mois incomplet »", 
   );
 });
 
-// Écran « Année par année » : seule l'année ANNEE_ANCIENNE (preparation-globale.ts) est vérifiée en montants ; les autres
+// Écran « Année par année » (dont le sélecteur résultat / entrées / sorties du tableau mois par mois) : seule l'année ANNEE_ANCIENNE (preparation-globale.ts) est vérifiée en montants ; les autres
 // années reçoivent des opérations d'autres tests, seules leurs colonnes sont vérifiées.
 test.describe("écran « Année par année »", () => {
   const anneeCourante = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", year: "numeric" }).format(new Date()));
@@ -254,6 +255,11 @@ test.describe("écran « Année par année »", () => {
     await expect(totaux.locator(`th[data-annee="${ANNEE_ANCIENNE}"]`)).toContainText("incomplet");
     const mention = page.getByTestId("annees-incompletes").getByRole("listitem").filter({ hasText: `${ANNEE_ANCIENNE} incomplet : il manque` });
     await expect(mention).toContainText(COMPTE_ANNEE_ANCIENNE);
+    // Année en cours : le « Livret Exemple » (jamais de relevé) manque sur les mois écoulés (aucun en janvier).
+    if (new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", month: "numeric" }).format(new Date()) !== "1") {
+      const enCours = page.getByTestId("annees-incompletes").getByRole("listitem").filter({ hasText: `${anneeCourante} en cours : il manque` });
+      await expect(enCours).toContainText("Livret Exemple");
+    }
     // Une année incomplète n'est pas comparée (ni la suivante).
     await expect(cellule(page, "tableau-totaux", "Écart avec l'année d'avant", ANNEE_ANCIENNE)).toHaveText("—");
     await expect(cellule(page, "tableau-totaux", "Écart avec l'année d'avant", ANNEE_ANCIENNE + 1)).toHaveText("—");
@@ -264,11 +270,23 @@ test.describe("écran « Année par année »", () => {
     await expect(cellule(page, "tableau-categories", "Salaires", ANNEE_ANCIENNE)).toHaveText(euros(180000));
     await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(`+ ${euros(180000)}`);
 
+    // Le sélecteur du tableau mois par mois : résultat (défaut), entrées, sorties.
+    await expect(cellule(page, "tableau-mois", "Mai", ANNEE_ANCIENNE)).toHaveText(`− ${euros(25000)}`);
+    await page.getByRole("tab", { name: "Sorties", exact: true }).click();
+    await expect(page).toHaveURL(/\/comptes\/annees\?mesure=sorties$/);
+    await expect(page.getByRole("tab", { name: "Sorties", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(cellule(page, "tableau-mois", "Mai", ANNEE_ANCIENNE)).toHaveText(euros(25000));
+    await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(euros(0));
+    await page.getByRole("tab", { name: "Entrées", exact: true }).click();
+    await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(euros(180000));
+    await page.getByRole("tab", { name: "Résultat", exact: true }).click();
+    await expect(page).toHaveURL(/\/comptes\/annees$/);
+
     await page.getByRole("tab", { name: "Le locatif" }).click();
     await expect(page).toHaveURL(/\/comptes\/annees\?vue=locatif$/);
     await expect(cellule(page, "tableau-totaux", "Entrées", ANNEE_ANCIENNE)).toHaveText(euros(60000));
     await expect(cellule(page, "tableau-categories", "Loyers", ANNEE_ANCIENNE)).toHaveText(euros(60000));
-    await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(`+ ${euros(0)}`);
+    await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(euros(0));
     await expect(page.getByRole("link", { name: "Retour aux comptes" })).toHaveAttribute("href", "/comptes?vue=locatif");
 
     await page.getByRole("tab", { name: "La maison" }).click();
@@ -277,8 +295,9 @@ test.describe("écran « Année par année »", () => {
   });
 
   test("vue inconnue : tout le foyer ; les tableaux défilent sans élargir la page", async ({ page }) => {
-    await page.goto("/comptes/annees?vue=nimporte");
+    await page.goto("/comptes/annees?vue=nimporte&mesure=nimporte");
     await expect(page.getByRole("tab", { name: "Tout le foyer" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Résultat", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(cellule(page, "tableau-totaux", "Entrées", ANNEE_ANCIENNE)).toHaveText(euros(240000));
     const debordement = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(debordement).toBeLessThanOrEqual(0);
