@@ -32,6 +32,8 @@ export default async function preparationGlobale(): Promise<void> {
     await fabriquerMailQuestions(d);
     await fabriquerDocumentsConsultation(d);
     await fabriquerMailsATrier(d);
+    await fabriquerMailsEnErreur(d);
+    await fabriquerMailsAVerifierPermanents(d);
   } finally {
     await pool.end();
   }
@@ -65,7 +67,7 @@ async function fabriquerDocumentsConsultation(d: ReturnType<typeof drizzle>): Pr
   await d.execute(sql`
     insert into mail (id, gm_msgid, uid, fil_id, expediteur, destinataires, objet, date_mail, texte, statut)
     values (${ID_MAIL_CONSULTATION}, 'e2e-consultation-1', 2, 'e2e-fil-2', 'Fournisseur <facture@exemple.test>', '{foyer@exemple.test}',
-      'Votre facture', '2026-10-01T09:00:00Z', E'Bonjour,\nVoici la facture <b>urgente</b> <script>alert(1)</script>', 'foyer')`);
+      'Votre facture', '2026-10-01T09:00:00Z', E'Bonjour,\nVoici la facture <b>urgente</b> <script>alert(1)</script>\nLien : https://exemple.test/factures/telechargement/FACTURECLIENTFOYERREFERENCEFOURNISSEURSANSESPACENIRETOURALALIGNE', 'foyer')`);
   await d.execute(sql`
     insert into piece_jointe (mail_id, nom, type_mime, taille, sha256, statut, televersement_id)
     values (${ID_MAIL_CONSULTATION}, 'Facture de test.pdf', 'application/pdf', 10, 'e2e-sha-1', 'envoyee', ${t.rows[0]!.id})`);
@@ -98,5 +100,27 @@ async function fabriquerMailsATrier(d: ReturnType<typeof drizzle>): Promise<void
     await d.execute(sql`
       insert into mail (id, gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, statut_par)
       values (${idMailAEcarter(projet)}, ${`e2e-foyer-${projet}`}, 12, ${`e2e-fil-f-${projet}`}, 'Magazine <lettre-${sql.raw(projet)}@exemple.test>', ${`Lettre d'information ${projet}`}, '2026-10-07T10:00:00Z', 'Texte', 'foyer', 'ia')`);
+  }
+}
+
+// Deux mails en erreur pour les totaux de « À regarder » (documents.spec.ts) : un tri en échec (statut « erreur ») et un
+// mail gardé dont l'indexation a échoué (« erreur_index »). Total attendu : « 2 mails en erreur ». Ni l'un ni l'autre
+// n'est consultable par l'assistant (non indexés).
+async function fabriquerMailsEnErreur(d: ReturnType<typeof drizzle>): Promise<void> {
+  await d.execute(sql`
+    insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, erreur)
+    values ('e2e-erreur-tri', 20, 'e2e-fil-err-1', 'Inconnu <inconnu@exemple.test>', 'Mail illisible', '2026-10-08T10:00:00Z', 'Texte', 'erreur', 'Le tri automatique a échoué.')`);
+  await d.execute(sql`
+    insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut, erreur_index, essais_index)
+    values ('e2e-erreur-index', 21, 'e2e-fil-err-2', 'Banque <banque@exemple.test>', 'Relevé illisible', '2026-10-09T10:00:00Z', 'Texte', 'foyer', 'Lecture impossible.', 3)`);
+}
+
+// Deux mails « à vérifier » qu'aucun test ne trie : le compteur « À vérifier » de l'accueil vaut donc toujours au moins
+// 2 (test du mouvement réduit : une valeur > 1 montrerait un défilement en cours ; carte « Trier maintenant » présente).
+async function fabriquerMailsAVerifierPermanents(d: ReturnType<typeof drizzle>): Promise<void> {
+  for (const i of [1, 2]) {
+    await d.execute(sql`
+      insert into mail (gm_msgid, uid, fil_id, expediteur, objet, date_mail, texte, statut)
+      values (${`e2e-verifier-permanent-${i}`}, ${30 + i}, ${`e2e-fil-vp-${i}`}, ${`Association <asso-${i}@exemple.test>`}, ${`Assemblée générale ${i}`}, '2026-10-10T10:00:00Z', 'Texte', 'a_verifier')`);
   }
 }

@@ -1,0 +1,1 @@
+CREATE INDEX "mail_statut_cree" ON "mail" USING btree ("statut","cree_at" DESC NULLS LAST);

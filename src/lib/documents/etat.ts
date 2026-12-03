@@ -1,13 +1,13 @@
 // État de la collecte et décisions humaines sur les mails : compteurs « zéro perte » de l'écran Documents, listes
 // paginées (À vérifier, Écartés, erreurs, téléversements en échec, pièces jointes non prises en charge) et décision
-// Garder / Écarter / Repêcher.
+// Garder / Écarter / Repêcher ; résumé des documents (tuiles de l'onglet Progression).
 //
 // Invariant des compteurs de mails (vérifié par tests/integration/etat-documents.test.ts) :
 //   recus = aClasser + foyer + ecartes + aVerifier + erreurs
 // où `erreurs` ne compte QUE les mails au statut « erreur ». Les mails « foyer » dont l'indexation a échoué
 // (`erreur_index`) restent dans `foyer` et sont comptés à part dans `erreursIndex` : rien n'est compté deux fois dans
 // l'invariant et rien ne disparaît. `boite` (messages présents dans la boîte) est null avant la première relève.
-import { and, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { curseurImap, document, fichierDrive, mail, pieceJointe, regleTri, televersement } from "@/lib/db/schema";
 import { journaliser } from "@/lib/audit";
@@ -72,6 +72,36 @@ export async function compterEtat(): Promise<EtatCollecte> {
     },
     televersements: { enAttente: t("a_envoyer") + t("en_cours"), echecs: t("echec") },
     piecesJointes: { nonPrisesEnCharge: piecesNonPrises?.n ?? 0 },
+  };
+}
+
+export type ResumeDocuments = {
+  /** Documents dans l'archive, versions actuelles seulement (une ancienne version remplacée n'est pas recomptée). */
+  archives: number;
+  /** Documents déposés depuis l'appli (versions actuelles). */
+  deposes: number;
+  /** Arrivée du dernier dépôt, ou null. */
+  dernierDepot: Date | null;
+  /** null : aucune boîte relevée ; false : l'historique de la boîte est encore en cours de relève (même règle que l'accueil). */
+  releveTerminee: boolean | null;
+};
+
+/** Résumé des documents et de la relève pour l'onglet Progression (requêtes SQL simples, sans appel réseau). */
+export async function resumeDocuments(): Promise<ResumeDocuments> {
+  const [[archives], [depots], [curseur]] = await Promise.all([
+    db.select({ n: count() }).from(document).where(isNull(document.remplacePar)),
+    db
+      .select({ n: count(), dernier: max(document.creeAt) })
+      .from(document)
+      .where(and(eq(document.origine, "depot"), isNull(document.remplacePar))),
+    db.select({ uidBas: max(curseurImap.uidBas) }).from(curseurImap),
+  ]);
+  const uidBas = curseur?.uidBas ?? null;
+  return {
+    archives: archives?.n ?? 0,
+    deposes: depots?.n ?? 0,
+    dernierDepot: depots?.dernier ?? null,
+    releveTerminee: uidBas === null ? null : uidBas <= 1,
   };
 }
 

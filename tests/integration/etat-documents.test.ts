@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, expect, test } from "vitest";
 import { db } from "@/lib/db";
 import { curseurImap, document, fichierDrive, journalAudit, mail, pieceJointe, regleTri, televersement } from "@/lib/db/schema";
-import { compterEtat, deciderMail, listerErreurs, listerMails } from "@/lib/documents/etat";
+import { compterEtat, deciderMail, listerErreurs, listerMails, resumeDocuments } from "@/lib/documents/etat";
 
 let n = 0;
 async function creerMail(o: { statut?: "a_classer" | "foyer" | "ecarte" | "a_verifier" | "erreur"; expediteur?: string; indexe?: boolean; erreurIndex?: string; erreur?: string; pieces?: number } = {}) {
@@ -139,4 +139,20 @@ test("pièces jointes non prises en charge comptées et listées ; téléverseme
     ]),
   );
   expect(l.televersementsEchec).toHaveLength(2);
+});
+
+test("resumeDocuments : documents archivés (versions actuelles), dépôts, dernier dépôt et état de la relève", async () => {
+  expect(await resumeDocuments()).toEqual({ archives: 0, deposes: 0, dernierDepot: null, releveTerminee: null });
+  const ancien = new Date("2026-10-01T10:00:00Z");
+  const recent = new Date("2026-11-20T10:00:00Z");
+  const [nouvelle] = await db.insert(document).values({ paperlessId: 1, titre: "v2", typeMime: "application/pdf", origine: "depot", creeAt: recent }).returning();
+  await db.insert(document).values([
+    { paperlessId: 2, titre: "v1", typeMime: "application/pdf", origine: "depot", creeAt: ancien, remplacePar: nouvelle!.id },
+    { paperlessId: 3, titre: "pj", typeMime: "application/pdf", origine: "piece_jointe" },
+    { paperlessId: 4, titre: "drive", typeMime: "image/png", origine: "drive" },
+  ]);
+  await db.insert(curseurImap).values({ boite: "b", uidValidity: 1, uidHaut: 50, uidBas: 20, totalBoite: 100 });
+  expect(await resumeDocuments()).toEqual({ archives: 3, deposes: 1, dernierDepot: recent, releveTerminee: false });
+  await db.update(curseurImap).set({ uidBas: 1 });
+  expect((await resumeDocuments()).releveTerminee).toBe(true);
 });

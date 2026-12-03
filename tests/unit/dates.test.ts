@@ -1,6 +1,14 @@
-// Tests unitaires des dates : début de mois et affichage en heure de Paris (hiver, été, bascule d'octobre).
+// Tests unitaires des dates : début de mois et affichage en heure de Paris (hiver, été, bascule d'octobre), formats
+// courts et longs en français.
 import { expect, test } from "vitest";
-import { debutMoisParis, formaterDateHeureParis, formaterDateParis } from "@/lib/dates";
+import {
+  debutMoisParis,
+  formaterDateCourteParis,
+  formaterDateHeureLongueParis,
+  formaterDateHeureParis,
+  formaterDateLongueParis,
+  formaterDateParis,
+} from "@/lib/dates";
 
 test("début de mois en heure d'hiver", () =>
   expect(debutMoisParis(new Date("2027-03-15T12:00:00Z")).toISOString()).toBe("2027-02-28T23:00:00.000Z"));
@@ -15,3 +23,8 @@ test("nuit du changement d'heure d'octobre", () =>
   expect(formaterDateHeureParis(new Date("2026-10-25T01:30:00Z"))).toBe("25/10/2026 02:30"));
 test("date seule en heure de Paris (minuit passé côté Paris)", () =>
   expect(formaterDateParis(new Date("2026-12-31T23:30:00Z"))).toBe("01/01/2027"));
+test("date courte en français, jour de Paris", () =>
+  expect(formaterDateCourteParis(new Date("2026-10-04T22:30:00Z"))).toBe("5 oct. 2026"));
+test("date longue en français", () => expect(formaterDateLongueParis(new Date("2026-10-12T07:14:00Z"))).toBe("12 octobre 2026"));
+test("date et heure longues en français (heure d'été)", () =>
+  expect(formaterDateHeureLongueParis(new Date("2026-10-12T07:14:00Z"))).toBe("12 octobre 2026, 09:14"));
