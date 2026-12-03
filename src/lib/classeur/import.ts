@@ -18,9 +18,10 @@ import { journaliser } from "@/lib/audit";
 import { ErreurClasseur, lireGrandLivre, type LigneClasseur } from "@/lib/classeur/lecture";
 import type { Correspondance, EntreeCompte, Nature } from "@/lib/classeur/correspondance";
 import { empreinteOperation } from "@/lib/comptes/empreinte";
-import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
+import { instantDuJour, jourDeParis, normaliserLibelle } from "@/lib/comptes/libelle";
+import { appliquerRegles } from "@/lib/comptes/regles";
 import { db } from "@/lib/db";
-import { bien, categorie, compteBancaire, importFichier, operation } from "@/lib/db/schema";
+import { BASCULE, bien, categorie, compteBancaire, importFichier, operation } from "@/lib/db/schema";
 
 export type CompteRenduClasseur = {
   /** Par année du classeur ; l'année 0 regroupe les lignes dont l'année est illisible. */
@@ -39,10 +40,18 @@ export type CompteRenduClasseur = {
   >;
   /** Décisions encore à prendre dans la correspondance (comptes, écritures de catégories, lignes de statut divers). */
   aDecider: number;
+  /** Seulement après un import réel : ce que l'écriture en base a fait. */
+  application?: BilanApplication;
 };
 
-/** Premier mois couvert par les fichiers bancaires : une ligne du classeur à partir de ce mois est écartée. */
-const PREMIER_MOIS_APRES_BASCULE = 2024_01;
+/**
+ * Bilan d'un import réel. `conservees` : opérations du classeur corrigées à la main dont la ligne d'origine n'est plus
+ * produite (ligne retirée ou modifiée) ; elles sont gardées et comptent en plus des lignes du classeur.
+ */
+export type BilanApplication = { nouvelles: number; misesAJour: number; supprimees: number; conservees: number };
+
+/** Premier jour couvert par les fichiers bancaires ("2024-01-01") : une ligne du classeur à partir de ce mois est écartée. */
+const JOUR_BASCULE = jourDeParis(BASCULE);
 
 /** Nombre d'opérations par requête d'insertion ou de suppression. */
 const TAILLE_LOT = 500;
@@ -104,16 +113,18 @@ function planifier(lecture: Awaited<ReturnType<typeof lireGrandLivre>>, c: Corre
       ecarter(l.annee, "compte_exclu");
       continue;
     }
-    // Écritures de catégorie : une décision n'est utile que pour un compte qui n'est pas exclu.
+    const jour = `${l.annee}-${deuxChiffres(l.mois)}-01`;
+    if (jour >= JOUR_BASCULE) {
+      ecarter(l.annee, "apres_bascule");
+      continue;
+    }
+    // Écritures de catégorie : une décision n'est demandée que pour une ligne qui sera importée (compte non exclu,
+    // avant la bascule).
     const ecriture = l.categorie === "" ? undefined : c.categories[l.categorie];
     if (l.categorie !== "" && ecriture?.decision !== "valide") aDecider.add(`categorie:${l.categorie}`);
     if (!entree || entree.decision !== "compte") {
       aDecider.add(`compte:${l.compte}`);
       ecarter(l.annee, "compte_a_decider");
-      continue;
-    }
-    if (l.annee * 100 + l.mois >= PREMIER_MOIS_APRES_BASCULE) {
-      ecarter(l.annee, "apres_bascule");
       continue;
     }
     const categorieChoisie =
@@ -127,7 +138,7 @@ function planifier(lecture: Awaited<ReturnType<typeof lireGrandLivre>>, c: Corre
     else stats.sortiesCentimes += montant;
     aImporter.push({
       ligne: { ...l, montantCentimes: montant },
-      jour: `${l.annee}-${deuxChiffres(l.mois)}-01`,
+      jour,
       compte: { banque: entree.banque!, libelle: entree.libelle!, titulaire: entree.titulaire!, type: entree.type!, closLe: entree.closLe },
       categorie: categorieChoisie,
     });
@@ -226,7 +237,7 @@ async function resoudreReferentiels(tx: Tx, plan: LignePlanifiee[]): Promise<{ b
   return { biens, categories };
 }
 
-type Bilan = { importId: string; nouvelles: number; dejaConnues: number; supprimees: number; misesAJour: number };
+type Bilan = BilanApplication & { importId: string; dejaConnues: number };
 
 /** Écrit tout l'import dans une transaction. */
 async function ecrire(tx: Tx, plan: Plan, sha256: string): Promise<Bilan> {
@@ -298,16 +309,20 @@ async function ecrire(tx: Tx, plan: Plan, sha256: string): Promise<Bilan> {
 
   // Lignes disparues du classeur : supprimées, sauf corrigées à la main.
   const aSupprimer = existantes.filter((e) => !produites.has(e.empreinte) && !e.manuelle).map((e) => e.id);
+  const conservees = existantes.filter((e) => !produites.has(e.empreinte) && e.manuelle).length;
   for (let i = 0; i < aSupprimer.length; i += TAILLE_LOT) {
     await tx.delete(operation).where(inArray(operation.id, aSupprimer.slice(i, i + TAILLE_LOT)));
   }
 
   // Lignes déjà importées et non corrigées à la main : catégorie, bien et état suivent la correspondance actuelle,
-  // regroupées par destination (une requête par destination différente).
+  // regroupées par destination (une requête par destination différente). Jamais de retour en arrière : une ligne
+  // sans catégorie dans la correspondance ne remet pas « à classer » une opération classée depuis dans l'appli
+  // (classement par groupe, règle) ; elle est alors laissée telle quelle.
   const parDestination = new Map<string, { set: Pick<typeof operation.$inferInsert, "categorieId" | "bienId" | "etat">; ids: string[] }>();
   for (const e of existantes) {
     const p = produites.get(e.empreinte);
     if (!p || e.manuelle) continue;
+    if (p.etat === "a_classer" && e.etat === "sur") continue;
     if (e.categorieId === p.categorieId && e.bienId === p.bienId && e.etat === p.etat) continue;
     const cle = `${p.categorieId}|${p.bienId}|${p.etat}`;
     const groupe = parDestination.get(cle) ?? { set: { categorieId: p.categorieId, bienId: p.bienId, etat: p.etat }, ids: [] };
@@ -337,7 +352,7 @@ async function ecrire(tx: Tx, plan: Plan, sha256: string): Promise<Bilan> {
   await tx.update(operation).set({ importId }).where(and(eq(operation.source, "classeur"), sql`${operation.importId} <> ${importId}`));
   const dejaConnues = lignes.length - inserees;
   await tx.update(importFichier).set({ importees: inserees, dejaConnues }).where(eq(importFichier.id, importId));
-  return { importId, nouvelles: inserees, dejaConnues, supprimees: aSupprimer.length, misesAJour };
+  return { importId, nouvelles: inserees, dejaConnues, supprimees: aSupprimer.length, misesAJour, conservees };
 }
 
 /**
@@ -359,6 +374,13 @@ export async function importerClasseur(octets: Buffer, correspondance: Correspon
 
   const sha256 = createHash("sha256").update(octets).digest("hex");
   const bilan = await db.transaction((tx) => ecrire(tx, plan, sha256));
+  // Les opérations du classeur restées à classer passent par les règles de classement (hors de la transaction
+  // d'import : `appliquerRegles` ouvre la sienne et ne touche que des opérations encore « a_classer »).
+  const aClasser = await db
+    .select({ id: operation.id })
+    .from(operation)
+    .where(and(eq(operation.source, "classeur"), eq(operation.etat, "a_classer")));
+  const classeesParRegles = await appliquerRegles(aClasser.map((o) => o.id));
   const totaux = Object.values(plan.compteRendu.parAnnee);
   await journaliser({
     utilisateurId: null,
@@ -371,9 +393,12 @@ export async function importerClasseur(octets: Buffer, correspondance: Correspon
       dejaConnues: bilan.dejaConnues,
       misesAJour: bilan.misesAJour,
       supprimees: bilan.supprimees,
+      conservees: bilan.conservees,
+      classeesParRegles,
       ecartees: plan.ecartees,
       aClasser: totaux.reduce((s, a) => s + a.aClasser, 0),
     },
   });
-  return plan.compteRendu;
+  const { nouvelles, misesAJour, supprimees, conservees } = bilan;
+  return { ...plan.compteRendu, application: { nouvelles, misesAJour, supprimees, conservees } };
 }

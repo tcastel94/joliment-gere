@@ -8,7 +8,7 @@
 // L'affichage se limite aux compteurs et aux totaux par année : aucune ligne, aucun libellé, aucun nom de compte,
 // aucun nom de fichier. Codes de sortie : 0 succès, 2 usage ou refus, 1 erreur inattendue (message sans donnée).
 import "dotenv/config";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { estDansLeDepot } from "@/lib/assistant/notation";
@@ -57,6 +57,16 @@ function afficher(r: CompteRenduClasseur, appliquer: boolean): void {
       `${annee === "0" ? "Année illisible" : annee} : ${a.lues} lues, ${a.importees} importées dont ${a.aClasser} à classer` +
         ` ; écartées : ${ecartees || "aucune"} ; entrées ${formaterEuros(a.entreesCentimes)} ; sorties ${formaterEuros(a.sortiesCentimes)}`,
     );
+  }
+  if (r.application) {
+    const { nouvelles, misesAJour, supprimees, conservees } = r.application;
+    console.log(`Opérations : ${nouvelles} nouvelles, ${misesAJour} mises à jour, ${supprimees} supprimées, ${conservees} conservées.`);
+    if (conservees > 0) {
+      console.log(
+        `Attention : ${conservees} opérations corrigées à la main ne correspondent plus à une ligne du classeur : ` +
+          "elles sont conservées et comptent en plus. À vérifier dans l'appli.",
+      );
+    }
   }
   if (!appliquer) {
     console.log(
@@ -116,6 +126,8 @@ async function principal(): Promise<void> {
   const complete = proposerCorrespondance([...lecture.lignes, ...lecture.diverses], existante, biensConnus);
   // Lisible par son seul propriétaire : le fichier contient des noms de comptes réels.
   writeFileSync(cheminCorrespondance, ecrireCorrespondance(complete), { mode: 0o600 });
+  // `mode` ne vaut qu'à la création : un fichier déjà présent est remis en 0600 lui aussi.
+  chmodSync(cheminCorrespondance, 0o600);
   afficher(await importerClasseur(octets, complete, false), false);
 }
 

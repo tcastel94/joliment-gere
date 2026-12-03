@@ -9,8 +9,9 @@ import { proposerCorrespondance, type Correspondance } from "@/lib/classeur/corr
 import { importerClasseur } from "@/lib/classeur/import";
 import { ErreurClasseur, lireGrandLivre } from "@/lib/classeur/lecture";
 import { instantDuJour } from "@/lib/comptes/libelle";
+import { classerGroupe } from "@/lib/comptes/regles";
 import { db } from "@/lib/db";
-import { bien, categorie, compteBancaire, importFichier, journalAudit, operation, regleCategorisation } from "@/lib/db/schema";
+import { bien, categorie, compteBancaire, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
 
 /** Ligne fabriquée ; montant en centimes (null = cellule vide), écrit dans le tableur en euros (flottant). */
 type Ligne = { annee: number; mois: number | string; compte: string; categorie: string; statut: string; centimes: number | null; sous: string };
@@ -47,6 +48,10 @@ function grandLivre(): Ligne[] {
     { annee: 2021, mois: 1, compte: A, categorie: "JM - Chessy Charges", statut: "Passé", centimes: null, sous: "Sans montant" },
     { annee: 2022, mois: 2, compte: A, categorie: "JM - Chessy Charges", statut: "Dans CB", centimes: -1520, sous: "Détail carte" },
     { annee: 2022, mois: 3, compte: A, categorie: "JM - Chessy Charges", statut: "CB", centimes: -700, sous: "Détail carte" },
+    // « Passé » après la bascule : les fichiers bancaires font foi, la ligne est écartée sans décision à prendre.
+    { annee: 2024, mois: 2, compte: A, categorie: "XX - Après bascule", statut: "Passé", centimes: -100, sous: "Après bascule" },
+    // Sans compte : écartée, sans décision à prendre sur sa catégorie.
+    { annee: 2021, mois: 3, compte: "", categorie: "XX - Orpheline", statut: "Passé", centimes: -50, sous: "Sans compte" },
   );
   return l;
 }
@@ -95,7 +100,13 @@ async function correspondancePour(lignes: Ligne[], octets: Buffer): Promise<Corr
 /** Lignes qui doivent être importées, calculées ici sans passer par le code testé. */
 function attendues(lignes: Ligne[]): Ligne[] {
   return lignes.filter(
-    (l) => l.centimes !== null && l.compte !== PRO && l.compte !== "TOTAL" && ["Passé", "passé", "PASsé", "Dans CB"].includes(l.statut),
+    (l) =>
+      l.centimes !== null &&
+      l.compte !== PRO &&
+      l.compte !== "TOTAL" &&
+      l.compte !== "" &&
+      l.annee < 2024 &&
+      ["Passé", "passé", "PASsé", "Dans CB"].includes(l.statut),
   );
 }
 
@@ -149,7 +160,9 @@ describe("import à blanc", () => {
     expect(r.aDecider).toBe(3 + 6 + 2); // 3 comptes, 6 écritures de catégories, 2 lignes de statut divers
     expect(Object.keys(r.parAnnee).map(Number)).toEqual([2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028]);
     expect(r.parAnnee[2019]!.lues).toBe(12 * 4 + 1);
-    expect(r.parAnnee[2024]!.ecartees).toEqual({ previsionnel: 1 });
+    expect(r.parAnnee[2024]!.ecartees).toEqual({ previsionnel: 1, apres_bascule: 1 });
+    expect(r.parAnnee[2021]!.ecartees).toEqual({ compte_a_decider: 12 * 4 + 1 - 6, sans_montant: 1, sans_compte: 1 });
+    expect(r.application).toBeUndefined();
     // Comptes encore à décider : leurs lignes ne sont comptées ni importées ni dans les totaux.
     expect(r.parAnnee[2019]!.importees).toBe(0);
     expect(r.parAnnee[2019]!.ecartees).toEqual({ compte_a_decider: 49 });
@@ -162,8 +175,9 @@ describe("import à blanc", () => {
     const blanc = await importerClasseur(octets, c, false);
     expect(blanc.aDecider).toBe(0);
     expect(await nombreOperations()).toBe(0);
-    const reel = await importerClasseur(octets, c, true);
+    const { application, ...reel } = await importerClasseur(octets, c, true);
     expect(reel).toEqual(blanc);
+    expect(application).toEqual({ nouvelles: attendues(lignes).length, misesAJour: 0, supprimees: 0, conservees: 0 });
   });
 
   test("appliquer avec une décision restante → lève, rien n'est écrit", async () => {
@@ -193,7 +207,9 @@ describe("import complet", () => {
     }
     expect(r.parAnnee[2019]!.ecartees).toEqual({ compte_exclu: 12 });
     expect(r.parAnnee[2020]!.ecartees).toEqual({ compte_exclu: 12, total: 1 });
-    expect(r.parAnnee[2021]!.ecartees).toEqual({ compte_exclu: 12, sans_montant: 1 });
+    expect(r.parAnnee[2021]!.ecartees).toEqual({ compte_exclu: 12, sans_montant: 1, sans_compte: 1 });
+    expect(r.parAnnee[2024]!.ecartees).toEqual({ previsionnel: 1, apres_bascule: 1 });
+    expect(r.parAnnee[2024]!.importees).toBe(0);
     expect(r.parAnnee[2022]!.ecartees).toEqual({ compte_exclu: 12, statut_divers: 1 });
     expect(r.parAnnee[2022]!.aClasser).toBe(2); // juin sans catégorie, « XX - Poubelle » validée sans catégorie
     expect(r.aDecider).toBe(0);
@@ -233,7 +249,7 @@ describe("import complet", () => {
 
     // Le journal est inaltérable (il garde les entrées des tests précédents) : on lit la dernière entrée.
     const audit = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.import_classeur")).orderBy(asc(journalAudit.creeAt));
-    expect(audit.at(-1)!.details).toMatchObject({ importees: attendues(lignes).length, nouvelles: attendues(lignes).length, supprimees: 0 });
+    expect(audit.at(-1)!.details).toMatchObject({ importees: attendues(lignes).length, nouvelles: attendues(lignes).length, supprimees: 0, conservees: 0 });
     expect(JSON.stringify(audit)).not.toMatch(/Exemple|Chessy|Loyer|joint/);
   });
 
@@ -274,12 +290,61 @@ describe("relance après corrections (Review Focus 4)", () => {
     expect(suivantes).toHaveLength(charges.length);
     expect(suivantes.filter((o) => o.id !== corrigee.id).every((o) => o.categorieId === entretien!.id && o.bienId === null)).toBe(true);
 
-    // Une écriture validée « sans catégorie » remet à classer les opérations non corrigées à la main.
+    // Une écriture validée « sans catégorie » ne remet jamais « à classer » une opération déjà classée.
     c.categories["JM - Chessy Charges"] = { decision: "valide", categorie: "", nature: "charge", bien: null };
+    const r = await importerClasseur(octets, c, true);
+    expect(r.application!.misesAJour).toBe(0);
+    const toujours = await db.select().from(operation).where(eq(operation.libelleOrigine, "Charges exemple"));
+    expect(toujours.filter((o) => o.id !== corrigee.id).every((o) => o.etat === "sur" && o.categorieId === entretien!.id)).toBe(true);
+    expect(toujours.find((o) => o.id === corrigee.id)).toMatchObject({ categorieId: autre!.id, etat: "sur" });
+  });
+
+  test("lignes importées à classer puis classées par groupe dans l'appli : la relance ne les remet pas à classer", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
     await importerClasseur(octets, c, true);
-    const aClasser = await db.select().from(operation).where(eq(operation.libelleOrigine, "Charges exemple"));
-    expect(aClasser.filter((o) => o.id !== corrigee.id).every((o) => o.etat === "a_classer" && o.categorieId === null)).toBe(true);
-    expect(aClasser.find((o) => o.id === corrigee.id)).toMatchObject({ categorieId: autre!.id, etat: "sur" });
+    const [u] = await db.insert(utilisateur).values({ email: "classeur@exemple.test", nomAffiche: "Classeur", hashMdp: "x" }).returning();
+    const [cat] = await db.insert(categorie).values({ nom: "Classée dans l'appli", nature: "divers" }).returning();
+    const classees = await classerGroupe({ libelleNormalise: "SANS CATEGORIE", sens: "sortie" }, { categorieId: cat!.id, bienId: null }, u!.id);
+    expect(classees).toBe(5);
+    // La règle posée par le classement est retirée : seule la garde de l'import peut protéger le classement.
+    await db.delete(regleCategorisation);
+
+    const r = await importerClasseur(octets, c, true);
+    expect(r.application).toEqual({ nouvelles: 0, misesAJour: 0, supprimees: 0, conservees: 0 });
+    const apres = await db.select().from(operation).where(eq(operation.libelleOrigine, "Sans catégorie"));
+    expect(apres).toHaveLength(5);
+    expect(apres.every((o) => o.etat === "sur" && o.categorieId === cat!.id)).toBe(true);
+    await db.delete(utilisateur).where(eq(utilisateur.id, u!.id));
+  });
+
+  test("opérations du classeur restées à classer : les règles de classement leur sont appliquées", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const [cat] = await db.insert(categorie).values({ nom: "Par règle", nature: "divers" }).returning();
+    await db.insert(regleCategorisation).values({ motif: "SANS CATEGORIE", categorieId: cat!.id, origine: "classement" });
+    await importerClasseur(octets, await correspondancePour(lignes, octets), true);
+    const ops = await db.select().from(operation).where(eq(operation.libelleOrigine, "Sans catégorie"));
+    expect(ops).toHaveLength(5);
+    expect(ops.every((o) => o.etat === "sur" && o.categorieId === cat!.id)).toBe(true);
+  });
+
+  test("opération corrigée à la main dont le montant change dans le classeur : conservée et signalée", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    await importerClasseur(octets, c, true);
+    const [loyer] = await db.select().from(operation).where(eq(operation.montantCentimes, 65001)).orderBy(asc(operation.dateOperation)).limit(1);
+    await db.update(operation).set({ classeeManuellement: true }).where(eq(operation.id, loyer!.id));
+
+    const modifiees = lignes.map((l) => (l.sous === "Loyer exemple" && l.annee === 2019 && l.mois === 1 ? { ...l, centimes: 65099 } : l));
+    const octets2 = await fabriquer(modifiees);
+    const r = await importerClasseur(octets2, await correspondancePour(modifiees, octets2), true);
+    expect(r.application).toEqual({ nouvelles: 1, misesAJour: 0, supprimees: 0, conservees: 1 });
+    expect(await db.select().from(operation).where(eq(operation.id, loyer!.id))).toHaveLength(1);
+    const audit = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.import_classeur")).orderBy(asc(journalAudit.creeAt));
+    expect(audit.at(-1)!.details).toMatchObject({ nouvelles: 1, supprimees: 0, conservees: 1, misesAJour: 0 });
   });
 
   test("ligne retirée du classeur → opération supprimée, sauf si elle a été corrigée à la main ; opérations « fichier » intactes", async () => {
