@@ -1,6 +1,6 @@
 // Sessions serveur : création (jeton aléatoire, seul son SHA-256 est stocké), validation glissante, révocation.
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { journaliser } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { session, utilisateur } from "@/lib/db/schema";
@@ -98,3 +98,20 @@ export async function revoquerToutesSessions(utilisateurId: string): Promise<voi
   await journaliser({ utilisateurId, action: "deconnexion.partout", details: { sessions: supprimees.length } });
 }
 
+
+/**
+ * Appareils connectés de l'utilisateur (sessions non expirées), le plus récemment actif d'abord.
+ * `sessionCouranteId` est l'identifiant (hash) de la session de la requête : il sert seulement à repérer « cet appareil »
+ * et ne sort jamais de cette fonction (ni jeton, ni hash dans le résultat).
+ */
+export async function listerSessions(
+  utilisateurId: string,
+  sessionCouranteId?: string,
+): Promise<{ appareil: string; derniereActiviteAt: Date; courante: boolean }[]> {
+  const lignes = await db
+    .select({ id: session.id, appareil: session.appareil, derniereActiviteAt: session.derniereActiviteAt })
+    .from(session)
+    .where(and(eq(session.utilisateurId, utilisateurId), gt(session.expireAt, sql`now()`)))
+    .orderBy(desc(session.derniereActiviteAt), desc(session.creeAt));
+  return lignes.map((l) => ({ appareil: l.appareil, derniereActiviteAt: l.derniereActiviteAt, courante: l.id === sessionCouranteId }));
+}

@@ -25,35 +25,54 @@
 :root {
   color-scheme: light;
   --accent: #4a9eff;
-  --accent-foreground: #0a1a2e;
-  --lien: light-dark(#0b57b7, #4a9eff);
-  --background: light-dark(#ffffff, #121316);
-  --foreground: light-dark(#171717, #ededed);
-  --card: light-dark(#ffffff, #1b1d22);
-  --card-foreground: light-dark(#171717, #ededed);
-  --popover: light-dark(#ffffff, #1b1d22);
-  --popover-foreground: light-dark(#171717, #ededed);
+  --accent-foreground: #08182e;
+  --lien: light-dark(#1a63c4, #7cb8ff);
+  --background: light-dark(#f4f6fa, #0e141d);
+  --foreground: light-dark(#142033, #e8eef6);
+  --card: light-dark(#ffffff, #161e2a);
+  --card-foreground: light-dark(#142033, #e8eef6);
+  --popover: light-dark(#ffffff, #161e2a);
+  --popover-foreground: light-dark(#142033, #e8eef6);
   --primary: #4a9eff;
-  --primary-foreground: #0a1a2e;
-  --secondary: light-dark(#f1f2f4, #2a2d34);
-  --secondary-foreground: light-dark(#171717, #ededed);
-  --muted: light-dark(#f1f2f4, #2a2d34);
-  --muted-foreground: light-dark(#5b5f66, #a6abb3);
+  --primary-foreground: #08182e;
+  --secondary: light-dark(#eef3fa, #1e2938);
+  --secondary-foreground: light-dark(#142033, #e8eef6);
+  --muted: light-dark(#eef3fa, #1e2938);
+  --muted-foreground: light-dark(#5b6678, #9aa7b8);
   --destructive: light-dark(#b42318, #ff8a80);
-  --border: light-dark(#d9dce1, #33363d);
-  /* Bord des champs (élément d'interface : au moins 3:1, WCAG 1.4.11). Sombre #7a7f89 : 4,62:1 sur le fond #121316
-     et 4,19:1 sur les cartes #1b1d22. */
+  --border: light-dark(#dfe5ee, #263244);
+  /* Bord des champs (élément d'interface : au moins 3:1, WCAG 1.4.11). */
   --input: light-dark(#8a8f98, #7a7f89);
   --ring: #4a9eff;
   --radius: 0.75rem;
+  /* Jetons de la direction A. */
+  --douce: light-dark(#eef3fa, #1e2938);
+  --vedette: linear-gradient(135deg, #1a5fc0, #2a74d6);
+  --ombre-vedette: 0 18px 40px -18px rgba(31, 111, 209, 0.55);
+  --vert: #3bb273;
+  --orange: #f5a524;
+  /* Vignette « PDF » des pièces jointes (texte ≥ 4,5:1 sur son fond dans les deux thèmes). */
+  --vignette-pdf: light-dark(#ffe1e1, #4a1f24);
+  --vignette-pdf-texte: light-dark(#8a1c1c, #ffc9c9);
+  --ombre-carte: 0 1px 2px rgba(20, 32, 51, 0.06), 0 8px 24px -12px rgba(20, 32, 51, 0.12);
 }
 
 :root.dark {
   color-scheme: dark;
+  --ombre-vedette: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+  --ombre-carte: 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 :root[data-theme="systeme"] {
   color-scheme: light dark;
+}
+
+/* Thème « comme l'appareil » : le dégradé et l'ombre (non gérés par light-dark()) suivent l'appareil. */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="systeme"] {
+    --ombre-vedette: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+    --ombre-carte: 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
 }
 
 @theme inline {
@@ -62,7 +81,15 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-lien: var(--lien);
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-douce: var(--douce);
+  --color-vert: var(--vert);
+  --color-orange: var(--orange);
+  --color-vignette-pdf: var(--vignette-pdf);
+  --color-vignette-pdf-texte: var(--vignette-pdf-texte);
+  --background-image-vedette: var(--vedette);
+  --shadow-carte: var(--ombre-carte);
+  --shadow-vedette: var(--ombre-vedette);
+  --font-sans: var(--font-manrope), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-heading: var(--font-sans);
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -97,4 +124,46 @@
   html {
     @apply font-sans;
   }
+}
+
+/* Animations de la direction A (apparition montante, pulsation, tracé de l'anneau, barre qui se déroule). */
+@keyframes jg-monte {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes jg-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes jg-trace {
+  from { stroke-dasharray: 0 1000; }
+}
+@keyframes jg-barre {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes jg-flotte {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-14px); }
+}
+.jg-flotte { animation: jg-flotte 7s ease-in-out infinite; }
+.jg-entree { animation: jg-monte 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.jg-pulse { animation: jg-pulse 2.4s ease-in-out infinite; }
+.jg-trace { animation: jg-trace 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.jg-barre { transform-origin: left center; animation: jg-barre 1.3s cubic-bezier(0.3, 0.6, 0.2, 1) 0.2s both; }
+
+/* Compteur : invisible (largeur conservée) jusqu'à l'hydratation ; visible sans JavaScript et en mouvement réduit. */
+.jg-compteur-attente { visibility: hidden; }
+@media (scripting: none) {
+  .jg-compteur-attente { visibility: visible; }
+}
+
+/* Mouvement réduit : ni animation ni transition. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .jg-compteur-attente { visibility: visible; }
 }

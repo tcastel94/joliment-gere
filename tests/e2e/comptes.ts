@@ -30,6 +30,12 @@ export const COMPTES_DEDIES = {
     pc: { email: "secours-pc@exemple.test", nom: "Secours PC", mdp: "mot-de-passe-test-secours-pc" },
     telephone: { email: "secours-telephone@exemple.test", nom: "Secours Téléphone", mdp: "mot-de-passe-test-secours-tel" },
   },
+  // Bouton de thème des en-têtes (bascule puis remise à « Comme l'appareil ») : distinct de `theme`, dont un autre test
+  // attend l'état de départ « Comme l'appareil ».
+  boutonTheme: {
+    pc: { email: "bouton-theme-pc@exemple.test", nom: "Bouton PC", mdp: "mot-de-passe-test-bouton-pc" },
+    telephone: { email: "bouton-theme-telephone@exemple.test", nom: "Bouton Téléphone", mdp: "mot-de-passe-test-bouton-tel" },
+  },
   // Écran « Documents » : dépôt et consultation.
   documents: {
     pc: { email: "documents-pc@exemple.test", nom: "Documents PC", mdp: "mot-de-passe-test-documents-pc" },

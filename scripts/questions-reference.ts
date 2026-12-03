@@ -74,6 +74,7 @@ async function principal(): Promise<void> {
       const d: DiagnosticReponse = diag;
       console.log(`  diagnostic : ${d.fragments} fragment(s) ; modèle : ${d.statutModele ?? d.erreur ?? "?"} ; citations : [${(d.citations ?? []).join(", ")}] ; chiffres non justifiés : [${(d.chiffresRejetes ?? []).join(", ")}]`);
       if (d.reponseModele) console.log(`  réponse rejetée : ${d.reponseModele.replace(/\s+/g, " ")}`);
+      for (const [i, src] of (d.sources ?? []).entries()) console.log(`    passage [${i + 1}] ${src}`);
     }
     if (r.type === "reponse") {
       console.log(`  réponse : ${r.texte.replace(/\s+/g, " ")}`);

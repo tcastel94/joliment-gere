@@ -113,7 +113,9 @@ export function creerClientOllama(c: { url: string; modele: string; modeleEmbed:
           // 0,8 s à 60-100 s et fait expirer les appels ; la sortie reste contrainte par le schéma JSON.
           think: false,
           format: z.toJSONSchema(schema),
-          options: { temperature: 0 },
+          // Contexte élargi : Ollama charge le modèle avec 8 192 jetons par défaut, trop juste pour 15 passages plus la réponse
+          // (prompt tronqué par le début, JSON coupé). 16 384 tient dans les 12 Go de la carte avec qwen3.5:9b.
+          options: { temperature: 0, num_ctx: 16384 },
         },
         delaiMs ?? DELAI_DEFAUT_MS,
         signal,

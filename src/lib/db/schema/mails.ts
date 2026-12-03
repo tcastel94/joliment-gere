@@ -2,7 +2,7 @@
 // Les mails sont dédoublonnés sur X-GM-MSGID (`gm_msgid`) : un même mail présent sous plusieurs libellés n'est stocké qu'une fois.
 import { sql } from "drizzle-orm";
 import { utilisateur } from "./utilisateurs";
-import { bigint, boolean, check, customType, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 
 /** Colonne bytea lue et écrite sous forme de Buffer. */
 const octets = customType<{ data: Buffer }>({
@@ -38,7 +38,10 @@ export const mail = pgTable("mail", {
   erreurIndex: text("erreur_index"),
   creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
   majAt: timestamp("maj_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [
+  // Accueil : derniers mails d'un statut par date d'arrivée, sans balayer toute la table.
+  index("mail_statut_cree").on(t.statut, t.creeAt.desc()),
+]);
 
 export const pieceJointe = pgTable(
   "piece_jointe",
