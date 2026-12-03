@@ -119,7 +119,7 @@ Pour chaque candidat, dans l'ordre :
 - Une relance ne change **jamais** le statut : un bon plan « utilisé » ou « ignoré » le reste.
 - Une `promotion` renvoyée par l'IA pour une enseigne non suivie est jetée par le code.
 
-**Sans date limite [Choix du concepteur, à confirmer par Jeff]** : un bon plan sans `expire_at` reste « en cours » **30 jours**
+**Sans date limite [Décidé]** : un bon plan sans `expire_at` reste « en cours » **30 jours**
 après la date de son mail, une `promotion` d'enseigne suivie **14 jours** ; ensuite il est « passé », comme un bon plan
 expiré. Les `promotion` n'apparaissent **jamais** sur la carte de l'accueil (seulement dans la page), pour que l'accueil
 reste réservé à ce qui est au foyer.
