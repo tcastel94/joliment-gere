@@ -20,6 +20,7 @@
     "jg:utilisateur": "tsx scripts/creer-utilisateur.ts",
     "jg:secret": "tsx scripts/definir-secret.ts",
     "jg:questions-reference": "tsx scripts/questions-reference.ts",
+    "jg:import-classeur": "tsx scripts/import-classeur.ts",
     "jg:reclasser-images": "tsx scripts/reclasser-images-mails.ts",
     "test:bats": "bats tests/bats"
   },

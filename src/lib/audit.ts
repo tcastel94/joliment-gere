@@ -26,7 +26,10 @@ export type ActionAudit =
   // ids de catégorie ; jamais un libellé ni un montant.
   | "comptes.classement"
   // Confirmation d'un transfert interne : détails = nombre de règles créées. Ni libellé ni montant.
-  | "comptes.virement";
+  | "comptes.virement"
+  // Import du grand livre du classeur (ligne de commande, sans utilisateur) : détails = compteurs uniquement (lues,
+  // importees, nouvelles, supprimees…). Ni libellé, ni montant, ni nom de compte, ni nom de fichier.
+  | "comptes.import_classeur";
 
 /** Erreur levée quand les détails contiendraient une donnée sensible (le message ne cite jamais la valeur). */
 export class ErreurAudit extends Error {
