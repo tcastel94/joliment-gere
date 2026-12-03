@@ -219,6 +219,53 @@ test("contre-pression : une place rendue par Paperless est aussitôt réutilisé
   expect(lignes.filter((l) => l.statut === "a_envoyer")).toHaveLength(1);
 });
 
+/** Lance un passage à plusieurs tours, avec une pause factice (comptée, jamais attendue). */
+function lancerEnTours(client: ClientPaperless, nombreMax: number) {
+  const pauses: number[] = [];
+  const passage = creerTacheEnvoiPaperless({
+    client: async () => client,
+    tours: { nombreMax, pauseMs: 5_000, attendre: async (ms) => void pauses.push(ms) },
+  }).executer({ signal: signal() });
+  return { passage, pauses };
+}
+
+test("plusieurs tours par passage : quand Paperless rend vite, les places libérées sont réutilisées sans attendre le passage suivant", async () => {
+  for (let i = 0; i < 50; i++) await ajouter(`d${String(i).padStart(2, "0")}`);
+  const { client, envoyes } = fauxClient(); // Paperless répond « réussi » dès la première interrogation
+  const { passage, pauses } = lancerEnTours(client, 6);
+  await passage;
+  const lignes = await db.select().from(televersement);
+  // Tour 1 : 20 envois ; tour 2 : 20 rendus, 20 envois ; tour 3 : 20 rendus, 10 envois ; tour 4 : 10 rendus, fin.
+  expect(envoyes).toHaveLength(50);
+  expect(lignes.filter((l) => l.statut === "termine")).toHaveLength(50);
+  expect(pauses).toEqual([5_000, 5_000, 5_000]); // arrêt dès que tout est rendu, sans épuiser les 6 tours
+});
+
+test("plusieurs tours par passage : si Paperless ne rend rien, le plafond de 20 tient pendant tout le passage", async () => {
+  for (let i = 0; i < 30; i++) await ajouter(`d${String(i).padStart(2, "0")}`);
+  const { client, envoyes } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  await lancerEnTours(client, 6).passage;
+  const lignes = await db.select().from(televersement);
+  expect(envoyes).toHaveLength(20);
+  expect(lignes.filter((l) => l.statut === "en_cours")).toHaveLength(20);
+});
+
+test("plusieurs tours par passage : un fichier que Paperless n'arrive pas à lire n'est renvoyé qu'une fois par passage", async () => {
+  await ajouter("d1");
+  const { client, envoyes } = fauxClient({ etat: () => ({ etat: "echec", raison: "illisible" }) });
+  await lancerEnTours(client, 6).passage;
+  const [l] = await db.select().from(televersement);
+  expect(envoyes).toHaveLength(1);
+  expect(l).toMatchObject({ statut: "a_envoyer", essais: 1 });
+});
+
+test("plusieurs tours par passage : file vide, aucune pause", async () => {
+  const { client } = fauxClient();
+  const { passage, pauses } = lancerEnTours(client, 6);
+  await passage;
+  expect(pauses).toEqual([]);
+});
+
 test("tâche encore en file chez Paperless après plus d'une heure : on attend, aucun renvoi, aucun essai", async () => {
   const id = await ajouter("d1");
   const t0 = new Date("2026-11-28T10:00:00Z");

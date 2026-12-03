@@ -11,6 +11,9 @@
 //     c'est son rythme de lecture qui règle celui des envois. Refus définitif de Paperless (autre 4xx) → `echec`
 //     (contenu conservé pour une reprise manuelle). Le contenu (jusqu'à 100 Mo) n'est lu qu'au moment d'envoyer CET
 //     élément : les listes du passage ne le chargent jamais.
+//  Un passage fait plusieurs tours (interroger puis remplir), espacés d'une courte pause : quand Paperless rend vite
+//  (doublon refusé en quelques millisecondes), les places libérées sont réutilisées sans attendre 2 minutes. Un
+//  fichier revenu en file pendant un passage attend le passage suivant.
 // Règle R8 : une panne (réseau, 5xx, 429, délai) ou une erreur d'autorisation (401/403) n'est jamais un échec du
 // fichier : l'élément garde son état, seul `erreur` est renseignée, et le passage S'ARRÊTE (on ne martèle pas le NAS)
 // puis ÉCHOUE avec un message fixe (« Paperless injoignable : envoi reporté » ou « Paperless refuse l'accès :
@@ -226,12 +229,47 @@ async function envoyer(t: Ligne, client: ClientPaperless, m: Date, signal: Abort
   return null;
 }
 
+/** Pause interruptible : se termine à l'échéance ou dès l'arrêt du worker. */
+function attendreOuArret(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const fin = () => {
+      clearTimeout(minuteur);
+      signal.removeEventListener("abort", fin);
+      resolve();
+    };
+    const minuteur = setTimeout(fin, ms);
+    signal.addEventListener("abort", fin, { once: true });
+  });
+}
+
+/**
+ * Tours d'un passage. Un tour = interroger ce qui attend chez Paperless, puis remplir les places libres. Avec un seul
+ * tour, le débit est plafonné à 20 fichiers par passage (600 par heure), même quand Paperless répond en quelques
+ * millisecondes (doublon). Avec plusieurs tours séparés d'une courte pause, les places rendues sont réutilisées tout
+ * de suite ; le plafond de 20 fichiers en attente chez Paperless, lui, ne bouge pas.
+ */
+export type ToursEnvoi = {
+  nombreMax: number;
+  pauseMs: number;
+  /** Pause injectable (tests). */
+  attendre?: (ms: number, signal: AbortSignal) => Promise<void>;
+};
+
+/** Réglage de production : jusqu'à 18 tours espacés de 5 s, soit un passage d'environ 90 s (intervalle : 2 min). */
+export const TOURS_PRODUCTION: ToursEnvoi = { nombreMax: 18, pauseMs: 5_000 };
+
 export function creerTacheEnvoiPaperless(deps: {
   client: () => Promise<ClientPaperless | null>;
   /** Horloge injectable (tests). */
   maintenant?: () => Date;
+  /** Tours par passage ; par défaut un seul. */
+  tours?: ToursEnvoi;
 }): DefinitionTache {
   const maintenant = deps.maintenant ?? (() => new Date());
+  const nombreMax = Math.max(1, deps.tours?.nombreMax ?? 1);
+  const pauseMs = deps.tours?.pauseMs ?? 0;
+  const attendre = deps.tours?.attendre ?? attendreOuArret;
   return {
     nom: NOM_ENVOI_PAPERLESS,
     intervalleMinutes: INTERVALLE_ENVOI_PAPERLESS_MINUTES,
@@ -239,42 +277,62 @@ export function creerTacheEnvoiPaperless(deps: {
       const client = await deps.client();
       if (!client) return; // Paperless non configuré : rien à faire
 
-      // Liste établie avant les interrogations (sans le contenu) : un élément remis en file ce passage attend le
-      // suivant. On en prend au plus EN_COURS_MAX ; le nombre réellement envoyé dépend des places libres (plus bas).
-      const aEnvoyer = await db
-        .select(colonnesSansContenu)
-        .from(televersement)
-        .where(eq(televersement.statut, "a_envoyer"))
-        .orderBy(asc(televersement.creeAt))
-        .limit(EN_COURS_MAX);
-      const enCours = await db
-        .select(colonnesSansContenu)
-        .from(televersement)
-        .where(eq(televersement.statut, "en_cours"))
-        .orderBy(asc(televersement.majAt))
-        .limit(INTERROGATIONS_MAX_PAR_PASSAGE);
-
+      // Fichiers passés chez Paperless pendant CE passage (interrogés ou envoyés). Un tel fichier, s'il revient en
+      // file (échec de lecture, tâche perdue), attend le passage suivant : jamais deux envois du même fichier dans
+      // un passage, donc jamais plus d'un essai consommé par passage.
+      const dejaChezPaperless = new Set<string>();
       let arret: Arret | null = null;
-      for (const t of enCours) {
-        if (signal.aborted) return;
-        // `maintenant` est lu à chaque élément : les appels externes peuvent être longs.
-        arret = await interroger(t, client, maintenant(), signal);
+
+      for (let tour = 0; tour < nombreMax && !arret; tour++) {
+        if (tour > 0) {
+          await attendre(pauseMs, signal);
+          if (signal.aborted) return;
+        }
+        // 1. Interroger ce qui attend chez Paperless (sans charger le contenu).
+        const enCours = await db
+          .select(colonnesSansContenu)
+          .from(televersement)
+          .where(eq(televersement.statut, "en_cours"))
+          .orderBy(asc(televersement.majAt))
+          .limit(INTERROGATIONS_MAX_PAR_PASSAGE);
+        for (const t of enCours) {
+          if (signal.aborted) return;
+          dejaChezPaperless.add(t.id);
+          // `maintenant` est lu à chaque élément : les appels externes peuvent être longs.
+          arret = await interroger(t, client, maintenant(), signal);
+          if (arret) break;
+        }
         if (arret) break;
-      }
-      // Contre-pression : on compte ce qui attend encore chez Paperless APRÈS les interrogations, et on ne remplit
-      // que les places libres. Tant que Paperless n'a rien rendu, rien de nouveau ne part.
-      let placesLibres = 0;
-      if (!arret) {
+
+        // 2. Contre-pression : on compte ce qui attend encore chez Paperless APRÈS les interrogations, et on ne
+        //    remplit que les places libres. Tant que Paperless n'a rien rendu, rien de nouveau ne part.
         const [compte] = await db
           .select({ n: sql<number>`count(*)::int` })
           .from(televersement)
           .where(eq(televersement.statut, "en_cours"));
-        placesLibres = Math.max(0, EN_COURS_MAX - (compte?.n ?? 0));
-      }
-      for (const t of aEnvoyer.slice(0, placesLibres)) {
-        if (signal.aborted) return;
-        arret = await envoyer(t, client, maintenant(), signal);
-        if (arret) break;
+        const enAttente = compte?.n ?? 0;
+        const placesLibres = Math.max(0, EN_COURS_MAX - enAttente);
+
+        // 3. Remplir les places libres, par ancienneté, en sautant les fichiers déjà passés chez Paperless ce passage
+        //    (d'où la marge sur la limite : ils sont en tête de liste).
+        let envoyes = 0;
+        if (placesLibres > 0) {
+          const candidats = await db
+            .select(colonnesSansContenu)
+            .from(televersement)
+            .where(eq(televersement.statut, "a_envoyer"))
+            .orderBy(asc(televersement.creeAt))
+            .limit(placesLibres + dejaChezPaperless.size);
+          for (const t of candidats.filter((c) => !dejaChezPaperless.has(c.id)).slice(0, placesLibres)) {
+            if (signal.aborted) return;
+            dejaChezPaperless.add(t.id);
+            arret = await envoyer(t, client, maintenant(), signal);
+            if (arret) break;
+            envoyes++;
+          }
+        }
+        // Plus rien chez Paperless et rien de nouveau à lui donner : le passage est fini.
+        if (enAttente === 0 && envoyes === 0) break;
       }
 
       // Une panne n'est jamais une réussite : le passage échoue avec un message fixe (visible dans derniere_erreur).
