@@ -136,10 +136,16 @@ export function ecartAuRepere(e: Echeance[], repere: { centimes: number; mois: s
   return ligne ? ligne.restantDuCentimes - repere.centimes : null;
 }
 
-/** Capital restant dû au mois donné : capital emprunté avant la première échéance, ligne du mois, 0 après la dernière. */
+/**
+ * Capital restant dû au mois donné : capital emprunté avant la première échéance, ligne du mois, et après la dernière
+ * le restant dû de cette dernière ligne (0 si l'échéancier s'achève à 0 ; sinon le reste, par exemple quelques
+ * centimes laissés par une mensualité arrondie vers le bas, reste affiché).
+ */
 export function restantDuAuMois(e: Echeance[], mois: string, capitalCentimes: number): number {
   const premiere = e[0];
-  if (!premiere || mois < premiere.mois) return capitalCentimes;
+  const derniere = e[e.length - 1];
+  if (!premiere || !derniere || mois < premiere.mois) return capitalCentimes;
+  if (mois > derniere.mois) return derniere.restantDuCentimes;
   return e.find((l) => l.mois === mois)?.restantDuCentimes ?? 0;
 }
 

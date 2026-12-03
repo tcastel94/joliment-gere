@@ -4,7 +4,7 @@
 // l'échéancier calculé et le point de repère saisi (capital restant dû lu chez la banque à une date) ; capital restant
 // dû du mois en cours, intérêts et assurance payés (échéances jusqu'au mois en cours compris) et restants ; la fiche ;
 // l'échéancier par année, repliable (l'année en cours ouverte), en vrais tableaux qui défilent horizontalement sur
-// téléphone ; « Rattacher les prélèvements » (choix d'un groupe de sorties de même libellé).
+// téléphone ; « Rattacher les prélèvements » (choix d'un groupe de sorties de même libellé et de même montant).
 // Chaque chiffre vient de l'échéancier enregistré (calculé par le code) ; les montants s'écrivent avec `formaterEuros`.
 import { TZDate } from "@date-fns/tz";
 import { format } from "date-fns";
@@ -19,7 +19,6 @@ import { EntetePage } from "@/components/jg/entete-page";
 import { Etiquette } from "@/components/jg/etiquette";
 import { LienRetour } from "@/components/jg/lien-retour";
 import { exigerSession } from "@/lib/auth/cookie";
-import { montantSigne } from "@/lib/comptes/affichage";
 import { instantDuJour } from "@/lib/comptes/libelle";
 import { ecartAuRepere, formaterTaux, restantDuAuMois, totauxEcheancier, type Echeance } from "@/lib/credits/echeancier";
 import { eurosPourSaisie } from "@/lib/credits/saisie";
@@ -59,13 +58,28 @@ function valeursDe(f: FicheLue): ValeursCredit {
   };
 }
 
-/** Phrase de l'écart au point de repère ; null s'il n'y a pas de repère. */
-function phraseEcart(f: FicheLue, echeances: Echeance[]): string | null {
+/**
+ * Phrases de l'écart au point de repère : la phrase de l'écart et, si le repère est dans l'échéancier, la précision
+ * « Comparaison faite après l'échéance de <mois année>. » ; null s'il n'y a pas de repère.
+ */
+function phraseEcart(f: FicheLue, echeances: Echeance[]): { phrase: string; precision: string | null } | null {
   if (!f.repere) return null;
-  const ecart = ecartAuRepere(echeances, { centimes: f.repere.centimes, mois: f.repere.jour.slice(0, 7) });
-  if (ecart === null) return "Le point de repère est en dehors de l'échéancier.";
-  if (ecart === 0) return "L'échéancier calculé correspond au capital restant dû indiqué par la banque.";
-  return `L'échéancier calculé diffère de ${formaterEuros(Math.abs(ecart))} du capital restant dû indiqué par la banque au ${formaterDateParis(instantDuJour(f.repere.jour))}.`;
+  const mois = f.repere.jour.slice(0, 7);
+  const ecart = ecartAuRepere(echeances, { centimes: f.repere.centimes, mois });
+  if (ecart === null) return { phrase: "Le point de repère est en dehors de l'échéancier.", precision: null };
+  const precision = `Comparaison faite après l'échéance de ${nomDuMois(mois)}.`;
+  if (ecart === 0) return { phrase: "L'échéancier calculé correspond au capital restant dû indiqué par la banque.", precision };
+  return {
+    phrase: `L'échéancier calculé diffère de ${formaterEuros(Math.abs(ecart))} du capital restant dû indiqué par la banque au ${formaterDateParis(instantDuJour(f.repere.jour))}.`,
+    precision,
+  };
+}
+
+/** Période d'un groupe de prélèvements : « en mars 2024 », ou « de février 2024 à mars 2024 » (mois de Paris). */
+function periode(premier: Date, dernier: Date): string {
+  const debut = format(new TZDate(premier, ZONE_PARIS), "yyyy-MM");
+  const fin = format(new TZDate(dernier, ZONE_PARIS), "yyyy-MM");
+  return debut === fin ? `en ${nomDuMois(debut)}` : `de ${nomDuMois(debut)} à ${nomDuMois(fin)}`;
 }
 
 function texteDiffere(f: FicheLue): string {
@@ -155,9 +169,16 @@ export default async function PageCredit({ params, searchParams }: { params: Pro
           </>
         ) : null}
         {ecart ? (
-          <p data-testid="ecart-repere" className="text-[15px]">
-            {ecart}
-          </p>
+          <div className="flex flex-col gap-0.5">
+            <p data-testid="ecart-repere" className="text-[15px]">
+              {ecart.phrase}
+            </p>
+            {ecart.precision ? (
+              <p data-testid="ecart-precision" className="text-[13px] text-muted-foreground">
+                {ecart.precision}
+              </p>
+            ) : null}
+          </div>
         ) : null}
       </Carte>
 
@@ -258,8 +279,8 @@ export default async function PageCredit({ params, searchParams }: { params: Pro
             creditId={f.id}
             categories={categories}
             groupes={groupes.map((g) => ({
-              libelleNormalise: g.libelleNormalise,
-              texte: `${g.exemple} · ${g.nombre.toLocaleString("fr-FR")} ${g.nombre > 1 ? "prélèvements" : "prélèvement"} · ${montantSigne(g.totalCentimes)}`,
+              valeur: `${g.montantCentimes}:${g.libelleNormalise}`,
+              texte: `${g.exemple} · ${formaterEuros(g.montantCentimes)} · ${g.nombre.toLocaleString("fr-FR")} ${g.nombre > 1 ? "prélèvements" : "prélèvement"} · ${periode(g.premier, g.dernier)}`,
             }))}
           />
         )}

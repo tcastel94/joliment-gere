@@ -124,6 +124,16 @@ describe("restantDuAuMois et totauxEcheancier", () => {
     expect(restantDuAuMois(e, "2025-11", PRET.capitalCentimes)).toBe(1_100_548);
     expect(restantDuAuMois(e, "2030-01", PRET.capitalCentimes)).toBe(0);
   });
+  it("mensualité arrondie vers le bas : le reste de la dernière ligne reste affiché après la fin", () => {
+    // 200 000,00 € à 1,35 % sur 240 mois : l'annuité exacte est 951,3555 €, la banque affiche 951,35 €.
+    const fiche: FicheCredit = { ...PRET, capitalCentimes: 20_000_000, tauxPcm: 1350, dureeMois: 240, debut: "2025-01", mensualiteCentimes: 95_135 };
+    const lignes = calculerEcheancier(fiche);
+    expect(lignes).toHaveLength(240);
+    expect(lignes[239]).toMatchObject({ mois: "2044-12", restantDuCentimes: 156 });
+    expect(restantDuAuMois(lignes, "2045-01", fiche.capitalCentimes)).toBe(156);
+    expect(restantDuAuMois(lignes, "2044-12", fiche.capitalCentimes)).toBe(156);
+  });
+
   it("payé jusqu'au mois compris, reste après", () => {
     const t = totauxEcheancier(e, "2025-12");
     expect(t.interetsPayesCentimes).toBe(1200 + 1101);

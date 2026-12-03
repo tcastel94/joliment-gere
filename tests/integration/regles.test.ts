@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
-import { appliquerRegles, classerGroupe, groupesAClasser, reclasserOperation, type Cible } from "@/lib/comptes/regles";
+import { appliquerRegles, classerGroupe, groupesAClasser, poserEtAppliquerRegle, reclasserOperation, type Cible } from "@/lib/comptes/regles";
 import { db } from "@/lib/db";
 import { bien, categorie, compteBancaire, credit, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
 
@@ -297,6 +297,45 @@ describe("reclassement manuel", () => {
   test("opération inconnue : 0, rien n'est créé", async () => {
     expect(await reclasserOperation(randomUUID(), cible(catX), true, uid)).toBe(0);
     expect(await db.select().from(regleCategorisation)).toHaveLength(0);
+  });
+});
+
+describe("règle avec un montant exact", () => {
+  test("coexiste avec la règle sans montant du même motif, l'emporte sur son montant, ne la remplace jamais", async () => {
+    const poser = (montantCentimes: number | undefined, categorieId: string) =>
+      db.transaction((tx) =>
+        poserEtAppliquerRegle(tx, { motif: "ECH PRET EXEMPLE", compteId: null, sens: "sortie", cible: cible(categorieId), origine: "classement", ...(montantCentimes === undefined ? {} : { montantCentimes }) }),
+      );
+    expect((await poser(undefined, catX)).regle).toBe("creee");
+    expect((await poser(90_000, catY)).regle).toBe("creee");
+    // Reposer chacune ne touche que la sienne.
+    expect((await poser(90_000, catY)).regle).toBe("inchangee");
+    expect((await poser(undefined, catX)).regle).toBe("inchangee");
+    const regles = await db.select().from(regleCategorisation).orderBy(regleCategorisation.creeAt);
+    expect(regles.map((r) => [r.categorieId, r.montantMinCentimes, r.montantMaxCentimes])).toEqual([
+      [catX, null, null],
+      [catY, 90_000, 90_000],
+    ]);
+    const [deCeMontant, autreMontant] = await ajouter([
+      { montant: -90_000, libelle: "ECH PRET 1 EXEMPLE" },
+      { montant: -90_001, libelle: "ECH PRET 2 EXEMPLE" },
+    ]);
+    expect(await appliquerRegles([deCeMontant!, autreMontant!])).toBe(2);
+    expect((await lire(deCeMontant!)).categorieId).toBe(catY);
+    expect((await lire(autreMontant!)).categorieId).toBe(catX);
+  });
+
+  test("posée dans une transaction, elle ne classe que les opérations à classer de son montant", async () => {
+    const [ok, non] = await ajouter([
+      { montant: -5_000, libelle: "PRLV MONTANT EXEMPLE" },
+      { montant: -6_000, libelle: "PRLV MONTANT EXEMPLE" },
+    ]);
+    const r = await db.transaction((tx) =>
+      poserEtAppliquerRegle(tx, { motif: "PRLV MONTANT EXEMPLE", compteId: null, sens: "sortie", montantCentimes: 5_000, cible: cible(catX), origine: "classement" }),
+    );
+    expect(r).toEqual({ regle: "creee", classees: 1 });
+    expect(await lire(ok!)).toMatchObject({ etat: "sur", categorieId: catX });
+    expect(await lire(non!)).toMatchObject({ etat: "a_classer" });
   });
 });
 

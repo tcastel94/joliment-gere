@@ -1,7 +1,8 @@
 // Tests d'intégration des fiches de crédit (Bloc 2a, spec §11) : enregistrement (fiche `a_valider` et échéancier
 // calculé), modification (upsert des échéances sur (crédit, mois), échéances en trop supprimées, retour à
 // `a_valider`), validation, rattachement des prélèvements (crédit posé sur les opérations du groupe sans toucher à leur
-// catégorie ni à leur bien, règle portant le crédit), liste des groupes de sorties, découpage de l'écran Comptes
+// catégorie ni à leur bien, règle portant le crédit et le montant ; deux prêts d'une même banque séparés par leur
+// montant), liste des groupes de sorties, découpage de l'écran Comptes
 // seulement après validation et égal à la ligne de l'échéancier, journal d'audit sans montant ni libellé.
 // Données fabriquées : « Banque Exemple », libellés inventés, adresse @exemple.test.
 import { randomUUID } from "node:crypto";
@@ -11,7 +12,8 @@ import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
 import { chiffresDuMois } from "@/lib/comptes/totaux";
 import { calculerEcheancier, ErreurSaisieCredit } from "@/lib/credits/echeancier";
 import type { SaisieCredit } from "@/lib/credits/saisie";
-import { enregistrerCredit, groupesDeSorties, lierMensualites, lireCredit, listeCredits, validerCredit } from "@/lib/credits/service";
+import { appliquerRegles } from "@/lib/comptes/regles";
+import { enregistrerCredit, groupesDeSorties, lierMensualites, lireCredit, listeCredits, rattacherMensualites, validerCredit } from "@/lib/credits/service";
 import { db } from "@/lib/db";
 import { bien, categorie, compteBancaire, credit, echeanceCredit, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
 
@@ -158,6 +160,11 @@ describe("enregistrerCredit", () => {
     expect(await db.select().from(echeanceCredit)).toHaveLength(0);
   });
 
+  test("bien inconnu : « Ce bien n'existe plus. », rien n'est écrit", async () => {
+    await expect(enregistrerCredit({ ...SAISIE, bienId: randomUUID() }, uid)).rejects.toThrow(new ErreurSaisieCredit("Ce bien n'existe plus."));
+    expect(await db.select().from(credit)).toHaveLength(0);
+  });
+
   test("validerCredit : crédit inconnu refusé", async () => {
     await expect(validerCredit(randomUUID(), uid)).rejects.toThrow(ErreurSaisieCredit);
   });
@@ -177,34 +184,49 @@ describe("listeCredits", () => {
 });
 
 describe("lierMensualites", () => {
-  test("pose le crédit sur les sorties du groupe sans toucher catégorie ni bien, et crée la règle", async () => {
+  const GROUPE = { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 101_152 };
+
+  test("pose le crédit sur les sorties du groupe (libellé et montant) sans toucher catégorie ni bien, et crée la règle", async () => {
     const id = await enregistrerCredit({ ...SAISIE, bienId: chessy }, uid);
-    const classee = await ajouter({ libelle: "ECH PRET 123 EXEMPLE", montant: -101_152, categorieId: catCredit, bienId: bcr });
+    const classee = await ajouter({ libelle: "ECH PRET 123 EXEMPLE", montant: -101_152, categorieId: catCredit, bienId: bcr, jour: "2025-12-05" });
     const classeeAutreCat = await ajouter({ libelle: "ECH PRET 456 EXEMPLE", montant: -101_152, categorieId: catCourses, jour: "2026-01-05" });
     const aClasser = await ajouter({ libelle: "ECH PRET 789 EXEMPLE", montant: -101_152, jour: "2026-02-05" });
-    const entree = await ajouter({ libelle: "ECH PRET 111 EXEMPLE", montant: 5_000, categorieId: catCourses });
-    const autreGroupe = await ajouter({ libelle: "CB COMMERCE EXEMPLE", montant: -1_000, categorieId: catCourses });
+    const autreMontant = await ajouter({ libelle: "ECH PRET 321 EXEMPLE", montant: -50_000, categorieId: catCredit });
+    const entree = await ajouter({ libelle: "ECH PRET 111 EXEMPLE", montant: 101_152, categorieId: catCourses });
+    const autreGroupe = await ajouter({ libelle: "CB COMMERCE EXEMPLE", montant: -101_152, categorieId: catCourses });
 
-    const n = await lierMensualites(id, { libelleNormalise: "ECH PRET EXEMPLE" }, uid);
+    const n = await lierMensualites(id, GROUPE, uid);
     expect(n).toBe(3);
     expect(await lire(classee)).toMatchObject({ creditId: id, categorieId: catCredit, bienId: bcr, etat: "sur" });
     expect(await lire(classeeAutreCat)).toMatchObject({ creditId: id, categorieId: catCourses, bienId: null });
-    // L'opération à classer suit la règle posée : catégorie la plus fréquente du groupe, bien du crédit à défaut.
-    expect(await lire(aClasser)).toMatchObject({ creditId: id, etat: "sur" });
+    expect(await lire(autreMontant)).toMatchObject({ creditId: null });
     expect(await lire(entree)).toMatchObject({ creditId: null });
     expect(await lire(autreGroupe)).toMatchObject({ creditId: null });
 
+    // Pas de règle existante : la règle prend la catégorie du couple (catégorie, bien) le plus fréquent des opérations
+    // classées du groupe ; à égalité (une fois chacun), le plus récemment utilisé (janvier 2026 : catCourses). Son
+    // bien est celui du crédit (Chessy).
     const regles = await db.select().from(regleCategorisation);
     expect(regles).toHaveLength(1);
-    expect(regles[0]).toMatchObject({ motif: "ECH PRET EXEMPLE", sens: "sortie", compteId: null, creditId: id });
-    expect([catCredit, catCourses]).toContain(regles[0]!.categorieId);
-    expect((await lire(aClasser)).categorieId).toBe(regles[0]!.categorieId);
+    expect(regles[0]).toMatchObject({
+      motif: "ECH PRET EXEMPLE",
+      sens: "sortie",
+      compteId: null,
+      montantMinCentimes: 101_152,
+      montantMaxCentimes: 101_152,
+      categorieId: catCourses,
+      bienId: chessy,
+      creditId: id,
+    });
+    // L'opération à classer du groupe suit la règle posée.
+    expect(await lire(aClasser)).toMatchObject({ creditId: id, etat: "sur", categorieId: catCourses, bienId: chessy });
 
-    // Les prochaines mensualités suivent la règle.
+    // Les prochaines mensualités de ce montant suivent la règle ; un autre montant, non.
     const suivante = await ajouter({ libelle: "ECH PRET 999 EXEMPLE", montant: -101_152, jour: "2026-03-05" });
-    const { appliquerRegles } = await import("@/lib/comptes/regles");
-    expect(await appliquerRegles([suivante])).toBe(1);
-    expect(await lire(suivante)).toMatchObject({ creditId: id, categorieId: regles[0]!.categorieId });
+    const autre = await ajouter({ libelle: "ECH PRET 998 EXEMPLE", montant: -101_153, jour: "2026-03-05" });
+    expect(await appliquerRegles([suivante, autre])).toBe(1);
+    expect(await lire(suivante)).toMatchObject({ creditId: id, categorieId: catCourses });
+    expect(await lire(autre)).toMatchObject({ creditId: null, etat: "a_classer" });
 
     const journal = await db.select().from(journalAudit).where(eq(journalAudit.action, "credits.rattachement"));
     expect(journal).toHaveLength(1);
@@ -212,49 +234,120 @@ describe("lierMensualites", () => {
     expect(journal[0]!.details).toEqual({ operations: 3, reglesCreees: 1, reglesMisesAJour: 0 });
   });
 
-  test("règle existante : garde sa catégorie et son bien, reçoit le crédit ; une opération d'un autre crédit n'est pas touchée", async () => {
+  test("deux prêts d'une même banque (même libellé normalisé, montants différents) : deux crédits, deux règles", async () => {
+    // Règle générale déjà posée (sans montant, sans crédit) : elle doit rester telle quelle et valoir pour les autres montants.
+    await db.insert(regleCategorisation).values({ motif: "ECH PRET EXEMPLE", compteId: null, sens: "sortie", categorieId: catCredit, bienId: bcr, origine: "classement" });
+    const saisieB: SaisieCredit = { ...SAISIE, libelle: "Prêt Exemple B", bienId: chessy, mensualiteCentimes: 80_000, dureeMois: 16, repere: null };
+    const a = await enregistrerCredit({ ...SAISIE, bienId: bcr }, uid);
+    const b = await enregistrerCredit(saisieB, uid);
+    const opA = await ajouter({ libelle: "ECH PRET 11111 EXEMPLE", montant: -101_152, categorieId: catCredit, bienId: bcr, jour: "2025-12-05" });
+    const opB = await ajouter({ libelle: "ECH PRET 22222 EXEMPLE", montant: -80_500, categorieId: catCredit, bienId: chessy, jour: "2025-12-06" });
+
+    const groupes = await groupesDeSorties();
+    expect(groupes.filter((g) => g.libelleNormalise === "ECH PRET EXEMPLE").map((g) => g.montantCentimes).sort()).toEqual([101_152, 80_500].sort());
+
+    expect(await lierMensualites(a, { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 101_152 }, uid)).toBe(1);
+    expect(await lierMensualites(b, { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 80_500 }, uid)).toBe(1);
+    expect(await lire(opA)).toMatchObject({ creditId: a, bienId: bcr });
+    expect(await lire(opB)).toMatchObject({ creditId: b, bienId: chessy });
+
+    const regles = await db.select().from(regleCategorisation).orderBy(regleCategorisation.creeAt);
+    expect(regles).toHaveLength(3);
+    // La règle générale n'a pas changé ; les règles par montant reprennent sa catégorie, avec le bien de leur crédit.
+    expect(regles[0]).toMatchObject({ montantMinCentimes: null, montantMaxCentimes: null, categorieId: catCredit, bienId: bcr, creditId: null });
+    expect(regles.slice(1).map((r) => [r.montantMinCentimes, r.creditId])).toEqual([
+      [101_152, a],
+      [80_500, b],
+    ]);
+
+    // Import suivant : chaque mensualité va à son crédit ; un autre montant suit la règle générale, sans crédit.
+    const [janvierA, janvierB, autre] = [
+      await ajouter({ libelle: "ECH PRET 11111 EXEMPLE", montant: -101_152, jour: "2026-01-05" }),
+      await ajouter({ libelle: "ECH PRET 22222 EXEMPLE", montant: -80_500, jour: "2026-01-06" }),
+      await ajouter({ libelle: "ECH PRET 33333 EXEMPLE", montant: -1_234, jour: "2026-01-07" }),
+    ];
+    expect(await appliquerRegles([janvierA, janvierB, autre])).toBe(3);
+    expect(await lire(janvierA)).toMatchObject({ creditId: a, categorieId: catCredit, bienId: bcr });
+    expect(await lire(janvierB)).toMatchObject({ creditId: b, categorieId: catCredit, bienId: chessy });
+    expect(await lire(autre)).toMatchObject({ creditId: null, categorieId: catCredit, bienId: bcr });
+
+    // Chacun son découpage : vue maison (BCR, résidence principale) → A ; vue locatif sur Chessy → B.
+    await validerCredit(a, uid);
+    await validerCredit(b, uid);
+    const ligneDe = async (vue: Parameters<typeof chiffresDuMois>[0]) => (await chiffresDuMois(vue, 2025, 12)).sorties.find((l) => l.categorieId === catCredit)!;
+    const decA = calculerEcheancier(SAISIE).find((e) => e.mois === "2025-12")!;
+    const decB = calculerEcheancier(saisieB).find((e) => e.mois === "2025-12")!;
+    const decoupage = (e: typeof decA) => ({ capitalCentimes: e.capitalCentimes, interetsCentimes: e.interetsCentimes, assuranceCentimes: e.assuranceCentimes });
+    expect((await ligneDe({ type: "maison" })).decoupage).toEqual(decoupage(decA));
+    expect((await ligneDe({ type: "locatif", bienId: chessy })).decoupage).toEqual(decoupage(decB));
+    expect((await ligneDe({ type: "foyer" })).decoupage).toEqual({
+      capitalCentimes: decA.capitalCentimes + decB.capitalCentimes,
+      interetsCentimes: decA.interetsCentimes + decB.interetsCentimes,
+      assuranceCentimes: decA.assuranceCentimes + decB.assuranceCentimes,
+    });
+  });
+
+  test("règle existante : garde sa catégorie et son bien (catégorie choisie signalée) ; une opération d'un autre crédit n'est pas touchée", async () => {
     const id = await enregistrerCredit(SAISIE, uid);
     const autre = await enregistrerCredit({ ...SAISIE, libelle: "Prêt Exemple autre" }, uid);
-    await db.insert(regleCategorisation).values({ motif: "ECH PRET EXEMPLE", compteId: null, sens: "sortie", categorieId: catCredit, bienId: bcr, origine: "classement" });
+    await db.insert(regleCategorisation).values({
+      motif: "ECH PRET EXEMPLE",
+      compteId: null,
+      sens: "sortie",
+      montantMinCentimes: 100,
+      montantMaxCentimes: 100,
+      categorieId: catCredit,
+      bienId: bcr,
+      origine: "classement",
+    });
     const op = await ajouter({ libelle: "ECH PRET 1 EXEMPLE", montant: -100, categorieId: catCourses });
     const dejaLiee = await ajouter({ libelle: "ECH PRET 2 EXEMPLE", montant: -100, categorieId: catCredit, creditId: autre });
 
-    expect(await lierMensualites(id, { libelleNormalise: "ECH PRET EXEMPLE" }, uid)).toBe(1);
+    const issue = await rattacherMensualites(id, { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 100, categorieId: catCourses }, uid);
+    expect(issue).toEqual({ operations: 1, regle: "mise_a_jour", categorieGardee: true });
     expect(await lire(op)).toMatchObject({ creditId: id, categorieId: catCourses, bienId: null });
     expect(await lire(dejaLiee)).toMatchObject({ creditId: autre });
     const regles = await db.select().from(regleCategorisation);
     expect(regles).toHaveLength(1);
-    expect(regles[0]).toMatchObject({ categorieId: catCredit, bienId: bcr, creditId: id });
+    expect(regles[0]).toMatchObject({ categorieId: catCredit, bienId: bcr, creditId: id, montantMinCentimes: 100 });
   });
 
   test("groupe sans catégorie connue : il faut en choisir une ; avec la catégorie choisie, le bien du crédit", async () => {
     const id = await enregistrerCredit({ ...SAISIE, bienId: chessy }, uid);
     const op = await ajouter({ libelle: "PRLV PRET EXEMPLE", montant: -100 });
-    await expect(lierMensualites(id, { libelleNormalise: "PRLV PRET EXEMPLE" }, uid)).rejects.toThrow(ErreurSaisieCredit);
+    const groupe = { libelleNormalise: "PRLV PRET EXEMPLE", montantCentimes: 100 };
+    await expect(lierMensualites(id, groupe, uid)).rejects.toThrow(ErreurSaisieCredit);
     expect(await lire(op)).toMatchObject({ creditId: null, etat: "a_classer" });
-    expect(await lierMensualites(id, { libelleNormalise: "PRLV PRET EXEMPLE", categorieId: catCredit }, uid)).toBe(1);
+    const issue = await rattacherMensualites(id, { ...groupe, categorieId: catCredit }, uid);
+    expect(issue).toEqual({ operations: 1, regle: "creee", categorieGardee: false });
     expect(await lire(op)).toMatchObject({ creditId: id, categorieId: catCredit, bienId: chessy, etat: "sur" });
   });
 
-  test("crédit inconnu ou groupe vide : erreur de saisie", async () => {
-    await expect(lierMensualites(randomUUID(), { libelleNormalise: "ECH PRET EXEMPLE" }, uid)).rejects.toThrow(ErreurSaisieCredit);
+  test("crédit ou catégorie inconnus, groupe vide : erreur de saisie", async () => {
+    await expect(lierMensualites(randomUUID(), GROUPE, uid)).rejects.toThrow(new ErreurSaisieCredit("Ce crédit n'existe pas."));
     const id = await enregistrerCredit(SAISIE, uid);
-    await expect(lierMensualites(id, { libelleNormalise: "RIEN DU TOUT" }, uid)).rejects.toThrow(ErreurSaisieCredit);
+    await expect(lierMensualites(id, { libelleNormalise: "RIEN DU TOUT", montantCentimes: 100 }, uid)).rejects.toThrow(ErreurSaisieCredit);
+    await ajouter({ libelle: "ECH PRET EXEMPLE", montant: -101_152 });
+    await expect(lierMensualites(id, { ...GROUPE, categorieId: randomUUID() }, uid)).rejects.toThrow(new ErreurSaisieCredit("Cette catégorie n'existe plus."));
   });
 });
 
 describe("groupesDeSorties", () => {
-  test("sorties à classer et classées sans crédit, par libellé normalisé, plus nombreux d'abord, 50 au plus", async () => {
+  test("sorties sans crédit par (libellé normalisé, montant), plus nombreux d'abord, avec période ; 50 au plus", async () => {
     const id = await enregistrerCredit(SAISIE, uid);
-    await ajouter({ libelle: "ECH PRET 1 EXEMPLE", montant: -100, categorieId: catCredit });
-    await ajouter({ libelle: "ECH PRET 2 EXEMPLE", montant: -200 });
-    await ajouter({ libelle: "ECH PRET 3 EXEMPLE", montant: -300, categorieId: catCredit, creditId: id });
+    await ajouter({ libelle: "ECH PRET 1 EXEMPLE", montant: -100, categorieId: catCredit, jour: "2025-11-05" });
+    await ajouter({ libelle: "ECH PRET 2 EXEMPLE", montant: -100, jour: "2026-01-05" });
+    await ajouter({ libelle: "ECH PRET 4 EXEMPLE", montant: -200 });
+    await ajouter({ libelle: "ECH PRET 3 EXEMPLE", montant: -100, categorieId: catCredit, creditId: id });
     await ajouter({ libelle: "VIR ENTRANT EXEMPLE", montant: 300 });
-    await ajouter({ libelle: "CB UNIQUE EXEMPLE", montant: -50 });
     const groupes = await groupesDeSorties();
-    expect(groupes.map((g) => g.libelleNormalise)).toEqual(["ECH PRET EXEMPLE", "CB UNIQUE EXEMPLE"]);
-    expect(groupes[0]).toMatchObject({ nombre: 2, totalCentimes: -300 });
+    expect(groupes.map((g) => [g.libelleNormalise, g.montantCentimes, g.nombre])).toEqual([
+      ["ECH PRET EXEMPLE", 100, 2],
+      ["ECH PRET EXEMPLE", 200, 1],
+    ]);
     expect(groupes[0]!.exemple).toMatch(/^ECH PRET \d EXEMPLE$/);
+    expect(groupes[0]!.premier).toEqual(instantDuJour("2025-11-05"));
+    expect(groupes[0]!.dernier).toEqual(instantDuJour("2026-01-05"));
 
     for (let i = 0; i < 60; i++) await ajouter({ libelle: `CB COMMERCE ${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))} EXEMPLE`, montant: -10 });
     expect(await groupesDeSorties()).toHaveLength(50);
@@ -266,7 +359,7 @@ describe("découpage de l'écran Comptes", () => {
     const id = await enregistrerCredit(SAISIE, uid);
     // Avec un bien : une charge sans bien irait sous « Non réparti », sans découpage.
     await ajouter({ libelle: "ECH PRET EXEMPLE", montant: -101_152, categorieId: catCredit, bienId: bcr, jour: "2025-12-05" });
-    await lierMensualites(id, { libelleNormalise: "ECH PRET EXEMPLE" }, uid);
+    await lierMensualites(id, { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 101_152 }, uid);
 
     const ligneCredit = async () => (await chiffresDuMois({ type: "foyer" }, 2025, 12)).sorties.find((l) => l.categorieId === catCredit)!;
     expect((await ligneCredit()).decoupage).toBeUndefined();

@@ -5,12 +5,16 @@
 //   recalculé (`calculerEcheancier`, origine `calcul`) et écrit en upsert sur (crédit, mois), les échéances en trop
 //   supprimées. Les mois sont stockés au 1er du mois, minuit heure de Paris, comme les lit `chiffresDuMois`
 //   (src/lib/comptes/totaux.ts), qui ne donne un découpage que pour un crédit `valide` ayant une échéance ce mois-là.
-// - `lierMensualites` : un groupe de SORTIES de même libellé normalisé reçoit le crédit ; les opérations qui ont déjà
-//   une catégorie la gardent, ainsi que leur bien (seul `creditId` est écrit). La règle des prochaines (motif, sens
-//   sortie, tous comptes) porte le crédit : une règle existante garde sa catégorie et son bien ; sinon elle prend la
-//   catégorie choisie (avec le bien du crédit) ou, à défaut, la catégorie et le bien les plus fréquents du groupe. La
-//   règle est posée par `poserEtAppliquerRegle` (src/lib/comptes/regles.ts), qui classe aussi les opérations encore à
-//   classer qui lui correspondent.
+// - `lierMensualites` / `rattacherMensualites` : un groupe de SORTIES de même libellé normalisé ET de même montant
+//   reçoit le crédit (les chiffres étant retirés des libellés normalisés, c'est le montant qui sépare deux prêts d'une
+//   même banque) ; les opérations qui ont déjà une catégorie la gardent, ainsi que leur bien (seul `creditId` est
+//   écrit). La règle des prochaines (motif, sens sortie, tous comptes, CE montant exact) porte le crédit : elle
+//   l'emporte sur une règle du même motif sans montant, qui reste telle quelle. Une règle de ce montant qui existe déjà
+//   garde sa catégorie et son bien. Sinon, la catégorie vient de la règle du motif sans montant, à défaut de la
+//   catégorie choisie, à défaut du couple (catégorie, bien) le plus fréquent du groupe ; le bien est celui du crédit
+//   s'il en a un, sinon celui de cette source. La règle est posée par
+//   `poserEtAppliquerRegle` (src/lib/comptes/regles.ts), qui classe aussi les opérations encore à classer qui lui
+//   correspondent. Un prélèvement dont le montant change n'est plus rattaché tout seul : il se rattache à nouveau.
 // Journal d'audit : identifiants et compteurs seulement, jamais un montant, un libellé ni un nom de banque.
 import { TZDate } from "@date-fns/tz";
 import { format } from "date-fns";
@@ -60,11 +64,14 @@ export type CreditListe = {
 
 export type GroupeSorties = {
   libelleNormalise: string;
+  /** Montant de chaque prélèvement du groupe, en valeur absolue. */
+  montantCentimes: number;
   nombre: number;
-  /** Somme signée (négative). */
-  totalCentimes: number;
   /** Un libellé d'origine du groupe, pour que l'utilisateur reconnaisse la ligne. */
   exemple: string;
+  /** Dates du premier et du dernier prélèvement. */
+  premier: Date;
+  dernier: Date;
 };
 
 /**
@@ -95,6 +102,10 @@ export async function enregistrerCredit(saisie: SaisieCredit, utilisateurId: str
   const mois = echeancier.map((e) => instantDuMois(e.mois));
 
   const id = await db.transaction(async (tx) => {
+    if (saisie.bienId !== null) {
+      const [b] = UUID.test(saisie.bienId) ? await tx.select({ id: bien.id }).from(bien).where(eq(bien.id, saisie.bienId)) : [];
+      if (!b) throw new ErreurSaisieCredit("Ce bien n'existe plus.");
+    }
     let id: string;
     if (saisie.id !== undefined) {
       const [maj] = await tx.update(credit).set(valeurs).where(eq(credit.id, saisie.id)).returning({ id: credit.id });
@@ -148,100 +159,145 @@ export async function validerCredit(creditId: string, utilisateurId: string): Pr
   await journaliser({ utilisateurId, action: "credits.validation", cible: creditId });
 }
 
+/** Issue d'un rattachement : opérations qui ont reçu le crédit, règle posée, catégorie choisie mais non retenue. */
+export type IssueRattachement = {
+  operations: number;
+  regle: "creee" | "mise_a_jour" | "inchangee";
+  /** Une catégorie était choisie, mais une règle existante décidait déjà de la catégorie : elle est gardée. */
+  categorieGardee: boolean;
+};
+
 /**
- * Rattache au crédit les sorties sans crédit du groupe `libelleNormalise` et pose la règle des prochaines (voir
- * l'en-tête). `categorieId` (facultatif) sert à la règle quand aucune n'existe encore. Renvoie le nombre d'opérations
- * qui ont reçu le crédit. Lève une `ErreurSaisieCredit` (crédit ou catégorie inconnus, groupe vide, aucune catégorie
+ * Rattache au crédit les sorties sans crédit du groupe (libellé normalisé, montant absolu) et pose la règle des
+ * prochaines, avec ce montant (voir l'en-tête). `categorieId` (facultatif) sert à la règle quand aucune règle ne décide
+ * encore de la catégorie. Lève une `ErreurSaisieCredit` (crédit ou catégorie inconnus, groupe vide, aucune catégorie
  * connue pour la règle).
  */
-export async function lierMensualites(
+export async function rattacherMensualites(
   creditId: string,
-  g: { libelleNormalise: string; categorieId?: string },
+  g: { libelleNormalise: string; montantCentimes: number; categorieId?: string },
   utilisateurId: string,
-): Promise<number> {
+): Promise<IssueRattachement> {
   if (!UUID.test(creditId)) throw new ErreurSaisieCredit(MSG_INCONNU);
-  if (g.categorieId !== undefined && !UUID.test(g.categorieId)) throw new ErreurSaisieCredit("Cette catégorie n'existe pas.");
+  if (g.categorieId !== undefined && !UUID.test(g.categorieId)) throw new ErreurSaisieCredit("Cette catégorie n'existe plus.");
   const motif = g.libelleNormalise;
-  if (motif === "") throw new ErreurSaisieCredit("Choisissez un groupe de prélèvements.");
+  const montant = g.montantCentimes;
+  if (motif === "" || !Number.isSafeInteger(montant) || montant <= 0) throw new ErreurSaisieCredit("Choisissez un groupe de prélèvements.");
 
-  const { operations, regle } = await db.transaction(async (tx) => {
+  const issue = await db.transaction(async (tx): Promise<IssueRattachement> => {
     const [cr] = await tx.select({ bienId: credit.bienId }).from(credit).where(eq(credit.id, creditId));
     if (!cr) throw new ErreurSaisieCredit(MSG_INCONNU);
     if (g.categorieId !== undefined) {
       const [cat] = await tx.select({ id: categorie.id }).from(categorie).where(eq(categorie.id, g.categorieId));
-      if (!cat) throw new ErreurSaisieCredit("Cette catégorie n'existe pas.");
+      if (!cat) throw new ErreurSaisieCredit("Cette catégorie n'existe plus.");
     }
-    const duGroupe = and(eq(operation.libelleNormalise, motif), lt(operation.montantCentimes, 0), isNull(operation.creditId));
+    const duGroupe = and(
+      eq(operation.libelleNormalise, motif),
+      eq(operation.montantCentimes, -montant),
+      isNull(operation.creditId),
+    );
     const groupe = await tx.select({ id: operation.id }).from(operation).where(duGroupe).for("update");
     if (groupe.length === 0) throw new ErreurSaisieCredit("Ce groupe n'a plus de prélèvement à rattacher.");
 
-    // Cible de la règle : règle existante (sa catégorie et son bien), catégorie choisie, ou la plus fréquente du groupe.
-    const [existante] = await tx
-      .select({ categorieId: regleCategorisation.categorieId, bienId: regleCategorisation.bienId })
-      .from(regleCategorisation)
-      .where(
-        and(
-          eq(regleCategorisation.motif, motif),
-          isNull(regleCategorisation.compteId),
-          eq(regleCategorisation.sens, "sortie"),
-          isNull(regleCategorisation.montantMinCentimes),
-          isNull(regleCategorisation.montantMaxCentimes),
-        ),
-      )
-      .orderBy(regleCategorisation.creeAt)
-      .limit(1);
+    // Règle qui décide déjà de la catégorie : celle de ce montant, sinon celle du motif sans montant.
+    const regleDuMotif = (avecMontant: boolean) =>
+      tx
+        .select({ categorieId: regleCategorisation.categorieId, bienId: regleCategorisation.bienId })
+        .from(regleCategorisation)
+        .where(
+          and(
+            eq(regleCategorisation.motif, motif),
+            isNull(regleCategorisation.compteId),
+            eq(regleCategorisation.sens, "sortie"),
+            avecMontant ? eq(regleCategorisation.montantMinCentimes, montant) : isNull(regleCategorisation.montantMinCentimes),
+            avecMontant ? eq(regleCategorisation.montantMaxCentimes, montant) : isNull(regleCategorisation.montantMaxCentimes),
+          ),
+        )
+        .orderBy(regleCategorisation.creeAt)
+        .limit(1);
+    const [deCeMontant] = await regleDuMotif(true);
+    const existante = deCeMontant ?? (await regleDuMotif(false))[0];
+
+    // Bien d'une règle NOUVELLE : celui du crédit s'il en a un (la mensualité d'un prêt va à son bien), sinon celui de
+    // la source de la catégorie. Une règle de ce montant qui existe déjà garde le sien.
     let cible: Cible;
-    if (existante) {
-      cible = { categorieId: existante.categorieId, bienId: existante.bienId, creditId };
+    if (deCeMontant) {
+      cible = { categorieId: deCeMontant.categorieId, bienId: deCeMontant.bienId, creditId };
+    } else if (existante) {
+      cible = { categorieId: existante.categorieId, bienId: cr.bienId ?? existante.bienId, creditId };
     } else if (g.categorieId !== undefined) {
       cible = { categorieId: g.categorieId, bienId: cr.bienId, creditId };
     } else {
+      // Couple (catégorie, bien) le plus fréquent des opérations classées du groupe ; à égalité, le plus récemment
+      // utilisé, puis le nom de la catégorie et celui du bien (ordre stable, indépendant des identifiants).
       const [frequente] = await tx
         .select({ categorieId: operation.categorieId, bienId: operation.bienId })
         .from(operation)
-        .where(and(eq(operation.libelleNormalise, motif), lt(operation.montantCentimes, 0), eq(operation.etat, "sur"), sql`${operation.categorieId} is not null`))
-        .groupBy(operation.categorieId, operation.bienId)
-        .orderBy(desc(count()), asc(sql`${operation.categorieId}::text`), asc(sql`coalesce(${operation.bienId}::text, '')`))
+        .innerJoin(categorie, eq(categorie.id, operation.categorieId))
+        .leftJoin(bien, eq(bien.id, operation.bienId))
+        .where(and(eq(operation.libelleNormalise, motif), eq(operation.montantCentimes, -montant), eq(operation.etat, "sur")))
+        .groupBy(operation.categorieId, operation.bienId, categorie.nom, bien.nom)
+        .orderBy(desc(count()), desc(sql`max(${operation.dateOperation})`), asc(categorie.nom), sql`${bien.nom} asc nulls first`)
         .limit(1);
       if (!frequente?.categorieId) throw new ErreurSaisieCredit("Choisissez une catégorie : ces prélèvements ne sont pas encore classés.");
-      cible = { categorieId: frequente.categorieId, bienId: frequente.bienId, creditId };
+      cible = { categorieId: frequente.categorieId, bienId: cr.bienId ?? frequente.bienId, creditId };
     }
 
     const avant = await tx.select({ n: count() }).from(operation).where(eq(operation.creditId, creditId));
     // Seul le crédit est écrit : catégorie, bien et état des opérations restent ce qu'ils sont.
     await tx.update(operation).set({ creditId }).where(duGroupe);
-    // Règle des prochaines ; elle classe aussi les opérations encore à classer qui lui correspondent.
-    const r = await poserEtAppliquerRegle(tx, { motif, compteId: null, sens: "sortie", cible, origine: "classement" });
+    // Règle des prochaines, pour ce montant seulement ; elle classe aussi les opérations encore à classer qui lui
+    // correspondent.
+    const r = await poserEtAppliquerRegle(tx, { motif, compteId: null, sens: "sortie", montantCentimes: montant, cible, origine: "classement" });
     const apres = await tx.select({ n: count() }).from(operation).where(eq(operation.creditId, creditId));
-    return { operations: apres[0]!.n - avant[0]!.n, regle: r.regle };
+    return { operations: apres[0]!.n - avant[0]!.n, regle: r.regle, categorieGardee: existante !== undefined && g.categorieId !== undefined };
   });
   await journaliser({
     utilisateurId,
     action: "credits.rattachement",
     cible: creditId,
-    details: { operations, reglesCreees: regle === "creee" ? 1 : 0, reglesMisesAJour: regle === "mise_a_jour" ? 1 : 0 },
+    details: { operations: issue.operations, reglesCreees: issue.regle === "creee" ? 1 : 0, reglesMisesAJour: issue.regle === "mise_a_jour" ? 1 : 0 },
   });
-  return operations;
+  return issue;
+}
+
+/** Comme `rattacherMensualites`, en ne renvoyant que le nombre d'opérations qui ont reçu le crédit. */
+export async function lierMensualites(
+  creditId: string,
+  g: { libelleNormalise: string; montantCentimes: number; categorieId?: string },
+  utilisateurId: string,
+): Promise<number> {
+  return (await rattacherMensualites(creditId, g, utilisateurId)).operations;
 }
 
 /**
- * Groupes de sorties sans crédit (à classer ou déjà classées) par libellé normalisé, les plus nombreux d'abord (puis
- * les plus gros montants), 50 au plus : les candidats au rattachement d'un crédit. Libellés vides exclus.
+ * Groupes de sorties sans crédit (à classer ou déjà classées) par (libellé normalisé, montant) : deux prêts d'une même
+ * banque, dont les libellés ne diffèrent que par des chiffres, ont des montants différents et forment deux groupes. Les
+ * plus nombreux d'abord (puis les plus gros montants), 50 au plus. Libellés vides exclus.
  */
 export async function groupesDeSorties(): Promise<GroupeSorties[]> {
   const lignes = await db
     .select({
       libelleNormalise: operation.libelleNormalise,
+      montant: sql<number>`(-${operation.montantCentimes})::int`,
       nombre: sql<number>`count(*)::int`,
-      total: sql<string>`sum(${operation.montantCentimes})::bigint`,
       exemple: sql<string>`min(${operation.libelleOrigine})`,
+      premier: sql<Date>`min(${operation.dateOperation})`,
+      dernier: sql<Date>`max(${operation.dateOperation})`,
     })
     .from(operation)
     .where(and(lt(operation.montantCentimes, 0), isNull(operation.creditId), ne(operation.libelleNormalise, "")))
-    .groupBy(operation.libelleNormalise)
-    .orderBy(desc(sql`count(*)`), asc(sql`sum(${operation.montantCentimes})`), asc(operation.libelleNormalise))
+    .groupBy(operation.libelleNormalise, operation.montantCentimes)
+    .orderBy(desc(sql`count(*)`), asc(operation.montantCentimes), asc(operation.libelleNormalise))
     .limit(GROUPES_MAX);
-  return lignes.map((l) => ({ libelleNormalise: l.libelleNormalise, nombre: l.nombre, totalCentimes: Number(l.total), exemple: l.exemple }));
+  return lignes.map((l) => ({
+    libelleNormalise: l.libelleNormalise,
+    montantCentimes: Number(l.montant),
+    nombre: l.nombre,
+    exemple: l.exemple,
+    premier: new Date(l.premier),
+    dernier: new Date(l.dernier),
+  }));
 }
 
 /** Une fiche, son échéancier et le nombre d'opérations rattachées ; null si le crédit n'existe pas. */

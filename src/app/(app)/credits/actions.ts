@@ -9,7 +9,7 @@ import { redirect } from "next/navigation";
 import { exigerSession } from "@/lib/auth/cookie";
 import { ErreurSaisieCredit } from "@/lib/credits/echeancier";
 import { lireSaisieCredit } from "@/lib/credits/saisie";
-import { enregistrerCredit, lierMensualites, validerCredit } from "@/lib/credits/service";
+import { enregistrerCredit, rattacherMensualites, validerCredit } from "@/lib/credits/service";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Longueur maximale d'un libellé normalisé reçu (bien au-delà des libellés bancaires réels). */
@@ -87,28 +87,39 @@ export async function validerCreditAction(_precedent: string | null, formData: F
   return null;
 }
 
+/** Issue du formulaire de rattachement : un message, d'erreur ou d'information ; null si rien à dire. */
+export type EtatRattachement = { texte: string; erreur: boolean } | null;
+
 /**
- * Rattache un groupe de prélèvements à un crédit : champs `creditId`, `libelle` (libellé normalisé du groupe) et
- * `categorieId` (facultatif : catégorie de la règle si aucune n'est connue). Renvoie null si c'est fait (écrans
- * revalidés), sinon un court message.
+ * Rattache un groupe de prélèvements à un crédit : champs `creditId`, `groupe` (« <montant en centimes>:<libellé
+ * normalisé> », valeur d'une option de la liste) et `categorieId` (facultatif : catégorie de la règle si aucune règle
+ * n'en décide déjà). Renvoie null si c'est fait (écrans revalidés), un message d'information si la catégorie choisie
+ * n'a pas été retenue, sinon un message d'erreur.
  */
-export async function lierMensualitesAction(_precedent: string | null, formData: FormData): Promise<string | null> {
+export async function lierMensualitesAction(_precedent: EtatRattachement, formData: FormData): Promise<EtatRattachement> {
   const { utilisateur } = await exigerSession();
+  const erreur = (texte: string): EtatRattachement => ({ texte, erreur: true });
   const creditId = texte(formData, "creditId");
-  const libelle = texte(formData, "libelle");
+  const groupe = /^(\d{1,10}):(.+)$/.exec(texte(formData, "groupe"));
   const categorieId = texte(formData, "categorieId");
-  if (!UUID.test(creditId)) return MSG_RATTACHEMENT;
-  if (libelle === "" || libelle.length > LONGUEUR_MAX_LIBELLE) return "Choisissez un groupe de prélèvements.";
-  if (categorieId !== "" && !UUID.test(categorieId)) return "Cette catégorie n'existe pas.";
+  if (!UUID.test(creditId)) return erreur(MSG_RATTACHEMENT);
+  if (!groupe || groupe[2]!.length > LONGUEUR_MAX_LIBELLE) return erreur("Choisissez un groupe de prélèvements.");
+  if (categorieId !== "" && !UUID.test(categorieId)) return erreur("Cette catégorie n'existe plus.");
+  let categorieGardee: boolean;
   try {
-    await lierMensualites(creditId, { libelleNormalise: libelle, ...(categorieId === "" ? {} : { categorieId }) }, utilisateur.id);
+    const issue = await rattacherMensualites(
+      creditId,
+      { libelleNormalise: groupe[2]!, montantCentimes: Number(groupe[1]), ...(categorieId === "" ? {} : { categorieId }) },
+      utilisateur.id,
+    );
+    categorieGardee = issue.categorieGardee;
   } catch (e) {
-    if (e instanceof ErreurSaisieCredit) return e.message;
+    if (e instanceof ErreurSaisieCredit) return erreur(e.message);
     console.error("[credits] erreur inattendue pendant le rattachement de prélèvements");
-    return MSG_RATTACHEMENT;
+    return erreur(MSG_RATTACHEMENT);
   }
   revalidatePath(`/credits/${creditId}`);
   revalidatePath("/comptes");
   revalidatePath("/comptes/a-classer");
-  return null;
+  return categorieGardee ? { texte: "Prélèvements rattachés. Ces prélèvements gardent leur catégorie actuelle.", erreur: false } : null;
 }

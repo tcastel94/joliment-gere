@@ -46,6 +46,9 @@ test("créer une fiche, voir l'écart, valider, la voir validée, rattacher les 
   await expect(page.getByTestId("ecart-repere")).toHaveText(
     `L'échéancier calculé diffère de ${euros(5733)} du capital restant dû indiqué par la banque au 10/${mois}/${annee}.`,
   );
+  const nomsDesMois: Record<string, [string, string]> = { "2024-02": ["février 2024", "mars 2024"], "2024-04": ["avril 2024", "mai 2024"] };
+  const [moisDebut, moisSuivant] = nomsDesMois[debut]!;
+  await expect(page.getByTestId("ecart-precision")).toHaveText(`Comparaison faite après l'échéance de ${moisDebut}.`);
   const premiere = page.locator(`[data-testid="echeance"][data-mois="${debut}"]`);
   await page.getByTestId("annee-echeancier").locator("summary", { hasText: annee! }).click();
   for (const montant of [44267, 12000, 1000, 11955733]) await expect(premiere).toContainText(euros(montant));
@@ -60,6 +63,9 @@ test("créer une fiche, voir l'écart, valider, la voir validée, rattacher les 
   // Rattacher les deux prélèvements fabriqués pour ce projet.
   await expect(page.getByTestId("prelevements-rattaches")).toHaveText("Aucun prélèvement rattaché à ce crédit.");
   const option = page.getByLabel("Prélèvements").locator("option", { hasText: libelleRattachement(projet) });
+  // Un groupe = un libellé ET un montant : l'option montre l'exemple, le montant, le nombre et la période.
+  await expect(option).toHaveText(`${libelleRattachement(projet)} · ${euros(57267)} · 2 prélèvements · de ${moisDebut} à ${moisSuivant}`);
+  await expect(page.getByText("Si le montant du prélèvement change, il faudra le rattacher à nouveau.")).toBeVisible();
   await page.getByLabel("Prélèvements").selectOption((await option.getAttribute("value"))!);
   await page.getByRole("button", { name: "Rattacher" }).click();
   await expect(page.getByTestId("prelevements-rattaches")).toHaveText("2 prélèvements rattachés à ce crédit.");

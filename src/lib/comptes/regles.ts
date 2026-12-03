@@ -152,14 +152,30 @@ export async function groupesAClasser(): Promise<GroupeAClasser[]> {
 }
 
 /**
- * Pose la règle « motif + sens + compte éventuel, sans fourchette » (`null` = condition absente, comparé avec `is not distinct from`) : crée si elle n'existe pas ; si elle existe avec une autre
- * cible, met cette cible à jour (l'utilisateur vient d'en décider autrement) ; sinon ne fait rien.
+ * Règle à poser : motif, compte (`null` = tous), sens (`null` = les deux), cible, origine et, facultatif,
+ * `montantCentimes` : montant exact (valeur absolue, en centimes), enregistré comme une fourchette dont les deux bornes
+ * sont égales. Sans montant, la règle n'a pas de fourchette (tous les montants). Une règle avec montant est plus précise
+ * qu'une règle sans montant pour le même motif et le même sens (une condition de plus) : elle l'emporte sur les
+ * opérations de ce montant, et les deux règles coexistent sans jamais se remplacer.
  */
-async function poserRegle(
-  tx: Tx,
-  r: { motif: string; compteId: string | null; sens: Sens | null; cible: Cible; origine: "classement" | "correction" },
-): Promise<"creee" | "mise_a_jour" | "inchangee"> {
+type RegleAPoser = {
+  motif: string;
+  compteId: string | null;
+  sens: Sens | null;
+  cible: Cible;
+  origine: "classement" | "correction";
+  montantCentimes?: number;
+};
+
+/**
+ * Pose la règle « motif + sens + compte éventuel + montant éventuel » (`null` = condition absente, comparé avec
+ * `is not distinct from` ; sans montant : fourchette absente, avec montant : bornes égales à ce montant) : crée si elle
+ * n'existe pas ; si elle existe avec une autre cible, met cette cible à jour (l'utilisateur vient d'en décider
+ * autrement) ; sinon ne fait rien. Une règle sans montant et une règle avec montant ne sont jamais la même règle.
+ */
+async function poserRegle(tx: Tx, r: RegleAPoser): Promise<"creee" | "mise_a_jour" | "inchangee"> {
   const cible = cibleDe(r.cible);
+  const montant = r.montantCentimes ?? null;
   const [existante] = await tx
     .select()
     .from(regleCategorisation)
@@ -168,14 +184,16 @@ async function poserRegle(
         eq(regleCategorisation.motif, r.motif),
         sql`${regleCategorisation.compteId} is not distinct from ${r.compteId}::uuid`,
         sql`${regleCategorisation.sens} is not distinct from ${r.sens}::text`,
-        isNull(regleCategorisation.montantMinCentimes),
-        isNull(regleCategorisation.montantMaxCentimes),
+        montant === null ? isNull(regleCategorisation.montantMinCentimes) : eq(regleCategorisation.montantMinCentimes, montant),
+        montant === null ? isNull(regleCategorisation.montantMaxCentimes) : eq(regleCategorisation.montantMaxCentimes, montant),
       ),
     )
     .orderBy(regleCategorisation.creeAt)
     .limit(1);
   if (!existante) {
-    await tx.insert(regleCategorisation).values({ motif: r.motif, compteId: r.compteId, sens: r.sens, ...cible, origine: r.origine });
+    await tx
+      .insert(regleCategorisation)
+      .values({ motif: r.motif, compteId: r.compteId, sens: r.sens, montantMinCentimes: montant, montantMaxCentimes: montant, ...cible, origine: r.origine });
     return "creee";
   }
   if (cleCible(existante) === cleCible(cible)) return "inchangee";
@@ -183,8 +201,8 @@ async function poserRegle(
   return "mise_a_jour";
 }
 
-/** Opérations `a_classer` (du compte et du sens donnés s'ils le sont) dont le libellé contient le motif. */
-async function candidates(tx: Tx, compteId: string | null, sens: Sens | null, motif: string): Promise<string[]> {
+/** Opérations `a_classer` (du compte, du sens et du montant absolu donnés s'ils le sont) dont le libellé contient le motif. */
+async function candidates(tx: Tx, compteId: string | null, sens: Sens | null, motif: string, montant: number | null): Promise<string[]> {
   const lignes = await tx
     .select({ id: operation.id })
     .from(operation)
@@ -194,22 +212,20 @@ async function candidates(tx: Tx, compteId: string | null, sens: Sens | null, mo
         compteId === null ? undefined : eq(operation.compteId, compteId),
         sens === null ? undefined : sens === "entree" ? gt(operation.montantCentimes, 0) : lt(operation.montantCentimes, 0),
         sql`strpos(${operation.libelleNormalise}, ${motif}) > 0`,
+        montant === null ? undefined : sql`abs(${operation.montantCentimes}) = ${montant}`,
       ),
     );
   return lignes.map((l) => l.id);
 }
 
 /**
- * Pose la règle (voir `poserRegle`) puis l'applique aux opérations `a_classer` du compte et du sens de la règle (s'ils y sont) dont le
- * libellé contient le motif. À appeler dans la transaction de l'action de l'utilisateur ; renvoie l'issue de la
+ * Pose la règle (voir `poserRegle`) puis l'applique aux opérations `a_classer` du compte, du sens et du montant de la
+ * règle (s'ils y sont) dont le libellé contient le motif. À appeler dans la transaction de l'action de l'utilisateur ; renvoie l'issue de la
  * pose et le nombre d'opérations classées.
  */
-export async function poserEtAppliquerRegle(
-  tx: Tx,
-  r: { motif: string; compteId: string | null; sens: Sens | null; cible: Cible; origine: "classement" | "correction" },
-): Promise<{ regle: "creee" | "mise_a_jour" | "inchangee"; classees: number }> {
+export async function poserEtAppliquerRegle(tx: Tx, r: RegleAPoser): Promise<{ regle: "creee" | "mise_a_jour" | "inchangee"; classees: number }> {
   const regle = await poserRegle(tx, r);
-  const classees = await appliquerReglesTx(tx, await candidates(tx, r.compteId, r.sens, r.motif));
+  const classees = await appliquerReglesTx(tx, await candidates(tx, r.compteId, r.sens, r.motif, r.montantCentimes ?? null));
   return { regle, classees };
 }
 
