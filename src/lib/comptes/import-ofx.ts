@@ -2,11 +2,13 @@
 // bascule classeur → fichiers, dédoublonnage par (jour, montant, rang), contrôle par les soldes d'un import au suivant.
 // Service pur côté serveur (l'action ne fait que l'appeler après `exigerSession()`) : il renvoie une issue simple et ne
 // laisse jamais passer de message brut pour un fichier illisible. Tout s'écrit en une transaction, verrouillée par
-// compte ; un contrôle en échec annule tout et n'enregistre, hors transaction, qu'une ligne `import_fichier` « echec ».
+// compte. Un solde qui ne raccorde pas annule tout (issue « ecart ») et n'enregistre, hors transaction, qu'une ligne
+// `import_fichier` « echec » ; l'utilisateur peut ensuite importer quand même (`accepterEcart`) : « ecart_accepte ».
+// L'écart n'est jamais journalisé (c'est un montant) : il n'est que dans `import_fichier` et dans l'issue.
 // Rien n'est journalisé ni écrit dans les logs qui contienne un libellé, un montant, un nom de fichier ou un numéro
 // de compte : le journal d'audit ne reçoit que des compteurs.
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, isNotNull, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { journaliser } from "@/lib/audit";
 import { empreinteOperation } from "@/lib/comptes/empreinte";
 import { instantDuJour, jourDeParis, normaliserLibelle } from "@/lib/comptes/libelle";
@@ -20,7 +22,7 @@ export const TAILLE_MAX_RELEVE = 5 * 1024 * 1024;
 
 export type NouveauCompte = { banque: string; libelle: string; titulaire: "commun" | "jeff" | "morgane"; type: "courant" | "epargne" };
 
-type Controle = "ok" | "premier_import" | "non_controle";
+type Controle = "ok" | "premier_import" | "non_controle" | "ecart_accepte";
 
 export type IssueImport =
   | {
@@ -37,7 +39,9 @@ export type IssueImport =
       controle: Controle;
     }
   | { etat: "compte_inconnu"; finNumero: string /* 4 derniers caractères */ }
-  | { etat: "refuse"; message: string };
+  | { etat: "refuse"; message: string }
+  /** Le solde ne raccorde pas : rien n'est importé, sauf nouvel appel avec `accepterEcart`. */
+  | { etat: "ecart"; ecartCentimes: number /* signé : solde annoncé − solde attendu */; message: string };
 
 /** Nombre d'opérations par requête d'insertion (12 colonnes : bien en dessous de la limite de paramètres). */
 const TAILLE_LOT = 500;
@@ -50,7 +54,7 @@ const MSG_NOUVEAU_COMPTE = "Indiquez la banque, le nom, le titulaire et le type 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Compte = typeof compteBancaire.$inferSelect;
 type LigneImport = typeof importFichier.$inferInsert;
-type OptionsImport = { compteId?: string; nouveauCompte?: NouveauCompte };
+type OptionsImport = { compteId?: string; nouveauCompte?: NouveauCompte; accepterEcart?: boolean };
 
 const refuse = (message: string): IssueImport => ({ etat: "refuse", message });
 
@@ -91,7 +95,26 @@ function bornes(ops: OperationOfx[]): { min: string; max: string } | null {
   return { min, max };
 }
 
-const estControle = (c: string): c is Controle => c === "ok" || c === "premier_import" || c === "non_controle";
+const estControle = (c: string): c is Controle =>
+  c === "ok" || c === "premier_import" || c === "non_controle" || c === "ecart_accepte";
+
+/**
+ * Message d'un écart de solde. `ecartCentimes` = solde annoncé par la banque − solde attendu (solde de référence +
+ * opérations connues de la base) = somme nette des opérations réelles absentes de la base (ou présentes en trop).
+ * - écart < 0 : la banque annonce moins que prévu → il manque des sorties dans la base (cas d'un trou entre deux
+ *   exports, presque toujours fait de dépenses) : « il manque X d'opérations » ;
+ * - écart > 0 : la banque annonce plus que prévu → la base compte des sorties en trop (ou il manque une entrée) :
+ *   « il y a X d'opérations en trop ».
+ * X est la valeur absolue de l'écart ; le message ne contient aucune autre donnée du fichier.
+ */
+export function messageEcart(ecartCentimes: number): string {
+  const montant = formaterEuros(Math.abs(ecartCentimes));
+  const constat = ecartCentimes < 0 ? `il manque ${montant} d'opérations` : `il y a ${montant} d'opérations en trop`;
+  return (
+    `Le solde ne raccorde pas avec le relevé précédent : ${constat}. ` +
+    "Refaites un export dont la période recouvre celle du précédent, ou importez quand même : l'écart restera signalé."
+  );
+}
 
 /** Import du même fichier (même sha256) déjà réussi, ou null. Une ligne « echec » ne compte pas. */
 async function importReussi(executant: Tx | typeof db, sha256: string) {
@@ -156,6 +179,8 @@ async function resoudreCompte(
     if (!UUID.test(options.compteId)) return { issue: refuse(MSG_COMPTE_ABSENT) };
     const [choisi] = await tx.select().from(compteBancaire).where(eq(compteBancaire.id, options.compteId)).for("update");
     if (!choisi) return { issue: refuse(MSG_COMPTE_ABSENT) };
+    // Rattaché à ce fichier entre-temps par un dépôt simultané : c'est bien le compte du relevé.
+    if (choisi.identifiantOfx === identifiant) return { compte: choisi, cree: false };
     if (choisi.identifiantOfx !== null) return { issue: refuse(MSG_AUTRE_COMPTE) };
     await tx.update(compteBancaire).set({ identifiantOfx: identifiant }).where(eq(compteBancaire.id, choisi.id));
     return { compte: { ...choisi, identifiantOfx: identifiant }, cree: false };
@@ -211,10 +236,16 @@ async function dejaEnBase(tx: Tx, compteId: string, min: string, max: string): P
 }
 
 /**
- * Contrôle par les soldes (spec §8.2) : solde comptable A du dernier import antérieur + opérations du compte (toutes
- * sources) des jours ]A, B] = solde B du fichier, au centime. Renvoie le résultat, ou l'écart (non nul) en centimes.
+ * Contrôle par les soldes (spec §8.2) : solde comptable A du dernier import de référence antérieur + opérations du
+ * compte (toutes sources) des jours ]A, B] = solde B du fichier, au centime. Un import « écart accepté » sert de
+ * référence comme les autres (son solde est celui de la banque). Renvoie le résultat, ou l'écart non nul, signé :
+ * solde annoncé − solde attendu.
  */
-async function controlerSoldes(tx: Tx, compteId: string, solde: ReleveOfx["solde"]): Promise<Controle | { ecart: number }> {
+async function controlerSoldes(
+  tx: Tx,
+  compteId: string,
+  solde: ReleveOfx["solde"],
+): Promise<"ok" | "premier_import" | "non_controle" | { ecart: number }> {
   if (!solde || solde.type === "disponible") return "non_controle";
   const [precedent] = await tx
     .select({ centimes: importFichier.soldeFinCentimes, at: importFichier.soldeFinAt })
@@ -223,7 +254,7 @@ async function controlerSoldes(tx: Tx, compteId: string, solde: ReleveOfx["solde
       and(
         eq(importFichier.compteId, compteId),
         eq(importFichier.typeSolde, "comptable"),
-        ne(importFichier.controle, "echec"),
+        inArray(importFichier.controle, ["ok", "premier_import", "ecart_accepte"]),
         isNotNull(importFichier.soldeFinCentimes),
         lt(importFichier.soldeFinAt, instantDuJour(solde.jour)),
       ),
@@ -244,7 +275,7 @@ async function controlerSoldes(tx: Tx, compteId: string, solde: ReleveOfx["solde
     );
   const sommeCentimes = Number(somme);
   if (!Number.isSafeInteger(sommeCentimes)) throw new Error("Somme des opérations hors des entiers sûrs.");
-  const ecart = precedent.centimes + sommeCentimes - solde.centimes;
+  const ecart = solde.centimes - (precedent.centimes + sommeCentimes);
   return ecart === 0 ? "ok" : { ecart };
 }
 
@@ -350,12 +381,29 @@ async function importerDansTransaction(
   const ajoutees = operationIds.length;
   const dejaConnues = gardees.length - ajoutees;
 
-  const controle = await controlerSoldes(tx, compte.id, releve.solde);
-  if (typeof controle !== "string") {
+  const resultatControle = await controlerSoldes(tx, compte.id, releve.solde);
+  let controle: Controle;
+  let ecartCentimes: number | null = null;
+  if (typeof resultatControle === "string") {
+    controle = resultatControle;
+  } else if (options.accepterEcart) {
+    // Confirmé par l'utilisateur : importé, l'écart reste enregistré et le solde devient la nouvelle référence.
+    controle = "ecart_accepte";
+    ecartCentimes = resultatControle.ecart;
+  } else {
     // L'échec est rattaché au compte, sauf s'il vient d'être créé (sa création est annulée avec le reste).
-    throw new EchecControle(controle.ecart, { ...ligne, compteId: cree ? null : compte.id, dejaConnues, controle: "echec" });
+    throw new EchecControle(resultatControle.ecart, {
+      ...ligne,
+      compteId: cree ? null : compte.id,
+      dejaConnues,
+      controle: "echec",
+      ecartCentimes: resultatControle.ecart,
+    });
   }
-  await tx.update(importFichier).set({ importees: ajoutees, dejaConnues, controle }).where(eq(importFichier.id, importId));
+  await tx
+    .update(importFichier)
+    .set({ importees: ajoutees, dejaConnues, controle, ecartCentimes })
+    .where(eq(importFichier.id, importId));
 
   return {
     ajout: {
@@ -408,10 +456,7 @@ export async function importerOfx(octets: Buffer, utilisateurId: string, options
       cible: importId,
       details: { lues: releve.operations.length, ajoutees: 0, controle: "echec" },
     });
-    return refuse(
-      `Le solde ne raccorde pas avec le relevé précédent (écart de ${formaterEuros(Math.abs(e.ecartCentimes))}). ` +
-        "Refaites un export dont la période recouvre celle du précédent.",
-    );
+    return { etat: "ecart", ecartCentimes: e.ecartCentimes, message: messageEcart(e.ecartCentimes) };
   }
   if ("issue" in resultat) return resultat.issue;
 

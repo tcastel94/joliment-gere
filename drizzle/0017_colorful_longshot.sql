@@ -1,0 +1,1 @@
+ALTER TABLE "import_fichier" ADD COLUMN "ecart_centimes" integer;

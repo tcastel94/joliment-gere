@@ -3,7 +3,7 @@
 // Les relevés sont les fixtures fabriquées de tests/fixtures/ofx ou des OFX construits ici par `genererOfx`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { importerOfx, TAILLE_MAX_RELEVE, type IssueImport, type NouveauCompte } from "@/lib/comptes/import-ofx";
 import { instantDuJour } from "@/lib/comptes/libelle";
@@ -141,6 +141,22 @@ describe("reconnaissance du compte", () => {
     expect(await compter()).toEqual({ comptes: 1, operations: 6, imports: 1 });
   });
 
+  test("imports simultanés d'un même nouveau compte : un seul compte, opérations une seule fois", async () => {
+    const issues = await Promise.all(Array.from({ length: 5 }, () => importerOfx(lire("sgml-utf8.ofx"), uid, { nouveauCompte: NOUVEAU })));
+    expect(issues.map((r) => importe(r).ajoutees).sort()).toEqual([0, 0, 0, 0, 6]);
+    expect(await compter()).toEqual({ comptes: 1, operations: 6, imports: 1 });
+  });
+
+  test("imports simultanés rattachant le même compte par compteId : aucun refus, opérations une seule fois", async () => {
+    const [c] = await db
+      .insert(compteBancaire)
+      .values({ ...NOUVEAU, suiviDepuis: instantDuJour("2020-01-01") })
+      .returning({ id: compteBancaire.id });
+    const issues = await Promise.all(Array.from({ length: 5 }, () => importerOfx(lire("xml-202.ofx"), uid, { compteId: c!.id })));
+    expect(issues.map((r) => importe(r).ajoutees).sort()).toEqual([0, 0, 0, 0, 6]);
+    expect(await compter()).toEqual({ comptes: 1, operations: 6, imports: 1 });
+  });
+
   test("compteId : le compte reçoit l'identifiant du fichier", async () => {
     const [c] = await db
       .insert(compteBancaire)
@@ -212,7 +228,7 @@ describe("dédoublonnage", () => {
 });
 
 describe("contrôle par les soldes", () => {
-  test("Review Focus 1 : trou entre deux exports → refusé, rien d'importé, échec enregistré ; un export corrigé passe", async () => {
+  test("Review Focus 1 : trou entre deux exports → écart, rien d'importé, échec enregistré ; un export corrigé passe", async () => {
     const premier = Array.from({ length: 10 }, (_, i) => ({ jour: jour(2024, 7, i + 1), montant: "-10.00" }));
     importe(
       await importerOfx(genererOfx({ ops: premier, solde: { montant: "500.00", jour: "2024-07-10" } }), uid, { nouveauCompte: NOUVEAU }),
@@ -221,16 +237,18 @@ describe("contrôle par les soldes", () => {
     const second = Array.from({ length: 6 }, (_, i) => ({ jour: jour(2024, 7, i + 15), montant: "-5.00" }));
     const fichier2 = genererOfx({ debut: "2024-07-15", fin: "2024-07-20", ops: second, solde: { montant: "457.66", jour: "2024-07-20" } });
     const r = await importerOfx(fichier2, uid);
-    expect(r.etat).toBe("refuse");
+    // Solde annoncé 457,66 − solde attendu 470,00 = −12,34 : il manque une sortie de 12,34 € dans la base.
     expect(r).toEqual({
-      etat: "refuse",
+      etat: "ecart",
+      ecartCentimes: -1234,
       message:
-        "Le solde ne raccorde pas avec le relevé précédent (écart de 12,34 €). Refaites un export dont la période recouvre celle du précédent.",
+        "Le solde ne raccorde pas avec le relevé précédent : il manque 12,34\u00a0€ d'opérations. Refaites un export dont la " +
+        "période recouvre celle du précédent, ou importez quand même : l'écart restera signalé.",
     });
     expect((await compter()).operations).toBe(10);
     const echecs = await db.select().from(importFichier).where(eq(importFichier.controle, "echec"));
     expect(echecs).toHaveLength(1);
-    expect(echecs[0]).toMatchObject({ importees: 0, lues: 6, soldeFinCentimes: 45766 });
+    expect(echecs[0]).toMatchObject({ importees: 0, lues: 6, soldeFinCentimes: 45766, ecartCentimes: -1234 });
 
     // Export corrigé, du 8 au 20 juillet, avec l'opération du 12.
     const corrige = [
@@ -245,7 +263,51 @@ describe("contrôle par les soldes", () => {
     const r4 = importe(await importerOfx(fichier2, uid));
     expect(r4).toMatchObject({ ajoutees: 0, dejaConnues: 6, controle: "ok" });
     expect(await db.select().from(importFichier).where(eq(importFichier.controle, "echec"))).toHaveLength(0);
+    expect(await db.select().from(importFichier).where(isNotNull(importFichier.ecartCentimes))).toHaveLength(0);
     expect(await compter()).toMatchObject({ operations: 17, imports: 3 });
+  });
+
+  test("écart accepté explicitement : importé, écart enregistré, son solde sert de référence au relevé suivant", async () => {
+    const premier = Array.from({ length: 10 }, (_, i) => ({ jour: jour(2024, 7, i + 1), montant: "-10.00" }));
+    importe(
+      await importerOfx(genererOfx({ ops: premier, solde: { montant: "500.00", jour: "2024-07-10" } }), uid, { nouveauCompte: NOUVEAU }),
+    );
+    const second = Array.from({ length: 6 }, (_, i) => ({ jour: jour(2024, 7, i + 15), montant: "-5.00" }));
+    const fichier2 = genererOfx({ ops: second, solde: { montant: "457.66", jour: "2024-07-20" } });
+    expect(await importerOfx(fichier2, uid)).toMatchObject({ etat: "ecart", ecartCentimes: -1234 });
+    expect((await compter()).operations).toBe(10);
+
+    const r = importe(await importerOfx(fichier2, uid, { accepterEcart: true }));
+    expect(r).toMatchObject({ ajoutees: 6, dejaConnues: 0, controle: "ecart_accepte" });
+    expect((await compter()).operations).toBe(16);
+    const lignes = await db.select().from(importFichier).where(isNotNull(importFichier.ecartCentimes));
+    expect(lignes).toHaveLength(1);
+    expect(lignes[0]).toMatchObject({ controle: "ecart_accepte", ecartCentimes: -1234, importees: 6, soldeFinCentimes: 45766 });
+    expect(await db.select().from(importFichier).where(eq(importFichier.controle, "echec"))).toHaveLength(0);
+
+    // Relevé suivant, qui recouvre le précédent du 18 au 20 : contrôlé contre le solde accepté (457,66 − 5 × 5,00).
+    const suivant = Array.from({ length: 8 }, (_, i) => ({ jour: jour(2024, 7, i + 18), montant: "-5.00" }));
+    const r3 = importe(
+      await importerOfx(genererOfx({ ops: suivant, solde: { montant: "432.66", jour: "2024-07-25" } }), uid, { accepterEcart: true }),
+    );
+    expect(r3).toMatchObject({ ajoutees: 5, dejaConnues: 3, controle: "ok" });
+
+    // Journal : le résultat « ecart_accepte » y figure, jamais le montant de l'écart.
+    const audit = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.import"));
+    expect(audit.some((a) => JSON.stringify(a.details).includes("ecart_accepte"))).toBe(true);
+    expect(JSON.stringify(audit)).not.toMatch(/1234|12,34|12\.34|45766/);
+  });
+
+  test("solde annoncé plus haut que prévu → écart positif, « en trop »", async () => {
+    const premier = [{ jour: "2024-08-01", montant: "-10.00" }];
+    importe(
+      await importerOfx(genererOfx({ ops: premier, solde: { montant: "100.00", jour: "2024-08-01" } }), uid, { nouveauCompte: NOUVEAU }),
+    );
+    const r = await importerOfx(genererOfx({ ops: [{ jour: "2024-08-02", montant: "-5.00" }], solde: { montant: "105.00", jour: "2024-08-02" } }), uid);
+    expect(r).toMatchObject({ etat: "ecart", ecartCentimes: 1000 });
+    if (r.etat === "ecart") expect(r.message).toContain("il y a 10,00\u00a0€ d'opérations en trop");
+    if (r.etat === "ecart") expect(r.message).toContain("recouvre");
+    expect((await compter()).operations).toBe(1);
   });
 
   test("solde disponible seul (xml-220) → non contrôlé, opérations importées", async () => {

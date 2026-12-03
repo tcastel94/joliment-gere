@@ -35,7 +35,8 @@ export const NATURES = [
 ] as const;
 export const TYPES_IMPORT = ["ofx", "classeur"] as const;
 export const TYPES_SOLDE = ["comptable", "disponible"] as const;
-export const CONTROLES_IMPORT = ["ok", "premier_import", "non_controle", "echec"] as const;
+/** `echec` : écart refusé (rien d'importé) ; `ecart_accepte` : importé malgré l'écart, sur confirmation explicite. */
+export const CONTROLES_IMPORT = ["ok", "premier_import", "non_controle", "echec", "ecart_accepte"] as const;
 export const PRECISIONS_DATE = ["jour", "mois"] as const;
 export const ETATS_OPERATION = ["sur", "a_classer"] as const;
 export const SOURCES_OPERATION = ["classeur", "fichier"] as const;
@@ -83,6 +84,8 @@ export const importFichier = pgTable("import_fichier", {
   soldeFinAt: timestamp("solde_fin_at", { withTimezone: true }),
   typeSolde: text("type_solde", { enum: TYPES_SOLDE }),
   controle: text("controle", { enum: CONTROLES_IMPORT }).notNull(),
+  /** Écart du contrôle des soldes (`echec`, `ecart_accepte`), signé : solde annoncé − solde attendu. */
+  ecartCentimes: integer("ecart_centimes"),
   utilisateurId: uuid("utilisateur_id").references(() => utilisateur.id),
   creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
 });
