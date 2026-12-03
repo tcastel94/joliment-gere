@@ -1,0 +1,219 @@
+# Recette du bloc 2a : comptes bancaires, historique depuis 2019 et crédits
+
+Fonction `jg` à définir comme dans `docs/exploitation.md`. URL : `https://clawhost.<tailnet>.ts.net`. Aucune donnée
+réelle dans ce fichier : ni banque, ni compte, ni montant, ni libellé. Les tableaux à remplir à la main le sont sur une
+**copie hors du dépôt** (ou avec des désignations neutres : « banque à fenêtre de six mois », « compte joint »…).
+
+Les numéros (1 à 7) renvoient aux critères d'acceptation du §14 de la spec
+(`docs/superpowers/specs/2026-12-03-joliment-gere-bloc2-comptes-design.md`). Les requêtes SQL se lancent dans la base de
+production, en lecture seule :
+
+```bash
+jg podman exec -i systemd-joliment-db psql -U "<POSTGRES_USER>" -d "<POSTGRES_DB>" <<'SQL'
+-- requête ici
+SQL
+```
+
+> Le tag git `bloc-2a` n'est posé qu'après validation de la recette manuelle par Jeff et Morgane.
+
+## Partie automatique (poste de dev)
+
+- [ ] **Step 1 : tout est vert**, jamais en parallèle : `pnpm verifier`, `pnpm test:e2e` (pc et telephone),
+  `pnpm test:bats`. Résultats : à consigner (date, commit, nombres de tests).
+
+## Mise en service sur clawhost
+
+À faire par Jeff, dans l'ordre de la partie « Bloc 2a » de `docs/exploitation.md`.
+
+- [ ] **Step 2 : déploiement** : image reconstruite, `jg systemctl --user status 'joliment-*'` montre trois unités
+  actives ; l'entrée « Comptes » est dans le menu ; l'écran « Comptes » s'ouvre (« Ce qui entre et ce qui sort, mois
+  par mois. »). Sauvegarde faite avant l'import (`jg systemctl --user start jg-sauvegarde.service`).
+
+## Import du classeur
+
+- [ ] **Step 3 : import à blanc puis réel** (partie 2 de l'exploitation) : la dernière relance à blanc affiche « Aucune
+  décision en attente : relancez avec --appliquer pour importer. » ; `--appliquer` affiche « Import du classeur
+  terminé. ». Bilan obtenu : ___ nouvelles, ___ mises à jour, ___ supprimées, ___ conservées.
+- [ ] **Critère 1 : totaux égaux au classeur, au centime, par année et par compte.** Requête « par année et par compte »
+  de l'exploitation (partie 2.3) comparée au classeur (lignes « Passé » des comptes non exclus, jusqu'à décembre 2023) :
+
+  | Compte (désignation neutre) | Année | Lignes appli | Entrées appli | Sorties appli | Entrées classeur | Sorties classeur | Égal ? |
+  |---|---|---|---|---|---|---|---|
+  | | | | | | | | |
+
+  - [ ] Le compte rendu donne, par année, les lignes écartées par motif (« prévisionnel », « total », « sans
+    montant », « compte exclu »…), et leur nombre est plausible au regard du classeur.
+  - [ ] **Comparaison à l'écran** : « Comptes » → « Année par année », vue « Tout le foyer » : colonnes 2019 à 2023 des
+    tableaux « Totaux par année » et « Par catégorie » égales au classeur, aux lignes classées « Transfert interne »
+    près (elles ne comptent pas à l'écran, voir l'exploitation).
+  - [ ] **Relance sans doublon** : relancer `--appliquer` → « Opérations : 0 nouvelles, 0 mises à jour,
+    0 supprimées, 0 conservées. » ; la requête ci-dessus redonne exactement les mêmes chiffres.
+- [ ] **Critère 2 : rien d'interdit en base.**
+  - [ ] Aucune ligne « Prévisionnel » : aucune opération du classeur après la bascule, résultat `0` :
+    `select count(*) from operation where source = 'classeur' and date_operation >= timestamptz '2024-01-01 00:00 Europe/Paris';`
+    et le total des lignes importées est égal à la somme des « importées » du compte rendu.
+  - [ ] Aucun compte professionnel : `select banque, libelle, titulaire, type from compte_bancaire order by 1, 2;`
+    ne liste que des comptes du foyer.
+  - [ ] Rien de l'onglet « Divers » : aucune catégorie, aucun compte ni libellé d'opération n'en vient
+    (`select nom, nature from categorie order by 1;` relu ; l'import ne lit que l'onglet « COMPTES »).
+
+## Relevés bancaires
+
+- [ ] **Step 4 : premier relevé de chaque compte** : la question « À quel compte appartient ce relevé (numéro
+  finissant par XXXX) ? » apparaît ; le compte du classeur est choisi ; le compte rendu mentionne « déjà dans le
+  classeur » quand l'export commence avant 2024, et « Premier relevé de ce compte : solde enregistré. » (ou « Solde non
+  vérifiable pour cette banque. » pour la banque dont le relevé ne donne qu'un solde disponible).
+- [ ] **Step 5 : deux exports réels successifs par banque**, le second recouvrant le premier de quelques jours
+  (partie 3 de l'exploitation). Contrôle recalculé pour chaque compte, sur ses deux derniers relevés (attendu : `0`
+  pour les banques à solde comptable ; pour la banque à solde disponible, noter l'écart des deux passages) :
+
+  ```sql
+  with i as (
+    select i.compte_id, i.type_solde, i.solde_fin_centimes as solde,
+           (i.solde_fin_at at time zone 'Europe/Paris')::date as jour,
+           row_number() over (partition by i.compte_id order by i.solde_fin_at desc, i.cree_at desc) as rang
+    from import_fichier i
+    where i.type = 'ofx' and i.controle <> 'echec' and i.solde_fin_centimes is not null
+  )
+  select c.libelle, b.type_solde, a.jour as jour_precedent, b.jour as jour_dernier,
+         b.solde - a.solde - coalesce((
+           select sum(o.montant_centimes) from operation o
+           where o.compte_id = b.compte_id
+             and (o.date_operation at time zone 'Europe/Paris')::date > a.jour
+             and (o.date_operation at time zone 'Europe/Paris')::date <= b.jour), 0) as ecart_centimes
+  from i a
+  join i b on b.compte_id = a.compte_id and a.rang = 2 and b.rang = 1
+  join compte_bancaire c on c.id = b.compte_id
+  order by 1;
+  ```
+
+  | Banque (désignation neutre) | Type de solde | Export 1 (période) | Phrase obtenue | Export 2 (période, jours recouverts) | Phrase obtenue | « déjà connues » | Écart recalculé (centimes) |
+  |---|---|---|---|---|---|---|---|
+  | banque à fenêtre de six mois | | | | | | | |
+  | banque à fenêtre d'environ un an | | | | | | | |
+  | banque à fenêtre d'environ deux ans | | | | | | | |
+  | banque dont le relevé ne donne qu'un solde disponible | disponible | | « Solde non vérifiable pour cette banque. » | | « Solde non vérifiable pour cette banque. » | | |
+
+  - [ ] Banques à solde comptable : « Solde vérifié. » au second export, écart recalculé `0`.
+  - [ ] Banque à solde disponible : deux écarts notés (premier passage ___, second passage ___) ; s'ils sont nuls et
+    stables, le contrôle pourrait être activé pour elle (décision à prendre avec Jeff, aucun changement dans 2a).
+- [ ] **Critère 3 : aucun doublon, quatre variantes lues, solde qui ne raccorde pas refusé, mauvais compte refusé.**
+  - [ ] Le même fichier déposé une seconde fois : « 0 opération ajoutée, N déjà connues, … 0 à classer. » suivi de la
+    phrase de contrôle du premier dépôt ; le nombre d'opérations du compte ne change pas.
+  - [ ] Les deux exports qui se recouvrent du Step 5 : les jours recouverts sont comptés « déjà connues », et le
+    nombre d'opérations du compte en base augmente seulement des opérations nouvelles.
+  - [ ] Les quatre banques (quatre variantes OFX) ont été lues sans refus.
+  - [ ] Un fichier qui ne raccorde pas n'importe rien : couvert par les tests d'intégration (« Review Focus 1 : trou
+    entre deux exports → écart, rien d'importé, échec enregistré ; un export corrigé passe ») ; en réel, si le message
+    « Le solde ne raccorde pas avec le relevé précédent. … » apparaît, « Annuler » donne « Relevé non importé. » et le
+    nombre d'opérations du compte ne change pas.
+  - [ ] Mauvais compte : une fois un compte rattaché, ses relevés sont reconnus par leur numéro et la question du
+    compte ne réapparaît plus (aucun moyen de les déposer ailleurs) ; le refus « Ce fichier vient d'un autre compte. »
+    est couvert par le test d'intégration « fichier d'un autre compte déposé avec compteId → refusé, rien d'écrit ».
+    Attention : à la **première** question, un compte sans numéro choisi par erreur est accepté (voir l'exploitation,
+    partie 3) : vérifier chaque réponse avant « Importer ».
+
+## Classement
+
+- [ ] **Step 6 : premier classement chronométré** (écran « À classer ») : nombre de groupes au départ ___, opérations à
+  classer au départ ___ ; durée pour classer les groupes les plus nombreux ___ min ; opérations restant à classer ___.
+  Les « Virements entre vos comptes ? » confirmés par « Oui » disparaissent des entrées et sorties.
+- [ ] **Critère 5 : rien d'incertain affiché comme classé ; une correction avec règle classe les semblables.**
+  - [ ] Écran « Comptes » : toute opération non classée est sous la ligne « À classer », jamais sous une catégorie.
+  - [ ] Ouvrir une ligne, corriger une opération en cochant « Faire pareil pour les opérations semblables »,
+    « Enregistrer » : les opérations semblables encore à classer suivent ; une opération déjà classée n'a pas bougé.
+
+## Écran Comptes et Année par année
+
+- [ ] **Critère 4 : les trois vues et le filtre par bien égaux au SQL ; un virement interne ne change rien.** Pour
+  deux mois au moins (un mois du classeur, un mois de relevés), comparer les tuiles « Entrées » et « Sorties » des vues
+  « Tout le foyer », « La maison », « Le locatif » (et chaque bien du filtre) avec la requête ci-dessous (bornes du mois
+  à changer ; montants en centimes) :
+
+  ```sql
+  with o as (
+    select o.montant_centimes as m, o.etat, o.bien_id, cat.nature, b.type as type_bien, b.nom as bien
+    from operation o
+    left join categorie cat on cat.id = o.categorie_id
+    left join bien b on b.id = o.bien_id
+    where o.date_operation >= timestamptz '2024-01-01 00:00 Europe/Paris'
+      and o.date_operation <  timestamptz '2024-02-01 00:00 Europe/Paris'
+      and o.montant_centimes <> 0
+      and (o.etat <> 'sur' or cat.nature is distinct from 'transfert_interne')
+  )
+  select 'foyer' as vue, coalesce(sum(m) filter (where m > 0), 0) as entrees_centimes,
+         coalesce(-sum(m) filter (where m < 0), 0) as sorties_centimes from o
+  union all
+  select 'maison', coalesce(sum(m) filter (where m > 0), 0), coalesce(-sum(m) filter (where m < 0), 0) from o
+  where type_bien = 'residence_principale'
+     or (bien_id is null and etat = 'sur' and nature in ('vie_courante', 'confort', 'revenu'))
+  union all
+  select 'locatif', coalesce(sum(m) filter (where m > 0), 0), coalesce(-sum(m) filter (where m < 0), 0) from o
+  where type_bien = 'locatif'
+  union all
+  (select 'locatif : ' || bien, coalesce(sum(m) filter (where m > 0), 0), coalesce(-sum(m) filter (where m < 0), 0) from o
+   where type_bien = 'locatif' group by bien order by bien);
+  ```
+
+  - [ ] Les six chiffres (trois vues × entrées, sorties) et ceux de chaque bien sont égaux à l'écran.
+  - [ ] En vue « Tout le foyer », la ligne « Non réparti » regroupe les charges, travaux et achats sans bien.
+  - [ ] Un virement confirmé (« Oui ») dont les deux opérations sont dans le même mois : les « Entrées » et les
+    « Sorties » de ce mois baissent chacune de son montant, le « Résultat du mois » ne change pas, et la paire
+    n'apparaît plus dans aucune ligne.
+- [ ] **Critère 7 : comparaison de 2019 à l'année en cours ; trous marqués avec le nom du compte.** Écran « Année par
+  année » : une colonne par année de 2019 à l'année en cours (marquée « en cours ») ; chaque année trouée porte
+  « incomplet » et la ligne « AAAA incomplet : il manque … » nomme les comptes ; l'« Écart avec l'année d'avant » vaut
+  « — » dès qu'une des deux années est incomplète.
+- [ ] **Step 7 : mois incomplets attendus constatés à l'écran.** Règle (spec §7, « Trous ») appliquée compte par
+  compte, puis vérifiée mois par mois sur l'écran « Comptes » (bandeau « Mois incomplet : il manque <comptes>. ») :
+  - de 2019 à décembre 2023 : **aucun** mois incomplet pour un compte venu du classeur (il est couvert de son premier
+    mois dans le classeur à décembre 2023) ; un compte créé par « Nouveau compte » n'est suivi qu'à partir de sa
+    première opération ;
+  - à partir de janvier 2024, pour un compte du classeur : **incomplet de janvier 2024 jusqu'au mois du premier jour
+    de son premier export, ce mois compris** (sauf si l'export commence le 1er du mois). La banque dont l'export remonte
+    avant 2024 n'a aucun trou ; les trois autres en ont un ;
+  - un compte du classeur encore ouvert (sans `closLe`) et jamais exporté : **tous les mois depuis janvier 2024** ;
+  - un jour manquant entre deux exports (export sans recouvrement) : le ou les mois de ce trou ;
+  - le mois précédent est incomplet si le dernier export d'un compte s'arrête avant son dernier jour ; le mois en
+    cours affiche « Mois en cours : chiffres provisoires. » à la place.
+
+  | Compte (désignation neutre) | Premier jour du premier export | Mois incomplets attendus | Constatés à l'écran | Conforme ? |
+  |---|---|---|---|---|
+  | | | | | |
+
+## Crédits
+
+- [ ] **Critère 6 : une fiche par crédit ; fiche non validée hors des totaux ; découpage égal à l'échéancier.**
+  - [ ] Écran « Crédits » : une fiche par crédit en cours (immobiliers et consommation), chacune « validée ».
+  - [ ] Fiche « à valider » (avant validation, ou après « Modifier ») : son prélèvement rattaché s'affiche sur l'écran
+    « Comptes » **sans** ligne « dont capital … · intérêts … · assurance … » ; après « Valider la fiche », la ligne
+    apparaît.
+  - [ ] Pour un mois et un crédit seul sur sa ligne de catégorie, « dont capital … · intérêts … · assurance … » est
+    égal à la ligne du même mois dans l'« Échéancier » de la fiche (colonnes « Capital », « Intérêts », « Assurance »).
+  - [ ] La mensualité compte en entier dans les « Sorties » : le découpage ne retire rien du total.
+- [ ] **Step 8 : écart de chaque fiche au point de repère** (capital restant dû lu chez la banque), phrase lue sur la
+  fiche (« L'échéancier calculé correspond au capital restant dû… » ou « … diffère de X … ») :
+
+  | Crédit (désignation neutre) | Date du repère | Écart affiché | Commentaire (différé, préfinancement…) |
+  |---|---|---|---|
+  | | | | |
+
+  - [ ] Un écart non nul est compris et commenté (un prêt à phases peut justifier une lecture des tableaux PDF plus
+    tard, spec §11).
+
+## Téléphone
+
+- [ ] **Step 9 : vérification sur téléphone** (Tailscale actif) : écran « Comptes » lisible (tuiles, changement de mois,
+  onglets de vue), « Ajouter un relevé » accepte un fichier OFX depuis le téléphone, « À classer » permet de classer
+  un groupe, « Année par année » défile horizontalement avec la première colonne visible, une fiche de crédit et son
+  échéancier se lisent.
+
+## Décision
+
+- [ ] **Step 10 : validation** : tout ce qui précède est coché, les tableaux sont remplis (hors du dépôt), les écarts
+  sont expliqués. Alors seulement, Jeff pose le tag : `git commit` de ce fichier mis à jour
+  (`docs: recette du bloc 2a validée`), puis `git tag bloc-2a`.
+
+Décision sur la lecture des relevés PDF pour combler les trous (spec §7, option 2) : ☐ à faire ☐ inutile.
+
+Date de la recette manuelle : __ / __ / ____ ; validée par : Jeff ☐ Morgane ☐
