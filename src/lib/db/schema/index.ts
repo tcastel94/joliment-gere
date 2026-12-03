@@ -10,3 +10,5 @@ export * from "./documents";
 export * from "./drive";
 export * from "./fragments";
 export * from "./assistant";
+export * from "./comptes";
+export * from "./credits";

@@ -40,3 +40,12 @@ test("l'extension vector est installée", async () => {
   const r = await db.execute(sql`select extversion from pg_extension where extname = 'vector'`);
   expect(r.rows).toHaveLength(1);
 });
+
+test("le référentiel des comptes est en place", async () => {
+  const cat = await db.execute(sql`select nature from categorie where nom = 'Transfert interne'`);
+  expect(cat.rows).toEqual([{ nature: "transfert_interne" }]);
+  const biens = await db.execute(sql`select count(*)::int as n,
+    count(*) filter (where type = 'residence_principale')::int as principales,
+    count(*) filter (where type = 'residence_principale' and nom = 'BCR')::int as bcr from bien`);
+  expect(biens.rows).toEqual([{ n: 10, principales: 1, bcr: 1 }]);
+});
