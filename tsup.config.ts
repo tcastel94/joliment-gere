@@ -1,5 +1,5 @@
 // Construction du worker et des scripts d'exploitation (migrations, création de compte) : dist/worker.js, dist/migrer.js,
-// dist/creer-utilisateur.js, dist/definir-secret.js, dist/questions-reference.js, dist/reclasser-images-mails.js. Worker : src/worker/index.ts → dist/worker.js (CommonJS, Node 22) ; alias « @/ » résolu via tsconfig.
+// dist/creer-utilisateur.js, dist/definir-secret.js, dist/questions-reference.js, dist/reclasser-images-mails.js, dist/import-classeur.js. Worker : src/worker/index.ts → dist/worker.js (CommonJS, Node 22) ; alias « @/ » résolu via tsconfig.
 import { defineConfig } from "tsup";
 
 export default defineConfig({
@@ -10,6 +10,7 @@ export default defineConfig({
     "definir-secret": "scripts/definir-secret.ts",
     "questions-reference": "scripts/questions-reference.ts",
     "reclasser-images-mails": "scripts/reclasser-images-mails.ts",
+    "import-classeur": "scripts/import-classeur.ts",
   },
   outDir: "dist",
   format: ["cjs"],
