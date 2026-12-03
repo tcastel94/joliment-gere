@@ -217,8 +217,11 @@ import au suivant** : solde connu à la date A + somme des opérations enregistr
 date B, au centime. Conséquences :
 - Le **premier** import d'un compte ne peut pas être contrôlé ; le compte rendu le dit (« solde enregistré, pas encore
   de point de comparaison »).
-- Si le contrôle échoue, **aucune opération du fichier n'est importée**, le fichier est signalé « à vérifier » et le
-  message donne l'écart. Cause la plus probable : un export qui ne recouvre pas le précédent (il manque des jours
+- Si le contrôle échoue, **aucune opération du fichier n'est importée d'office** : le message donne l'écart (avec son
+  sens) et propose deux suites, « Annuler » ou « Importer quand même ». Confirmé, l'import est marqué « écart accepté »,
+  l'écart reste enregistré et affiché avec le compte, et son solde devient le nouveau point de comparaison. Raison
+  (amendement du 03/12/2026) : une banque peut inscrire après coup une opération datée d'un jour déjà exporté ; sans
+  cette sortie, le compte resterait bloqué pour toujours. L'écart n'est jamais accepté en silence. Cause la plus probable : un export qui ne recouvre pas le précédent (il manque des jours
   entre les deux), d'où la consigne d'exporter avec recouvrement.
 - Boursorama ne fournit qu'un solde « disponible », qui peut différer du solde comptable (opérations de carte en
   attente). **[Builder, à mesurer sur deux exports réels successifs]** : si l'écart n'est pas nul et stable, le
