@@ -41,6 +41,11 @@ export const COMPTES_DEDIES = {
     pc: { email: "documents-pc@exemple.test", nom: "Documents PC", mdp: "mot-de-passe-test-documents-pc" },
     telephone: { email: "documents-telephone@exemple.test", nom: "Documents Téléphone", mdp: "mot-de-passe-test-documents-tel" },
   },
+  // Écran « Comptes » : chiffres d'un mois fabriqué, reclassement et dépôt de relevés.
+  comptes: {
+    pc: { email: "comptes-pc@exemple.test", nom: "Comptes PC", mdp: "mot-de-passe-test-comptes-pc" },
+    telephone: { email: "comptes-telephone@exemple.test", nom: "Comptes Téléphone", mdp: "mot-de-passe-test-comptes-tel" },
+  },
 } as const satisfies Record<string, Record<string, CompteTest>>;
 
 /** Tous les comptes à créer dans la base de test (tests/e2e/preparation-globale.ts). */
@@ -73,3 +78,10 @@ export const ID_DOCUMENT_CONSULTATION = "aaaaaaaa-0000-4000-8000-000000000002";
 /** Mail « foyer » propre à chaque projet Playwright, à écarter depuis sa page (les deux projets tournent en parallèle). */
 export const idMailAEcarter = (projet: string): string =>
   projet === "pc" ? "aaaaaaaa-0000-4000-8000-000000000010" : "aaaaaaaa-0000-4000-8000-000000000011";
+
+/**
+ * Mois fabriqué de l'écran « Comptes » (preparation-globale.ts) : stable, aucun test ne le modifie. Les mois de
+ * reclassement sont propres à chaque projet Playwright (les deux projets tournent en parallèle sur la même base).
+ */
+export const MOIS_COMPTES = "2025-03";
+export const moisReclassement = (projet: string): string => (projet === "pc" ? "2025-04" : "2025-05");

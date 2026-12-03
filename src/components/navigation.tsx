@@ -2,15 +2,16 @@
 // Une seule des deux est visible à la fois (l'autre est masquée par CSS, donc absente de l'affichage et de l'accessibilité).
 // Le nom affiché du compte connecté vient du gabarit serveur (session vérifiée) et arrive en propriété.
 // Une entrée est active sur sa page et ses sous-pages ; « Documents » l'est aussi sur la page d'un mail (/mails/<id>),
-// qu'on ouvre depuis l'écran Documents.
+// qu'on ouvre depuis l'écran Documents ; « Comptes » l'est aussi sur la page des crédits (/credits).
 "use client";
-import { FileTextIcon, HouseIcon, MessageCircleQuestionIcon, SlidersHorizontalIcon } from "lucide-react";
+import { FileTextIcon, HouseIcon, LandmarkIcon, MessageCircleQuestionIcon, SlidersHorizontalIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const ENTREES: { href: string; libelle: string; Icone: typeof HouseIcon; aussi?: string[] }[] = [
   { href: "/", libelle: "Accueil", Icone: HouseIcon },
+  { href: "/comptes", libelle: "Comptes", Icone: LandmarkIcon, aussi: ["/credits"] },
   { href: "/questions", libelle: "Questions", Icone: MessageCircleQuestionIcon },
   { href: "/documents", libelle: "Documents", Icone: FileTextIcon, aussi: ["/mails"] },
   { href: "/reglages", libelle: "Réglages", Icone: SlidersHorizontalIcon },

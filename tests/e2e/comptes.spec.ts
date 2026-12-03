@@ -1,0 +1,197 @@
+// Tests e2e de l'écran « Comptes » (Bloc 2a) : chiffres du mois fabriqué (mars 2025, preparation-globale.ts) dans les
+// trois vues, détail d'une ligne (une opération datée au mois n'affiche pas de jour), découpage d'un crédit, filtre
+// par bien, reclassement d'une opération (mois propre à chaque projet), dépôt de relevés OFX (compte inconnu puis
+// nouveau compte, second dépôt déjà connu, fichier texte refusé, écart de solde annulé puis accepté), mois en cours
+// et page sans session.
+// Les deux projets (pc, telephone) partagent la base : chaque relevé déposé porte un numéro de compte propre au projet.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { formaterEuros } from "../../src/lib/montants";
+import { compteDuProjet, MOIS_COMPTES, moisReclassement, seConnecter } from "./comptes";
+
+const euros = (centimes: number) => formaterEuros(centimes);
+
+/** Numéro de compte OFX propre au projet et au test (`n` de 1 à 9). */
+const numero = (projet: string, n: number) => `000000${projet === "pc" ? "01" : "02"}${String(n).padStart(3, "0")}`;
+
+/** Relevé fabriqué xml-202.ofx, rattaché à un numéro de compte propre au projet. */
+function releveFixture(projet: string): Buffer {
+  const texte = readFileSync(path.resolve(__dirname, "../fixtures/ofx/xml-202.ofx"), "utf8");
+  return Buffer.from(texte.replace("<ACCTID>00000000003</ACCTID>", `<ACCTID>${numero(projet, 1)}</ACCTID>`));
+}
+
+/** Petit OFX 2.x fabriqué : opérations (jour "AAAA-MM-JJ", montant décimal) et solde comptable. */
+function genererOfx(acctid: string, ops: { jour: string; montant: string }[], solde: { montant: string; jour: string }): Buffer {
+  const d = (jour: string) => jour.replace(/-/g, "");
+  const lignes = ops
+    .map(
+      (o, i) =>
+        `<STMTTRN><TRNTYPE>OTHER</TRNTYPE><DTPOSTED>${d(o.jour)}</DTPOSTED><TRNAMT>${o.montant}</TRNAMT>` +
+        `<FITID>F${i}</FITID><NAME>CB Commerce Exemple</NAME></STMTTRN>`,
+    )
+    .join("\n");
+  return Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>EUR</CURDEF>` +
+      `<BANKACCTFROM><BANKID>20000</BANKID><ACCTID>${acctid}</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>` +
+      `<BANKTRANLIST>\n${lignes}\n</BANKTRANLIST>` +
+      `<LEDGERBAL><BALAMT>${solde.montant}</BALAMT><DTASOF>${d(solde.jour)}</DTASOF></LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`,
+  );
+}
+
+async function deposer(page: Page, nom: string, contenu: Buffer): Promise<void> {
+  await page.getByLabel("Ajouter un relevé").setInputFiles({ name: nom, mimeType: "application/octet-stream", buffer: contenu });
+}
+
+/** Ligne d'une liste (entrées ou sorties) par son nom exact. */
+const ligne = (page: Page, liste: "entrees" | "sorties", nom: string) =>
+  page.getByTestId(`liste-${liste}`).getByTestId("ligne").filter({ has: page.getByText(nom, { exact: true }) });
+
+test.beforeEach(async ({ page }, info) => {
+  await seConnecter(page, compteDuProjet("comptes", info.project.name));
+});
+
+test("vue foyer : totaux, lignes par catégorie, découpage du crédit, mois incomplet", async ({ page }) => {
+  await page.goto(`/comptes?mois=${MOIS_COMPTES}`);
+  await expect(page.getByRole("heading", { name: "Comptes", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("mois-affiche")).toHaveText("Mars 2025");
+  await expect(page.getByTestId("chiffre-entrees")).toHaveText(`+ ${euros(332000)}`);
+  await expect(page.getByTestId("chiffre-sorties")).toHaveText(`− ${euros(159500)}`);
+  await expect(page.getByTestId("chiffre-resultat")).toHaveText(`+ ${euros(172500)}`);
+  await expect(ligne(page, "entrees", "Salaires")).toContainText(euros(250000));
+  await expect(ligne(page, "sorties", "Non réparti")).toContainText(euros(30000));
+  await expect(ligne(page, "sorties", "À classer")).toContainText(euros(4500));
+  await expect(ligne(page, "sorties", "Crédits")).toContainText(
+    `dont capital ${euros(70000)} · intérêts ${euros(15000)} · assurance ${euros(5000)}`,
+  );
+  await expect(page.getByText("Transfert interne")).toHaveCount(0);
+  // Mois passé : bandeau des comptes sans relevé ; pas de solde (seulement pour le mois en cours).
+  await expect(page.getByTestId("mois-incomplet")).toContainText("Mois incomplet : il manque");
+  await expect(page.getByTestId("mois-incomplet")).toContainText("Livret Exemple");
+  await expect(page.getByTestId("chiffre-solde")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "À classer (1)" })).toHaveAttribute("href", "/comptes/a-classer");
+  await expect(page.getByRole("link", { name: "Année par année" })).toHaveAttribute("href", /^\/comptes\/annees/);
+});
+
+test("une ligne ouvre ses opérations ; une opération datée au mois n'affiche pas de jour", async ({ page }) => {
+  await page.goto(`/comptes?mois=${MOIS_COMPTES}`);
+  await ligne(page, "sorties", "Courses").getByRole("link").click();
+  await expect(page).toHaveURL(/detail=sortie%3A|detail=sortie:/);
+  const ops = page.getByTestId("operation");
+  await expect(ops).toHaveCount(2);
+  const auMois = ops.filter({ hasText: "Courses du mois Exemple" });
+  await expect(auMois).toContainText("Mars 2025");
+  await expect(auMois).not.toContainText("01/03");
+  await expect(ops.filter({ hasText: "CB Marché Exemple" })).toContainText("12/03/2025");
+  // La ligne « À classer » s'ouvre aussi.
+  await ligne(page, "sorties", "À classer").getByRole("link").click();
+  await expect(page.getByTestId("operation")).toHaveCount(1);
+  await expect(page.getByTestId("operation")).toContainText("CB Inconnu Exemple");
+});
+
+test("vues maison et locatif, filtre par bien", async ({ page }) => {
+  await page.goto(`/comptes?mois=${MOIS_COMPTES}`);
+  await page.getByRole("tab", { name: "La maison" }).click();
+  await expect(page.getByTestId("chiffre-entrees")).toHaveText(`+ ${euros(250000)}`);
+  await expect(page.getByTestId("chiffre-sorties")).toHaveText(`− ${euros(20000)}`);
+  await page.getByRole("tab", { name: "Le locatif" }).click();
+  await expect(page).toHaveURL(/vue=locatif/);
+  await expect(page.getByTestId("mois-affiche")).toHaveText("Mars 2025");
+  await expect(page.getByTestId("chiffre-entrees")).toHaveText(`+ ${euros(82000)}`);
+  await expect(page.getByTestId("chiffre-sorties")).toHaveText(`− ${euros(105000)}`);
+  await expect(page.getByTestId("chiffre-resultat")).toHaveText(`− ${euros(23000)}`);
+  await page.getByRole("link", { name: "Magny", exact: true }).click();
+  await expect(page.getByTestId("chiffre-entrees")).toHaveText(`+ ${euros(0)}`);
+  await page.getByRole("link", { name: "Chessy", exact: true }).click();
+  await expect(page.getByTestId("chiffre-sorties")).toHaveText(`− ${euros(105000)}`);
+  await expect(page.getByRole("link", { name: "Chessy", exact: true })).toHaveAttribute("aria-current", "true");
+});
+
+test("reclasser une opération fait baisser le total de son ancienne catégorie", async ({ page }, info) => {
+  const projet = info.project.name;
+  await page.goto(`/comptes?mois=${moisReclassement(projet)}`);
+  await expect(ligne(page, "sorties", "Courses")).toContainText(euros(6500));
+  await ligne(page, "sorties", "Courses").getByRole("link").click();
+  const op = page.getByTestId("operation").filter({ hasText: `CB Boulangerie Exemple ${projet}` });
+  await op.getByLabel("Catégorie").selectOption({ label: "Loisirs" });
+  await op.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(ligne(page, "sorties", "Courses")).toContainText(euros(4000));
+  await expect(ligne(page, "sorties", "Loisirs")).toContainText(euros(2500));
+});
+
+test("dépôt d'un relevé : compte inconnu, nouveau compte, puis second dépôt déjà connu", async ({ page }, info) => {
+  const projet = info.project.name;
+  await page.goto("/comptes");
+  const releve = releveFixture(projet);
+  await deposer(page, "releve.ofx", releve);
+  await expect(page.getByText(`À quel compte appartient ce relevé (numéro finissant par ${numero(projet, 1).slice(-4)}) ?`)).toBeVisible();
+  await page.getByLabel("Nouveau compte").check();
+  await page.getByLabel("Banque").fill("Banque Exemple");
+  await page.getByLabel("Nom du compte").fill(`Compte test ${projet}`);
+  await page.getByLabel("Titulaire").selectOption({ label: "Commun" });
+  await page.getByLabel("Type").selectOption({ label: "Compte courant" });
+  await page.getByRole("button", { name: "Importer", exact: true }).click();
+  await expect(page.getByTestId("comptes-rendus")).toContainText("6 opérations ajoutées");
+  await expect(page.getByTestId("comptes-rendus")).toContainText("Premier relevé de ce compte : solde enregistré.");
+
+  await deposer(page, "releve.ofx", releve);
+  await expect(page.getByTestId("comptes-rendus")).toContainText("6 déjà connues");
+});
+
+test("un fichier texte est refusé avec un message simple", async ({ page }) => {
+  await page.goto("/comptes");
+  await deposer(page, "notes.txt", Buffer.from("Bonjour, ceci n'est pas un relevé."));
+  await expect(page.getByTestId("comptes-rendus")).toContainText("Ce fichier n'est pas un relevé OFX lisible.");
+});
+
+test("écart de solde : annuler n'importe rien, « Importer quand même » importe en le signalant", async ({ page }, info) => {
+  const acct = numero(info.project.name, 2);
+  const premier = genererOfx(
+    acct,
+    Array.from({ length: 10 }, (_, i) => ({ jour: `2024-06-${String(i + 1).padStart(2, "0")}`, montant: "-10.00" })),
+    { montant: "500.00", jour: "2024-06-10" },
+  );
+  // Solde annoncé 457,66 au lieu des 470,00 attendus : le second relevé ne raccorde pas.
+  const second = genererOfx(
+    acct,
+    Array.from({ length: 6 }, (_, i) => ({ jour: `2024-06-${i + 15}`, montant: "-5.00" })),
+    { montant: "457.66", jour: "2024-06-20" },
+  );
+  await page.goto("/comptes");
+  await deposer(page, "juin-1.ofx", premier);
+  await page.getByLabel("Nouveau compte").check();
+  await page.getByLabel("Banque").fill("Banque Exemple");
+  await page.getByLabel("Nom du compte").fill(`Compte écart ${info.project.name}`);
+  await page.getByRole("button", { name: "Importer", exact: true }).click();
+  await expect(page.getByTestId("comptes-rendus")).toContainText("10 opérations ajoutées");
+
+  await deposer(page, "juin-2.ofx", second);
+  await expect(page.getByText("Le solde ne raccorde pas avec le relevé précédent.")).toBeVisible();
+  await page.getByRole("button", { name: "Annuler" }).click();
+  await expect(page.getByTestId("comptes-rendus")).toContainText("Relevé non importé.");
+
+  await deposer(page, "juin-2.ofx", second);
+  await page.getByRole("button", { name: "Importer quand même" }).click();
+  await expect(page.getByTestId("comptes-rendus")).toContainText("6 opérations ajoutées");
+  await expect(page.getByTestId("comptes-rendus")).toContainText("Importé avec un écart de solde signalé.");
+});
+
+test("mois en cours : chiffres provisoires, sans bandeau « Mois incomplet »", async ({ page }) => {
+  await page.goto("/comptes");
+  await expect(page.getByText("Mois en cours : chiffres provisoires.")).toBeVisible();
+  await expect(page.getByTestId("mois-incomplet")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Mois suivant" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Navigation principale" }).getByRole("link", { name: "Comptes" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+// Contexte neuf, jamais connecté (le contexte du test a reçu une session dans beforeEach).
+test("sans session, la page renvoie vers la connexion", async ({ browser, baseURL }) => {
+  const contexte = await browser.newContext({ baseURL });
+  const page = await contexte.newPage();
+  await page.goto("/comptes");
+  await expect(page).toHaveURL(/\/connexion$/);
+  await contexte.close();
+});

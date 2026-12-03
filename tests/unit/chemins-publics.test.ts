@@ -14,7 +14,7 @@ test.each([
   "/favicon.ico",
 ])("%s est public", (chemin) => expect(estCheminPublic(chemin)).toBe(true));
 
-test.each(["/", "/parametres", "/connexionx", "/api/santex", "/api/sante/x", "/icones", "/sw.js.map", "/api/autre"])(
+test.each(["/", "/parametres", "/comptes", "/connexionx", "/api/santex", "/api/sante/x", "/icones", "/sw.js.map", "/api/autre"])(
   "%s exige une session",
   (chemin) => expect(estCheminPublic(chemin)).toBe(false),
 );
