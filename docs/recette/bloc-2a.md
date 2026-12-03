@@ -28,10 +28,15 @@ SQL
 - [ ] **Step 2 : déploiement** : image reconstruite, `jg systemctl --user status 'joliment-*'` montre trois unités
   actives ; l'entrée « Comptes » est dans le menu ; l'écran « Comptes » s'ouvre (« Ce qui entre et ce qui sort, mois
   par mois. »). Sauvegarde faite avant l'import (`jg systemctl --user start jg-sauvegarde.service`).
+- [ ] **Test de restauration** après l'import du classeur : `jg systemctl --user start jg-restauration-test.service`
+  finit par « Restauration OK : 2 utilisateurs, N tables » ; il vérifie désormais aussi les 8 tables du bloc 2a
+  (`compte_bancaire`, `bien`, `categorie`, `import_fichier`, `operation`, `regle_categorisation`, `credit`,
+  `echeance_credit`).
 
 ## Import du classeur
 
-- [ ] **Step 3 : import à blanc puis réel** (partie 2 de l'exploitation) : la dernière relance à blanc affiche « Aucune
+- [ ] **Step 3 : import à blanc puis réel** (partie 2 de l'exploitation, `node dist/import-classeur.js` dans le
+  conteneur de l'appli, classeur et correspondance copiés dans son `/tmp`) : la dernière relance à blanc affiche « Aucune
   décision en attente : relancez avec --appliquer pour importer. » ; `--appliquer` affiche « Import du classeur
   terminé. ». Bilan obtenu : ___ nouvelles, ___ mises à jour, ___ supprimées, ___ conservées.
 - [ ] **Critère 1 : totaux égaux au classeur, au centime, par année et par compte.** Requête « par année et par compte »
@@ -60,9 +65,11 @@ SQL
 ## Relevés bancaires
 
 - [ ] **Step 4 : premier relevé de chaque compte** : la question « À quel compte appartient ce relevé (numéro
-  finissant par XXXX) ? » apparaît ; le compte du classeur est choisi ; le compte rendu mentionne « déjà dans le
-  classeur » quand l'export commence avant 2024, et « Premier relevé de ce compte : solde enregistré. » (ou « Solde non
-  vérifiable pour cette banque. » pour la banque dont le relevé ne donne qu'un solde disponible).
+  finissant par XXXX) ? » apparaît ; le compte du classeur est choisi ; la ligne de compte rendu commence par
+  « Compte « <le compte choisi> », relevé du JJ/MM/AAAA au JJ/MM/AAAA : » (compte et période à relire) ; elle mentionne
+  « déjà dans le classeur » quand l'export commence avant 2024, et finit par « Premier relevé de ce compte : solde
+  enregistré. » (ou « Solde non vérifié : cette banque ne donne que le solde disponible, qui peut différer du solde
+  réel. » pour la banque dont le relevé ne donne qu'un solde disponible).
 - [ ] **Step 5 : deux exports réels successifs par banque**, le second recouvrant le premier de quelques jours
   (partie 3 de l'exploitation). Contrôle recalculé pour chaque compte, sur ses deux derniers relevés (attendu : `0`
   pour les banques à solde comptable ; pour la banque à solde disponible, noter l'écart des deux passages) :
@@ -92,11 +99,12 @@ SQL
   | banque à fenêtre de six mois | | | | | | | |
   | banque à fenêtre d'environ un an | | | | | | | |
   | banque à fenêtre d'environ deux ans | | | | | | | |
-  | banque dont le relevé ne donne qu'un solde disponible | disponible | | « Solde non vérifiable pour cette banque. » | | « Solde non vérifiable pour cette banque. » | | |
+  | banque dont le relevé ne donne qu'un solde disponible | disponible | | « Solde non vérifié : cette banque ne donne que le solde disponible… » | | « Solde non vérifié : cette banque ne donne que le solde disponible… » | | |
 
   - [ ] Banques à solde comptable : « Solde vérifié. » au second export, écart recalculé `0`.
-  - [ ] Banque à solde disponible : deux écarts notés (premier passage ___, second passage ___) ; s'ils sont nuls et
-    stables, le contrôle pourrait être activé pour elle (décision à prendre avec Jeff, aucun changement dans 2a).
+  - [ ] Banque à solde disponible : deux écarts notés (premier passage ___, second passage ___). Dans 2a, son contrôle
+    reste coupé et le compte rendu le dit ; s'ils sont nuls et stables, le contrôle pourrait être activé pour elle
+    (décision à prendre avec Jeff, aucun changement dans 2a).
 - [ ] **Critère 3 : aucun doublon, quatre variantes lues, solde qui ne raccorde pas refusé, mauvais compte refusé.**
   - [ ] Le même fichier déposé une seconde fois : « 0 opération ajoutée, N déjà connues, … 0 à classer. » suivi de la
     phrase de contrôle du premier dépôt ; le nombre d'opérations du compte ne change pas.
@@ -110,8 +118,11 @@ SQL
   - [ ] Mauvais compte : une fois un compte rattaché, ses relevés sont reconnus par leur numéro et la question du
     compte ne réapparaît plus (aucun moyen de les déposer ailleurs) ; le refus « Ce fichier vient d'un autre compte. »
     est couvert par le test d'intégration « fichier d'un autre compte déposé avec compteId → refusé, rien d'écrit ».
-    Attention : à la **première** question, un compte sans numéro choisi par erreur est accepté (voir l'exploitation,
-    partie 3) : vérifier chaque réponse avant « Importer ».
+  - [ ] À la **première** question, choisir un compte qui a déjà reçu les relevés d'un autre numéro est refusé :
+    « Ce compte est déjà associé à un autre numéro. », rien n'est importé (couvert aussi par le même test
+    d'intégration). Attention : un compte **sans** numéro choisi par erreur est, lui, accepté (voir l'exploitation,
+    partie 3) : vérifier chaque réponse avant « Importer », puis relire le nom du compte en tête de la ligne de compte
+    rendu.
 
 ## Classement
 
@@ -157,6 +168,15 @@ SQL
 
   - [ ] Les six chiffres (trois vues × entrées, sorties) et ceux de chaque bien sont égaux à l'écran.
   - [ ] En vue « Tout le foyer », la ligne « Non réparti » regroupe les charges, travaux et achats sans bien.
+- [ ] **Solde des comptes** (mois en cours, vue « Tout le foyer » seulement) : la carte « Solde des comptes au JJ/MM »
+  apparaît, y compris pour la banque dont le relevé ne donne qu'un solde disponible ; son montant est égal à la somme,
+  sur les comptes ouverts, du solde de fin du dernier relevé de chaque compte :
+  `select c.libelle, d.solde_fin_centimes, d.type_solde from compte_bancaire c join lateral (select * from import_fichier i where i.compte_id = c.id and i.controle <> 'echec' and i.solde_fin_centimes is not null order by coalesce(i.solde_fin_at, i.fin_at) desc, i.cree_at desc limit 1) d on true where c.clos_at is null or c.clos_at > now() order by 1;`
+  Un compte ouvert encore sans relevé est nommé sous la carte (« Sans <comptes> : aucun relevé. ») et n'est pas compté.
+- [ ] **Écart accepté** : pour un compte dont le dernier relevé a été importé par « Importer quand même », l'écran
+  « Comptes » (vue « Tout le foyer ») affiche « <compte> : écart de solde accepté le JJ/MM/AAAA (<écart signé>). » ;
+  la ligne disparaît après un relevé suivant de ce compte qui passe son contrôle (s'il n'y en a pas eu en réel :
+  couvert par le test d'intégration « écarts de solde acceptés » et le test e2e « écart de solde »).
   - [ ] Un virement confirmé (« Oui ») dont les deux opérations sont dans le même mois : les « Entrées » et les
     « Sorties » de ce mois baissent chacune de son montant, le « Résultat du mois » ne change pas, et la paire
     n'apparaît plus dans aucune ligne.
@@ -164,7 +184,7 @@ SQL
   année » : une colonne par année de 2019 à l'année en cours (marquée « en cours ») ; chaque année trouée porte
   « incomplet » et la ligne « AAAA incomplet : il manque … » nomme les comptes ; l'« Écart avec l'année d'avant » vaut
   « — » dès qu'une des deux années est incomplète.
-- [ ] **Step 7 : mois incomplets attendus constatés à l'écran.** Règle (spec §7, « Trous ») appliquée compte par
+- [ ] **Step 7 : mois incomplets attendus constatés à l'écran.** Règle (spec §7, « Règle du mois incomplet ») appliquée compte par
   compte, puis vérifiée mois par mois sur l'écran « Comptes » (bandeau « Mois incomplet : il manque <comptes>. ») :
   - de 2019 à décembre 2023 : **aucun** mois incomplet pour un compte venu du classeur (il est couvert de son premier
     mois dans le classeur à décembre 2023) ; un compte créé par « Nouveau compte » n'est suivi qu'à partir de sa
@@ -200,6 +220,8 @@ SQL
 
   - [ ] Un écart non nul est compris et commenté (un prêt à phases peut justifier une lecture des tableaux PDF plus
     tard, spec §11).
+- Lien de la fiche vers le document de la banque (`credit.document_id`, spec §6) : **hors 2a** (la colonne existe,
+  aucun écran ne la remplit) ; rien à vérifier.
 
 ## Téléphone
 

@@ -191,6 +191,15 @@ pour la Société Générale. Trois façons de faire :
    donne, lui, un solde de départ et un solde d'arrivée). C'est un lot à part, décidé après la recette de 2a.
 3. Combler à la main dans le classeur pour 2024 : non retenu, c'est le travail que l'appli doit supprimer.
 
+**Règle du mois incomplet (amendement du 03/12/2026)** : la couverture se compte **au jour**, pas au mois. Un compte
+suivi couvre un jour si le classeur le couvre (du 1er du mois de sa première ligne au 31/12/2023) ou si un import
+réussi le contient (du premier au dernier jour de l'export, bornes incluses). Un mois n'est complet que si **chacun de
+ses jours** est couvert pour chaque compte suivi, depuis le début du suivi du compte et jusqu'à sa clôture ou
+aujourd'hui. Un mois couvert **en partie** est donc incomplet, **y compris le mois du premier jour d'un export** :
+un export qui commence le 15 laisse les jours du 1er au 14 sans couverture, et le mois est marqué incomplet avec le nom
+du compte. Seule exception, le compte créé par son premier export : son suivi commence à sa première opération, et les
+jours d'avant ne lui manquent pas.
+
 Dès maintenant, sans attendre l'appli : **refaire un export OFX par compte avant que la fenêtre de chaque banque ne
 glisse** (tous les trois mois pour la Société Générale), et conserver les fichiers hors dépôt. Un mois sorti de la
 fenêtre n'est plus récupérable qu'en PDF.
