@@ -45,7 +45,7 @@ const cleCible = (c: { categorieId: string; bienId: string | null; creditId: str
 
 /** Précision d'une règle : [conditions non nulles (compte, sens, fourchette), longueur du motif]. */
 function precision(r: Regle): [number, number] {
-  const conditions = (r.compteId ? 1 : 0) + (r.sens ? 1 : 0) + (r.montantMinCentimes !== null || r.montantMaxCentimes !== null ? 1 : 0);
+  const conditions = (r.compteId !== null ? 1 : 0) + (r.sens !== null ? 1 : 0) + (r.montantMinCentimes !== null || r.montantMaxCentimes !== null ? 1 : 0);
   return [conditions, r.motif.length];
 }
 const compare = (a: [number, number], b: [number, number]) => a[0] - b[0] || a[1] - b[1];
@@ -54,8 +54,8 @@ type OpALire = { id: string; compteId: string; montantCentimes: number; libelleN
 
 function correspond(r: Regle, o: OpALire): boolean {
   if (r.motif === "" || !o.libelleNormalise.includes(r.motif)) return false;
-  if (r.compteId !== o.compteId) return false;
-  if (r.sens !== sensDe(o.montantCentimes)) return false;
+  if (r.compteId !== null && r.compteId !== o.compteId) return false;
+  if (r.sens !== null && r.sens !== sensDe(o.montantCentimes)) return false;
   const absolu = Math.abs(o.montantCentimes);
   if (r.montantMinCentimes !== null && absolu < r.montantMinCentimes) return false;
   if (r.montantMaxCentimes !== null && absolu > r.montantMaxCentimes) return false;
@@ -87,8 +87,10 @@ async function appliquerReglesTx(tx: Tx, operationIds: string[]): Promise<number
   if (operationIds.length === 0) return 0;
   const regles = await tx.select().from(regleCategorisation);
   if (regles.length === 0) return 0;
+  // Règles propres à un compte, et règles valables pour tous les comptes (compteId nul).
   const parCompte = new Map<string, Regle[]>();
-  for (const r of regles) parCompte.set(r.compteId, [...(parCompte.get(r.compteId) ?? []), r]);
+  const generales = regles.filter((r) => r.compteId === null);
+  for (const r of regles) if (r.compteId !== null) parCompte.set(r.compteId, [...(parCompte.get(r.compteId) ?? []), r]);
 
   const parCible = new Map<string, { cible: Regle; ids: string[] }>();
   for (const lot of paquets(operationIds)) {
@@ -97,7 +99,7 @@ async function appliquerReglesTx(tx: Tx, operationIds: string[]): Promise<number
       .from(operation)
       .where(and(inArray(operation.id, lot), eq(operation.etat, "a_classer")));
     for (const o of ops) {
-      const gagnante = regleGagnante(parCompte.get(o.compteId) ?? [], o);
+      const gagnante = regleGagnante([...generales, ...(parCompte.get(o.compteId) ?? [])], o);
       if (!gagnante) continue;
       const cle = cleCible(gagnante);
       const entree = parCible.get(cle) ?? { cible: gagnante, ids: [] };
@@ -147,12 +149,12 @@ export async function groupesAClasser(): Promise<GroupeAClasser[]> {
 }
 
 /**
- * Pose la règle « motif + sens + compte, sans fourchette » : crée si elle n'existe pas ; si elle existe avec une autre
+ * Pose la règle « motif + sens + compte éventuel, sans fourchette » (`null` = condition absente, comparé avec `is not distinct from`) : crée si elle n'existe pas ; si elle existe avec une autre
  * cible, met cette cible à jour (l'utilisateur vient d'en décider autrement) ; sinon ne fait rien.
  */
 async function poserRegle(
   tx: Tx,
-  r: { motif: string; compteId: string; sens: Sens; cible: Cible; origine: "classement" | "correction" },
+  r: { motif: string; compteId: string | null; sens: Sens | null; cible: Cible; origine: "classement" | "correction" },
 ): Promise<"creee" | "mise_a_jour" | "inchangee"> {
   const cible = cibleDe(r.cible);
   const [existante] = await tx
@@ -161,8 +163,8 @@ async function poserRegle(
     .where(
       and(
         eq(regleCategorisation.motif, r.motif),
-        eq(regleCategorisation.compteId, r.compteId),
-        eq(regleCategorisation.sens, r.sens),
+        sql`${regleCategorisation.compteId} is not distinct from ${r.compteId}::uuid`,
+        sql`${regleCategorisation.sens} is not distinct from ${r.sens}::text`,
         isNull(regleCategorisation.montantMinCentimes),
         isNull(regleCategorisation.montantMaxCentimes),
       ),
@@ -178,16 +180,16 @@ async function poserRegle(
   return "mise_a_jour";
 }
 
-/** Opérations `a_classer` d'un compte et d'un sens dont le libellé contient le motif. */
-async function candidates(tx: Tx, compteId: string, sens: Sens, motif: string): Promise<string[]> {
+/** Opérations `a_classer` (du compte et du sens donnés s'ils le sont) dont le libellé contient le motif. */
+async function candidates(tx: Tx, compteId: string | null, sens: Sens | null, motif: string): Promise<string[]> {
   const lignes = await tx
     .select({ id: operation.id })
     .from(operation)
     .where(
       and(
         eq(operation.etat, "a_classer"),
-        eq(operation.compteId, compteId),
-        sens === "entree" ? gt(operation.montantCentimes, 0) : lt(operation.montantCentimes, 0),
+        compteId === null ? undefined : eq(operation.compteId, compteId),
+        sens === null ? undefined : sens === "entree" ? gt(operation.montantCentimes, 0) : lt(operation.montantCentimes, 0),
         sql`strpos(${operation.libelleNormalise}, ${motif}) > 0`,
       ),
     );
@@ -195,13 +197,13 @@ async function candidates(tx: Tx, compteId: string, sens: Sens, motif: string): 
 }
 
 /**
- * Pose la règle (voir `poserRegle`) puis l'applique aux opérations `a_classer` du même compte et du même sens dont le
+ * Pose la règle (voir `poserRegle`) puis l'applique aux opérations `a_classer` du compte et du sens de la règle (s'ils y sont) dont le
  * libellé contient le motif. À appeler dans la transaction de l'action de l'utilisateur ; renvoie l'issue de la
  * pose et le nombre d'opérations classées.
  */
 export async function poserEtAppliquerRegle(
   tx: Tx,
-  r: { motif: string; compteId: string; sens: Sens; cible: Cible; origine: "classement" | "correction" },
+  r: { motif: string; compteId: string | null; sens: Sens | null; cible: Cible; origine: "classement" | "correction" },
 ): Promise<{ regle: "creee" | "mise_a_jour" | "inchangee"; classees: number }> {
   const regle = await poserRegle(tx, r);
   const classees = await appliquerReglesTx(tx, await candidates(tx, r.compteId, r.sens, r.motif));
@@ -210,14 +212,14 @@ export async function poserEtAppliquerRegle(
 
 /**
  * Classe d'un geste toutes les opérations `a_classer` d'un groupe (libellé normalisé + sens) et pose la règle
- * correspondante, une par compte concerné (une règle est toujours liée à un compte). Une seule transaction.
+ * correspondante (une seule, sans condition de compte). Une seule transaction.
  * Renvoie le nombre d'opérations classées.
  */
 export async function classerGroupe(g: { libelleNormalise: string; sens: Sens }, cible: Cible, utilisateurId: string): Promise<number> {
   if (g.libelleNormalise === "") return 0;
-  const { classees, creees, misesAJour } = await db.transaction(async (tx) => {
-    const comptes = await tx
-      .selectDistinct({ compteId: operation.compteId })
+  const { classees, regle } = await db.transaction(async (tx) => {
+    const [reste] = await tx
+      .select({ id: operation.id })
       .from(operation)
       .where(
         and(
@@ -225,23 +227,18 @@ export async function classerGroupe(g: { libelleNormalise: string; sens: Sens },
           eq(operation.libelleNormalise, g.libelleNormalise),
           g.sens === "entree" ? gt(operation.montantCentimes, 0) : lt(operation.montantCentimes, 0),
         ),
-      );
-    let creees = 0;
-    let misesAJour = 0;
-    let classees = 0;
-    for (const { compteId } of comptes) {
-      const r = await poserEtAppliquerRegle(tx, { motif: g.libelleNormalise, compteId, sens: g.sens, cible, origine: "classement" });
-      if (r.regle === "creee") creees++;
-      if (r.regle === "mise_a_jour") misesAJour++;
-      classees += r.classees;
-    }
-    return { classees, creees, misesAJour };
+      )
+      .limit(1);
+    if (!reste) return { classees: 0, regle: null };
+    // Une seule règle, sans condition de compte : le même commerçant sur un autre compte est classé aussi.
+    const r = await poserEtAppliquerRegle(tx, { motif: g.libelleNormalise, compteId: null, sens: g.sens, cible, origine: "classement" });
+    return { classees: r.classees, regle: r.regle };
   });
   await journaliser({
     utilisateurId,
     action: "comptes.classement",
     cible: cible.categorieId,
-    details: { operations: classees, reglesCreees: creees, reglesMisesAJour: misesAJour },
+    details: { operations: classees, reglesCreees: regle === "creee" ? 1 : 0, reglesMisesAJour: regle === "mise_a_jour" ? 1 : 0 },
   });
   return classees;
 }
@@ -269,7 +266,7 @@ export async function reclasserOperation(
     let regle: "creee" | "mise_a_jour" | "inchangee" | null = null;
     const sens = sensDe(op.montantCentimes);
     if (pourLesSemblables && sens && op.libelleNormalise !== "") {
-      const r = await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: op.compteId, sens, cible, origine: "correction" });
+      const r = await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: null, sens, cible, origine: "correction" });
       regle = r.regle;
       semblables = r.classees;
     }

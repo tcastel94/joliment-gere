@@ -82,7 +82,7 @@ describe("classement par groupe", () => {
     expect(n).toBe(36);
     const regles = await db.select().from(regleCategorisation);
     expect(regles).toHaveLength(1);
-    expect(regles[0]).toMatchObject({ motif: "PRLV ELECTRICITE EXEMPLE", sens: "sortie", origine: "classement", categorieId: catX, bienId, compteId: compteA });
+    expect(regles[0]).toMatchObject({ motif: "PRLV ELECTRICITE EXEMPLE", sens: "sortie", origine: "classement", categorieId: catX, bienId, compteId: null });
     for (const id of ids) expect(await lire(id)).toMatchObject({ etat: "sur", categorieId: catX, bienId });
 
     const [nouvelle] = await ajouter([{ montant: -4242, libelle: "PRLV Électricité Exemple 99", jour: "2024-04-10" }]);
@@ -115,6 +115,14 @@ describe("classement par groupe", () => {
     expect((await lire(premiere!)).categorieId).toBe(catX); // déjà `sur` : jamais modifiée
   });
 
+  test("un groupe classé sur le compte A classe aussi une nouvelle opération de même libellé sur le compte B", async () => {
+    await ajouter([{ montant: -800, libelle: "Salle de sport Exemple" }]);
+    await classerGroupe({ libelleNormalise: "SALLE DE SPORT EXEMPLE", sens: "sortie" }, cible(catX), uid);
+    const [surB] = await ajouter([{ compte: compteB, montant: -800, libelle: "Salle de sport Exemple", jour: "2024-04-10" }]);
+    expect(await appliquerRegles([surB!])).toBe(1);
+    expect(await lire(surB!)).toMatchObject({ etat: "sur", categorieId: catX });
+  });
+
   test("un libellé vide n'est pas classable par groupe", async () => {
     await ajouter([{ montant: -100, libelle: "12345" }]);
     expect(await classerGroupe({ libelleNormalise: "", sens: "sortie" }, cible(catX), uid)).toBe(0);
@@ -129,6 +137,26 @@ describe("application des règles", () => {
     const [id] = await ajouter([{ montant: -50000, libelle: "Loyer Exemple" }]);
     expect(await appliquerRegles([id!])).toBe(0);
     expect(await lire(id!)).toMatchObject({ etat: "a_classer", categorieId: null });
+  });
+
+  test("une règle avec compte l'emporte sur une règle sans compte pour le même motif", async () => {
+    await regle("LOYER", catX, { compteId: null });
+    await regle("LOYER", catY, { compteId: compteA });
+    const [surA, surB] = await ajouter([
+      { montant: -100, libelle: "Loyer Exemple" },
+      { compte: compteB, montant: -100, libelle: "Loyer Exemple" },
+    ]);
+    await appliquerRegles([surA!, surB!]);
+    expect((await lire(surA!)).categorieId).toBe(catY);
+    expect((await lire(surB!)).categorieId).toBe(catX);
+  });
+
+  test("déduplication : une règle sans compte déjà posée n'est pas dupliquée (null = null)", async () => {
+    await ajouter([{ montant: -100, libelle: "Mutuelle Exemple" }]);
+    await classerGroupe({ libelleNormalise: "MUTUELLE EXEMPLE", sens: "sortie" }, cible(catX), uid);
+    await ajouter([{ montant: -100, libelle: "Mutuelle Exemple", jour: "2024-05-10" }]);
+    await classerGroupe({ libelleNormalise: "MUTUELLE EXEMPLE", sens: "sortie" }, cible(catX), uid);
+    expect(await db.select().from(regleCategorisation)).toHaveLength(1);
   });
 
   test("deux règles de même précision et de même cible : classée", async () => {
@@ -184,20 +212,20 @@ describe("reclassement manuel", () => {
     expect((await lire(id!)).categorieId).toBe(catX);
   });
 
-  test("reclasser une opération déjà `sur` fonctionne, avec règle pour les semblables `a_classer` seulement", async () => {
+  test("reclasser une opération déjà `sur` fonctionne, avec règle pour les semblables `a_classer` de tous les comptes", async () => {
     const [deja, semblable, autreCompte] = await ajouter([
       { montant: -900, libelle: "Pharmacie Exemple 1", etat: "sur" },
       { montant: -450, libelle: "Pharmacie Exemple 2" },
       { compte: compteB, montant: -450, libelle: "Pharmacie Exemple 3" },
     ]);
     const n = await reclasserOperation(deja!, cible(catY), true, uid);
-    expect(n).toBe(2);
+    expect(n).toBe(3);
     expect(await lire(deja!)).toMatchObject({ etat: "sur", categorieId: catY, classeeManuellement: true });
     expect(await lire(semblable!)).toMatchObject({ etat: "sur", categorieId: catY, classeeManuellement: false });
-    expect((await lire(autreCompte!)).etat).toBe("a_classer");
+    expect((await lire(autreCompte!)).categorieId).toBe(catY); // la règle vaut pour tous les comptes
     const regles = await db.select().from(regleCategorisation);
     expect(regles).toHaveLength(1);
-    expect(regles[0]).toMatchObject({ origine: "correction", motif: "PHARMACIE EXEMPLE", sens: "sortie", compteId: compteA });
+    expect(regles[0]).toMatchObject({ origine: "correction", motif: "PHARMACIE EXEMPLE", sens: "sortie", compteId: null });
   });
 
   test("opération inconnue : 0, rien n'est créé", async () => {

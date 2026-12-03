@@ -126,10 +126,9 @@ export const regleCategorisation = pgTable("regle_categorisation", {
   id: uuid("id").primaryKey().defaultRandom(),
   /** Libellé normalisé recherché (règle « contient »). */
   motif: text("motif").notNull(),
-  compteId: uuid("compte_id")
-    .notNull()
-    .references(() => compteBancaire.id),
-  sens: text("sens", { enum: SENS_REGLE }).notNull(),
+  /** Conditions facultatives (null = toutes) : compte, sens, fourchette de montant (valeur absolue, bornes incluses). */
+  compteId: uuid("compte_id").references(() => compteBancaire.id),
+  sens: text("sens", { enum: SENS_REGLE }),
   montantMinCentimes: integer("montant_min_centimes"),
   montantMaxCentimes: integer("montant_max_centimes"),
   categorieId: uuid("categorie_id")
