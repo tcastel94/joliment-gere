@@ -71,9 +71,11 @@ livre, colonnes `Année | Mois | Compte | Catégorie | Statut | Montant | Sous-C
   titulaires `JM`, `MG`, `JF`, `JP` ; natures `Revenus`, `Charges`, `Travaux`, `Bien`, `Divers`, `PASSIF Vie`,
   `PASSIF Confort`, `ACTIF …`, `Transfert interne`, `Regul`.
 
-**Classeur, onglet « Amort. »** : échéanciers mensuels de quatre prêts (résidence principale BCR, Chessy, MLH,
-Louvroil), avec par mois des colonnes de capital, intérêts, assurance et un cash-flow. Les autres crédits (environ 8 au
-total) ne sont documentés que par les offres de prêt et tableaux d'amortissement présents dans le Drive jmnolihome.
+**Classeur, onglet « Amort. » (corrigé le 03/12/2026 après lecture des en-têtes)** : ce n'est **pas** un échéancier de
+prêt. C'est un récapitulatif de rentabilité par bien (BCR, Chessy, Magny, Louvroil) : par mois, achat, travaux, charges,
+impôts, revenus locatifs et cash-flow, calculés par formules à partir du grand livre. Il n'apporte donc aucune donnée
+que le grand livre n'a pas déjà, et **il n'est pas importé**. Les crédits (une dizaine) ne sont documentés que par les
+tableaux d'amortissement PDF et les espaces clients des banques.
 
 **Fichiers bancaires (échantillons déposés par Jeff le 03/12/2026, structure relevée sans lecture des contenus)** :
 les quatre banques exportent en **OFX** depuis leur site web. Un fichier = un compte courant.
@@ -126,8 +128,7 @@ Noms indicatifs : le schéma détaillé est **[Builder]**.
   période couverte, lignes lues / importées / écartées par motif, résultat du contrôle par les soldes, auteur, date.
 - `credit` : bien (facultatif : un crédit peut ne concerner aucun bien), banque, capital emprunté, taux, durée, date de début, différé, assurance, **état** (`a_valider`,
   `valide`), document source (lien vers `document`).
-- `echeance_credit` : crédit, mois, capital, intérêts, assurance, capital restant dû, origine (`classeur`, `document`,
-  `calcul`).
+- `echeance_credit` : crédit, mois, capital, intérêts, assurance, capital restant dû, origine (`calcul` ; `document` plus tard).
 
 **Vues maison / locatif [Choix du concepteur]** : elles se déduisent du bien (`residence_principale` → maison, `locatif`
 → locatif). Une opération sans bien appartient à la maison si sa catégorie est de nature vie courante, confort ou revenu (salaires
@@ -172,7 +173,7 @@ Règles :
 - Le compte rendu final donne, par année : lignes lues, importées, à classer, écartées par motif, et les totaux entrées /
   sorties, que Jeff compare à son classeur. **Critère : la somme importée par année et par compte égale celle du
   classeur pour les mêmes lignes, au centime.**
-- Onglet « Amort. » : importé dans `echeance_credit` (origine `classeur`) pour les quatre prêts, crédits en `a_valider`.
+- Onglet « Amort. » : non importé (§5).
 
 **Bascule [Choix du concepteur]** : le classeur fait foi **jusqu'à décembre 2023 inclus** ; les fichiers bancaires
 prennent le relais **à partir de janvier 2024**. L'import d'un fichier bancaire ignore les opérations antérieures à la
@@ -287,18 +288,17 @@ Simplicité et absence de jargon comme partout (Morgane) ; PC et téléphone ; c
   mensualité, capital restant dû à une date) rempli par Jeff avec le document de la banque ouvert à côté (lien vers le
   document déjà collecté). Les captures d'écran du 03/12/2026 montrent que l'espace client de chaque banque affiche
   justement ces champs : une fiche se remplit en recopiant un écran. Une dizaine de fiches (immobilier et
-  consommation ; un crédit à la consommation n'est rattaché à aucun bien), une seule fois. Pour les quatre prêts de l'onglet « Amort. », l'échéancier est déjà importé et la fiche ne
-  demande que ces champs. Raison : construire une lecture automatique fiable des offres de prêt coûterait bien plus que
+  consommation ; un crédit à la consommation n'est rattaché à aucun bien), une seule fois. Raison : construire une lecture automatique fiable des offres de prêt coûterait bien plus que
   huit saisies, et une erreur de lecture sur un taux fausserait tout. La lecture automatique pourra venir plus tard.
   La fiche reste `a_valider` jusqu'à sa validation ; aucun chiffre d'une fiche non validée n'entre dans un total.
 - **Tableaux d'amortissement PDF** : quatre existent (trois mises en page). Ils ne sont **pas lus automatiquement en
   2a** : trois lecteurs pour quatre documents, alors que l'échéancier se calcule. Ils restent attachés à la fiche comme
   document source et servent de points de repère. Leur lecture pourra être ajoutée si le calcul s'écarte trop (prêts à
   phases : préfinancement, différé total), ce que l'écart affiché ci-dessous révélera.
-- **Échéancier** : celui du classeur quand il existe (quatre prêts) ; sinon un échéancier **calculé par le code** à
-  partir de la fiche validée, marqué `calcul`. Le tableau de la banque n'est pas ressaisi : Jeff contrôle sur la fiche
-  quelques points de repère lus sur le document (mensualité, capital restant dû à une date), et un écart avec
-  l'échéancier est affiché, jamais tranché en silence.
+- **Échéancier** : toujours **calculé par le code** à partir de la fiche validée (origine `calcul`) : phase de différé
+  éventuelle (partiel : intérêts seuls ; total : intérêts ajoutés au capital), puis mensualités constantes. Le tableau
+  de la banque n'est pas ressaisi : Jeff saisit sur la fiche un point de repère lu sur l'écran de la banque (capital
+  restant dû à une date), et l'écart avec l'échéancier calculé est affiché, jamais tranché en silence.
 - **Lien avec les opérations** : une règle (9.1) rattache la mensualité prélevée à son crédit ; le découpage affiché
   vient de l'échéance du même mois.
 - **Capital remboursé** : affiché à part des intérêts et de l'assurance. La vue « patrimoine » de la spec (§7.4) reste
