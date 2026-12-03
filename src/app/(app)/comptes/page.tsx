@@ -6,8 +6,8 @@
 // en vue locatif ; cartes « Résultat du mois », « Entrées », « Sorties » et, en vue foyer pour le mois en cours
 // seulement, « Solde des comptes au JJ/MM » s'il est connu ; bandeau « Mois en cours : chiffres provisoires. » ou, pour
 // un mois passé, « Mois incomplet : il manque <comptes> » ; listes des entrées et des sorties par catégorie (chaque
-// ligne ouvre ses opérations, reclassables) ; liens « À classer (N) » et « Année par année » ; bouton « Ajouter un
-// relevé ». « Reste du mois », « À venir » et « À regarder » appartiennent à la livraison 2b : absents ici.
+// ligne ouvre ses opérations, reclassables, crédit compris) ; liens « À classer (N) », « Année par année » et
+// « Crédits » ; bouton « Ajouter un relevé ». « Reste du mois », « À venir » et « À regarder » appartiennent à la livraison 2b : absents ici.
 // Chaque chiffre vient du SQL (`chiffresDuMois`, `operationsDe`) ; les montants s'écrivent avec `formaterEuros`.
 import { TZDate } from "@date-fns/tz";
 import { addMonths, format } from "date-fns";
@@ -26,7 +26,7 @@ import { lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/afficha
 import { TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
 import { chiffresDuMois, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
-import { bien, categorie, compteBancaire } from "@/lib/db/schema";
+import { bien, categorie, compteBancaire, credit } from "@/lib/db/schema";
 import { formaterDateParis, ZONE_PARIS } from "@/lib/dates";
 import { formaterEuros } from "@/lib/montants";
 import { cn } from "@/lib/utils";
@@ -91,7 +91,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
   const etat = lireEtat(await searchParams, moisCourant);
   const [annee, numeroMois] = etat.mois.split("-").map(Number) as [number, number];
 
-  const [biens, categories, comptesSansNumero] = await Promise.all([
+  const [biens, categories, comptesSansNumero, credits] = await Promise.all([
     db.select({ id: bien.id, nom: bien.nom, type: bien.type }).from(bien).orderBy(asc(bien.nom)),
     db.select({ id: categorie.id, nom: categorie.nom }).from(categorie).orderBy(asc(categorie.nom)),
     db
@@ -99,6 +99,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
       .from(compteBancaire)
       .where(isNull(compteBancaire.identifiantOfx))
       .orderBy(asc(compteBancaire.libelle)),
+    db.select({ id: credit.id, nom: credit.libelle }).from(credit).orderBy(asc(credit.libelle)),
   ]);
   const locatifs = biens.filter((b) => b.type === "locatif");
   // Un bien inconnu ou qui n'est pas locatif est ignoré (tout le locatif).
@@ -270,6 +271,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
                             operations={operations}
                             categories={categories}
                             biens={biens.map((b) => ({ id: b.id, nom: b.nom }))}
+                            credits={credits}
                           />
                         ) : null}
                       </li>
@@ -285,6 +287,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
       <nav aria-label="Autres vues des comptes" className="flex flex-wrap gap-2.5">
         <LienSecondaire href="/comptes/a-classer">À classer ({chiffres.aClasser.toLocaleString("fr-FR")})</LienSecondaire>
         <LienSecondaire href={etat.vue === "foyer" ? "/comptes/annees" : `/comptes/annees?vue=${etat.vue}`}>Année par année</LienSecondaire>
+        <LienSecondaire href="/credits">Crédits</LienSecondaire>
       </nav>
     </div>
   );

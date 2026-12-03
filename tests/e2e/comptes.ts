@@ -104,3 +104,18 @@ export const virementsAClasser = (projet: string): { confirme: number; autrement
  */
 export const ANNEE_ANCIENNE = 2021;
 export const COMPTE_ANNEE_ANCIENNE = "Compte ancien Exemple";
+
+/**
+ * Choix d'un crédit dans le formulaire de reclassement (comptes.spec.ts) : mois propre à chaque projet, où une
+ * mensualité « ECH Prêt Choix <projet> » (900,00, catégorie « Crédits », bien Chessy) n'a pas encore de crédit ; le
+ * « Prêt Exemple » a une échéance ce mois-là (700,00 / 150,00 / 50,00).
+ */
+export const moisChoixCredit = (projet: string): string => (projet === "pc" ? "2025-08" : "2025-09");
+
+/**
+ * Écran « Crédits » (credits.spec.ts) : premier de deux mois consécutifs propres à chaque projet, portant chacun un
+ * prélèvement « PRLV Pret Rattache <projet> » (572,67 = mensualité 562,67 + assurance 10,00 ; catégorie « Crédits »,
+ * bien Chessy, sans crédit), que le test rattache au crédit qu'il crée avec ce mois comme première échéance.
+ */
+export const moisRattachement = (projet: string): string => (projet === "pc" ? "2024-02" : "2024-04");
+export const libelleRattachement = (projet: string): string => `PRLV Pret Rattache ${projet}`;

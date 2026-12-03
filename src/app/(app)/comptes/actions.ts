@@ -27,6 +27,8 @@ const MSG_VIREMENT = "Ce virement n'a pas pu être confirmé.";
 const LONGUEUR_MAX_LIBELLE = 500;
 /** Longueur maximale du nom d'une catégorie créée sur place. */
 const LONGUEUR_MAX_CATEGORIE = 60;
+/** Valeur de la liste « Crédit » qui retire le crédit de l'opération (même valeur dans `detail-categorie.tsx`). */
+const AUCUN_CREDIT = "aucun";
 /** Valeur de la liste « Catégorie » qui demande une nouvelle catégorie (même valeur dans `a-classer/formulaires.tsx`). */
 const NOUVELLE_CATEGORIE = "nouvelle";
 /** « Ce fichier est trop lourd (5 Mo au plus). », d'après la limite du service. */
@@ -83,20 +85,30 @@ export async function importerReleveAction(formData: FormData): Promise<IssueImp
 
 /**
  * Reclasse une opération (formulaire du détail d'une ligne, par `useActionState`) : champs `operationId`,
- * `categorieId`, `bienId` (vide = aucun bien) et `semblables` (case cochée : faire pareil pour les opérations
- * semblables encore à classer). Le crédit de l'opération n'est jamais modifié ici (le formulaire n'a pas de champ
- * « Crédit »). Renvoie null si c'est enregistré, sinon un court message affiché près du formulaire.
+ * `categorieId`, `bienId` (vide = aucun bien), `creditId` et `semblables` (case cochée : faire pareil pour les
+ * opérations semblables encore à classer). `creditId` vide ou absent (« Garder ») garde le crédit actuel de
+ * l'opération, `aucun` le retire, un identifiant le pose (voir `Cible` dans src/lib/comptes/regles.ts). Renvoie null
+ * si c'est enregistré, sinon un court message affiché près du formulaire.
  */
 export async function reclasserOperationAction(_precedent: string | null, formData: FormData): Promise<string | null> {
   const { utilisateur } = await exigerSession();
   const operationId = texte(formData, "operationId");
   const categorieId = texte(formData, "categorieId");
   const bienId = texte(formData, "bienId");
+  const creditId = texte(formData, "creditId");
   if (!UUID.test(operationId) || (bienId !== "" && !UUID.test(bienId))) return MSG_RECLASSEMENT;
+  if (creditId !== "" && creditId !== AUCUN_CREDIT && !UUID.test(creditId)) return MSG_RECLASSEMENT;
   if (!UUID.test(categorieId)) return "Choisissez une catégorie.";
+  // Champ « Crédit » : clé absente de la cible pour « Garder » (le service garde alors le crédit actuel).
+  const credit = creditId === "" ? {} : { creditId: creditId === AUCUN_CREDIT ? null : creditId };
   let classees = 0;
   try {
-    classees = await reclasserOperation(operationId, { categorieId, bienId: bienId === "" ? null : bienId }, formData.get("semblables") === "on", utilisateur.id);
+    classees = await reclasserOperation(
+      operationId,
+      { categorieId, bienId: bienId === "" ? null : bienId, ...credit },
+      formData.get("semblables") === "on",
+      utilisateur.id,
+    );
   } catch {
     console.error("[comptes] erreur inattendue pendant un reclassement");
   }

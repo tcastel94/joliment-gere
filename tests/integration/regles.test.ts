@@ -281,6 +281,19 @@ describe("reclassement manuel", () => {
     expect(await lire(id!)).toMatchObject({ categorieId: catY, creditId: null });
   });
 
+  test("creditId donné (choisi dans le formulaire) : posé sur l'opération et sur la règle des semblables", async () => {
+    const creditId = await creerCredit();
+    const [id, semblable] = await ajouter([
+      { montant: -90_000, libelle: "ECH Prêt Exemple", etat: "sur" },
+      { montant: -90_000, libelle: "ECH Prêt Exemple", jour: "2024-04-10" },
+    ]);
+    await db.update(operation).set({ categorieId: catX }).where(eq(operation.id, id!));
+    expect(await reclasserOperation(id!, { categorieId: catX, bienId, creditId }, true, uid)).toBe(2);
+    expect(await lire(id!)).toMatchObject({ categorieId: catX, bienId, creditId });
+    expect(await lire(semblable!)).toMatchObject({ etat: "sur", categorieId: catX, bienId, creditId });
+    expect((await db.select().from(regleCategorisation))[0]).toMatchObject({ categorieId: catX, bienId, creditId });
+  });
+
   test("opération inconnue : 0, rien n'est créé", async () => {
     expect(await reclasserOperation(randomUUID(), cible(catX), true, uid)).toBe(0);
     expect(await db.select().from(regleCategorisation)).toHaveLength(0);

@@ -1,10 +1,10 @@
 // Tests e2e de l'écran « Comptes » (Bloc 2a) : chiffres du mois fabriqué (mars 2025, preparation-globale.ts) dans les
 // trois vues, détail d'une ligne (une opération datée au mois n'affiche pas de jour), découpage d'un crédit, filtre
-// par bien, reclassement d'une opération (catégorie, bien, semblables ; une mensualité garde son crédit ; mois propre
-// à chaque projet), dépôt de relevés OFX (compte inconnu puis nouveau compte, second dépôt déjà connu, fichier texte
-// refusé, écart de solde annulé puis accepté), mois en cours et page sans session ; écran « À classer » (classer un
-// groupe, confirmer un virement, classer autrement une opération proposée, créer une catégorie sur place, plus rien à
-// classer pour le projet) ; écran « Année par année » (colonnes des années, année incomplète, bascule de vue, tableaux
+// par bien, reclassement d'une opération (catégorie, bien, semblables ; une mensualité garde son crédit ; le champ
+// « Crédit » pose puis retire un crédit ; mois propre à chaque projet), lien « Crédits », dépôt de relevés OFX (compte
+// inconnu puis nouveau compte, second dépôt déjà connu, fichier texte refusé, écart de solde annulé puis accepté),
+// mois en cours et page sans session ; écran « À classer » (classer un groupe, confirmer un virement, classer
+// autrement une opération proposée, créer une catégorie sur place, plus rien à classer pour le projet) ; écran « Année par année » (colonnes des années, année incomplète, bascule de vue, tableaux
 // défilant dans la page sur téléphone).
 // Les deux projets (pc, telephone) partagent la base : chaque relevé déposé porte un numéro de compte propre au projet.
 import { readFileSync } from "node:fs";
@@ -18,6 +18,7 @@ import {
   marqueAClasser,
   MOIS_COMPTES,
   moisAClasser,
+  moisChoixCredit,
   moisReclassement,
   seConnecter,
   virementsAClasser,
@@ -87,6 +88,7 @@ test("vue foyer : totaux, lignes par catégorie, découpage du crédit, mois inc
   await expect(page.getByTestId("chiffre-solde")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "À classer (1)" })).toHaveAttribute("href", "/comptes/a-classer");
   await expect(page.getByRole("link", { name: "Année par année" })).toHaveAttribute("href", /^\/comptes\/annees/);
+  await expect(page.getByRole("link", { name: "Crédits", exact: true })).toHaveAttribute("href", "/credits");
 });
 
 test("une ligne ouvre ses opérations ; une opération datée au mois n'affiche pas de jour", async ({ page }) => {
@@ -158,6 +160,31 @@ test("enregistrer une mensualité de crédit sans rien changer garde son découp
   await reponse;
   await page.reload();
   await expect(ligne(page, "sorties", "Crédits")).toContainText(decoupage);
+});
+
+test("le champ « Crédit » pose puis retire le crédit d'une mensualité, et son découpage avec", async ({ page }, info) => {
+  const projet = info.project.name;
+  await page.goto(`/comptes?mois=${moisChoixCredit(projet)}`);
+  const decoupage = `dont capital ${euros(70000)} · intérêts ${euros(15000)} · assurance ${euros(5000)}`;
+  await expect(ligne(page, "sorties", "Crédits")).toContainText(euros(90000));
+  await expect(ligne(page, "sorties", "Crédits")).not.toContainText("dont capital");
+  // La ligne reste ouverte après un enregistrement : on ne l'ouvre qu'une fois.
+  await ligne(page, "sorties", "Crédits").getByRole("link").click();
+  const enregistrer = async (choix: string) => {
+    const op = page.getByTestId("operation").filter({ hasText: `ECH Prêt Choix ${projet}` });
+    // « Garder » est le choix par défaut : rien ne change tant qu'on ne choisit pas autre chose.
+    // Liste par son nom de champ : le libellé « Crédit » se retrouve aussi dans la liste des catégories (« Crédits »).
+    const listeCredit = op.locator('select[name="creditId"]');
+    await expect(listeCredit).toHaveAccessibleName(/^Crédit/);
+    await expect(listeCredit).toHaveValue("");
+    await listeCredit.selectOption({ label: choix });
+    await op.getByRole("button", { name: "Enregistrer" }).click();
+  };
+  await enregistrer("Prêt Exemple");
+  await expect(ligne(page, "sorties", "Crédits")).toContainText(decoupage);
+  await enregistrer("Aucun");
+  await expect(ligne(page, "sorties", "Crédits")).not.toContainText("dont capital");
+  await expect(ligne(page, "sorties", "Crédits")).toContainText(euros(90000));
 });
 
 test("dépôt d'un relevé : compte inconnu, nouveau compte, puis second dépôt déjà connu", async ({ page }, info) => {

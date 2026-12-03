@@ -14,8 +14,11 @@ import {
   ID_DOCUMENT_CONSULTATION,
   ID_MAIL_CONSULTATION,
   idMailAEcarter,
+  libelleRattachement,
   marqueAClasser,
   moisAClasser,
+  moisChoixCredit,
+  moisRattachement,
   moisReclassement,
   TOUS_LES_COMPTES,
   virementsAClasser,
@@ -138,7 +141,8 @@ async function fabriquerMailsAVerifierPermanents(d: ReturnType<typeof drizzle>):
   }
 }
 
-// Écran « Comptes » (comptes.spec.ts) : données entièrement inventées (« Banque Exemple », libellés « … Exemple »).
+// Écran « Comptes » (comptes.spec.ts) et écran « Crédits » (credits.spec.ts, voir `moisChoixCredit` et
+// `moisRattachement` dans comptes.ts) : données entièrement inventées (« Banque Exemple », libellés « … Exemple »).
 // Mars 2025 (MOIS_COMPTES), jamais modifié par un test :
 //   foyer   : entrées 3 320,00 ; sorties 1 595,00 (Crédits 900 avec découpage 700 / 150 / 50, Non réparti 300,
 //             Courses 200 dont une opération datée au mois, Charges de copropriété 150, À classer 45) ; un transfert
@@ -235,6 +239,21 @@ async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
   }
   for (const projet of ["pc", "telephone"]) {
     for (const o of operationsAClasser(projet, joint, livret)) await inserer({ ...o, categorie: null });
+  }
+  for (const projet of ["pc", "telephone"]) {
+    // Choix du crédit dans le formulaire de reclassement : mensualité sans crédit, échéance du « Prêt Exemple » ce mois-là.
+    const mois = moisChoixCredit(projet);
+    const debutMois = mois === "2025-08" ? "2025-07-31T22:00:00Z" : "2025-08-31T22:00:00Z"; // 1er du mois, minuit à Paris
+    await d.execute(sql`
+      insert into echeance_credit (credit_id, mois, capital_centimes, interets_centimes, assurance_centimes, restant_du_centimes, origine)
+      values (${credit}, ${debutMois}, 70000, 15000, 5000, 5000000, 'calcul')`);
+    await inserer({ date: `${mois}-25T10:00:00Z`, montant: -90000, libelle: `ECH Prêt Choix ${projet}`, categorie: "Crédits", bien: chessy });
+    // Écran « Crédits » : deux prélèvements d'un prêt pas encore saisi, sur deux mois consécutifs.
+    const [annee, m] = moisRattachement(projet).split("-").map(Number) as [number, number];
+    for (const n of [m, m + 1]) {
+      const date = `${annee}-${String(n).padStart(2, "0")}-05T10:00:00Z`;
+      await inserer({ date, montant: -57267, libelle: libelleRattachement(projet), categorie: "Crédits", bien: chessy });
+    }
   }
 }
 
