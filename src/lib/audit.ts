@@ -21,7 +21,12 @@ export type ActionAudit =
   | "mail.tri_manuel"
   // Import d'un relevé bancaire : détails = compteurs (lues, ajoutees…) et résultat du contrôle. Ni libellé, ni montant,
   // ni nom de fichier, ni numéro de compte.
-  | "comptes.import";
+  | "comptes.import"
+  // Classement d'opérations par un utilisateur (groupe ou reclassement) : détails = compteurs (operations, regles) et
+  // ids de catégorie ; jamais un libellé ni un montant.
+  | "comptes.classement"
+  // Confirmation d'un transfert interne : détails = nombre de règles créées. Ni libellé ni montant.
+  | "comptes.virement";
 
 /** Erreur levée quand les détails contiendraient une donnée sensible (le message ne cite jamais la valeur). */
 export class ErreurAudit extends Error {

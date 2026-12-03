@@ -1,0 +1,247 @@
+// Tests d'intégration des règles de classement : application (précision, égalité, bornes), classement par groupe,
+// reclassement manuel (Review Focus 4), regroupement des opérations à classer et volume (5 000 opérations).
+// Données fabriquées : banque « Banque Exemple », libellés inventés, adresses @exemple.test.
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { beforeEach, describe, expect, test } from "vitest";
+import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
+import { appliquerRegles, classerGroupe, groupesAClasser, reclasserOperation, type Cible } from "@/lib/comptes/regles";
+import { db } from "@/lib/db";
+import { bien, categorie, compteBancaire, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
+
+let uid: string;
+let compteA: string;
+let compteB: string;
+let importId: string;
+let catX: string;
+let catY: string;
+let bienId: string;
+
+async function creerCategorie(nom: string): Promise<string> {
+  await db.insert(categorie).values({ nom, nature: "charge" }).onConflictDoNothing();
+  const [c] = await db.select().from(categorie).where(eq(categorie.nom, nom));
+  return c!.id;
+}
+
+beforeEach(async () => {
+  await db.delete(operation);
+  await db.delete(regleCategorisation);
+  await db.delete(importFichier);
+  await db.delete(compteBancaire);
+  await db.delete(utilisateur).where(eq(utilisateur.email, "regles@exemple.test"));
+  const [u] = await db.insert(utilisateur).values({ email: "regles@exemple.test", nomAffiche: "Règles", hashMdp: "x" }).returning({ id: utilisateur.id });
+  uid = u!.id;
+  const comptes = await db
+    .insert(compteBancaire)
+    .values(
+      ["A", "B"].map((l) => ({ banque: "Banque Exemple", libelle: `Compte ${l}`, titulaire: "commun" as const, type: "courant" as const, suiviDepuis: instantDuJour("2024-01-01") })),
+    )
+    .returning({ id: compteBancaire.id, libelle: compteBancaire.libelle });
+  compteA = comptes.find((c) => c.libelle === "Compte A")!.id;
+  compteB = comptes.find((c) => c.libelle === "Compte B")!.id;
+  const [imp] = await db
+    .insert(importFichier)
+    .values({ sha256: randomUUID(), type: "ofx", compteId: compteA, debutAt: new Date(), finAt: new Date(), lues: 0, importees: 0, dejaConnues: 0, ecartees: 0, controle: "non_controle" })
+    .returning({ id: importFichier.id });
+  importId = imp!.id;
+  catX = await creerCategorie("Test règles X");
+  catY = await creerCategorie("Test règles Y");
+  bienId = (await db.select().from(bien).where(eq(bien.nom, "BCR")))[0]!.id;
+});
+
+type Op = { compte?: string; jour?: string; montant: number; libelle: string; etat?: "sur" | "a_classer" };
+async function ajouter(ops: Op[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (let i = 0; i < ops.length; i += 1000) {
+    const lot = ops.slice(i, i + 1000).map((o) => ({
+      compteId: o.compte ?? compteA,
+      dateOperation: instantDuJour(o.jour ?? "2024-03-10"),
+      precisionDate: "jour" as const,
+      montantCentimes: o.montant,
+      libelleOrigine: o.libelle,
+      libelleNormalise: normaliserLibelle(o.libelle),
+      etat: o.etat ?? ("a_classer" as const),
+      source: "fichier" as const,
+      importId,
+      empreinte: randomUUID(),
+    }));
+    ids.push(...(await db.insert(operation).values(lot).returning({ id: operation.id })).map((r) => r.id));
+  }
+  return ids;
+}
+const lire = async (id: string) => (await db.select().from(operation).where(eq(operation.id, id)))[0]!;
+const cible = (categorieId: string, bienIdVal: string | null = null): Cible => ({ categorieId, bienId: bienIdVal });
+async function regle(motif: string, categorieId: string, extra: Partial<typeof regleCategorisation.$inferInsert> = {}) {
+  await db.insert(regleCategorisation).values({ motif, compteId: compteA, sens: "sortie", categorieId, origine: "classement", ...extra });
+}
+
+describe("classement par groupe", () => {
+  test("36 opérations classées en un appel : 1 règle ; une nouvelle opération importée ensuite arrive `sur`", async () => {
+    const ids = await ajouter(Array.from({ length: 36 }, (_, i) => ({ montant: -1000 - i, libelle: `PRLV Électricité Exemple ${i}`, jour: "2024-03-10" })));
+    const n = await classerGroupe({ libelleNormalise: "PRLV ELECTRICITE EXEMPLE", sens: "sortie" }, cible(catX, bienId), uid);
+    expect(n).toBe(36);
+    const regles = await db.select().from(regleCategorisation);
+    expect(regles).toHaveLength(1);
+    expect(regles[0]).toMatchObject({ motif: "PRLV ELECTRICITE EXEMPLE", sens: "sortie", origine: "classement", categorieId: catX, bienId, compteId: compteA });
+    for (const id of ids) expect(await lire(id)).toMatchObject({ etat: "sur", categorieId: catX, bienId });
+
+    const [nouvelle] = await ajouter([{ montant: -4242, libelle: "PRLV Électricité Exemple 99", jour: "2024-04-10" }]);
+    expect(await appliquerRegles([nouvelle!])).toBe(1);
+    expect(await lire(nouvelle!)).toMatchObject({ etat: "sur", categorieId: catX, bienId });
+  });
+
+  test("le journal d'audit ne contient que des compteurs (ni libellé ni montant)", async () => {
+    await ajouter([{ montant: -1234, libelle: "Prlv Secret Exemple" }]);
+    await classerGroupe({ libelleNormalise: "PRLV SECRET EXEMPLE", sens: "sortie" }, cible(catX), uid);
+    const [a] = await db.select().from(journalAudit).where(and(eq(journalAudit.action, "comptes.classement"), eq(journalAudit.utilisateurId, uid)));
+    expect(a!.details).toEqual({ operations: 1, reglesCreees: 1, reglesMisesAJour: 0 });
+    expect(JSON.stringify(a)).not.toMatch(/SECRET|1234/i);
+  });
+
+  test("règle identique de même cible : pas de doublon ; de cible différente : mise à jour, opérations `sur` intactes", async () => {
+    const [premiere] = await ajouter([{ montant: -500, libelle: "Abonnement Exemple" }]);
+    await classerGroupe({ libelleNormalise: "ABONNEMENT EXEMPLE", sens: "sortie" }, cible(catX), uid);
+    const [deuxieme] = await ajouter([{ montant: -500, libelle: "Abonnement Exemple", jour: "2024-04-10" }]);
+    await classerGroupe({ libelleNormalise: "ABONNEMENT EXEMPLE", sens: "sortie" }, cible(catX), uid);
+    expect(await db.select().from(regleCategorisation)).toHaveLength(1);
+    expect((await lire(deuxieme!)).categorieId).toBe(catX);
+
+    const [troisieme] = await ajouter([{ montant: -500, libelle: "Abonnement Exemple", jour: "2024-05-10" }]);
+    await classerGroupe({ libelleNormalise: "ABONNEMENT EXEMPLE", sens: "sortie" }, cible(catY), uid);
+    const regles = await db.select().from(regleCategorisation);
+    expect(regles).toHaveLength(1);
+    expect(regles[0]!.categorieId).toBe(catY);
+    expect((await lire(troisieme!)).categorieId).toBe(catY);
+    expect((await lire(premiere!)).categorieId).toBe(catX); // déjà `sur` : jamais modifiée
+  });
+
+  test("un libellé vide n'est pas classable par groupe", async () => {
+    await ajouter([{ montant: -100, libelle: "12345" }]);
+    expect(await classerGroupe({ libelleNormalise: "", sens: "sortie" }, cible(catX), uid)).toBe(0);
+    expect(await db.select().from(regleCategorisation)).toHaveLength(0);
+  });
+});
+
+describe("application des règles", () => {
+  test("deux règles de même précision et de cibles différentes : l'opération reste `a_classer`", async () => {
+    await regle("LOYER", catX);
+    await regle("LOYER", catY);
+    const [id] = await ajouter([{ montant: -50000, libelle: "Loyer Exemple" }]);
+    expect(await appliquerRegles([id!])).toBe(0);
+    expect(await lire(id!)).toMatchObject({ etat: "a_classer", categorieId: null });
+  });
+
+  test("deux règles de même précision et de même cible : classée", async () => {
+    await regle("LOYER", catX);
+    await regle("LOYER", catX);
+    const [id] = await ajouter([{ montant: -50000, libelle: "Loyer Exemple" }]);
+    expect(await appliquerRegles([id!])).toBe(1);
+  });
+
+  test("la plus précise gagne : motif plus long, puis fourchette de montant (bornes incluses, valeur absolue)", async () => {
+    await regle("LOYER", catX);
+    await regle("LOYER EXEMPLE", catY);
+    const [long] = await ajouter([{ montant: -50000, libelle: "Loyer Exemple" }]);
+    await appliquerRegles([long!]);
+    expect((await lire(long!)).categorieId).toBe(catY);
+
+    await regle("LOYER EXEMPLE", catX, { montantMinCentimes: 60000, montantMaxCentimes: 70000 });
+    const [borneBasse, borneHaute, dehors] = await ajouter([
+      { montant: -60000, libelle: "Loyer Exemple" },
+      { montant: -70000, libelle: "Loyer Exemple" },
+      { montant: -70001, libelle: "Loyer Exemple" },
+    ]);
+    await appliquerRegles([borneBasse!, borneHaute!, dehors!]);
+    expect((await lire(borneBasse!)).categorieId).toBe(catX);
+    expect((await lire(borneHaute!)).categorieId).toBe(catX);
+    expect((await lire(dehors!)).categorieId).toBe(catY);
+  });
+
+  test("une règle ne s'applique ni à un autre compte ni à l'autre sens", async () => {
+    await regle("LOYER", catX);
+    const [autreCompte, entree] = await ajouter([
+      { compte: compteB, montant: -100, libelle: "Loyer" },
+      { montant: 100, libelle: "Loyer" },
+    ]);
+    expect(await appliquerRegles([autreCompte!, entree!])).toBe(0);
+  });
+
+  test("une opération déjà `sur` n'est jamais modifiée", async () => {
+    const [id] = await ajouter([{ montant: -100, libelle: "Loyer", etat: "sur" }]);
+    await regle("LOYER", catX);
+    expect(await appliquerRegles([id!])).toBe(0);
+    expect((await lire(id!)).categorieId).toBeNull();
+  });
+});
+
+describe("reclassement manuel", () => {
+  test("Review Focus 4 : opération reclassée à la main puis règle contraire créée → inchangée", async () => {
+    const [id] = await ajouter([{ montant: -900, libelle: "Pharmacie Exemple" }]);
+    expect(await reclasserOperation(id!, cible(catX), false, uid)).toBe(1);
+    expect(await lire(id!)).toMatchObject({ etat: "sur", categorieId: catX, classeeManuellement: true });
+    await regle("PHARMACIE", catY);
+    expect(await appliquerRegles([id!])).toBe(0);
+    expect((await lire(id!)).categorieId).toBe(catX);
+  });
+
+  test("reclasser une opération déjà `sur` fonctionne, avec règle pour les semblables `a_classer` seulement", async () => {
+    const [deja, semblable, autreCompte] = await ajouter([
+      { montant: -900, libelle: "Pharmacie Exemple 1", etat: "sur" },
+      { montant: -450, libelle: "Pharmacie Exemple 2" },
+      { compte: compteB, montant: -450, libelle: "Pharmacie Exemple 3" },
+    ]);
+    const n = await reclasserOperation(deja!, cible(catY), true, uid);
+    expect(n).toBe(2);
+    expect(await lire(deja!)).toMatchObject({ etat: "sur", categorieId: catY, classeeManuellement: true });
+    expect(await lire(semblable!)).toMatchObject({ etat: "sur", categorieId: catY, classeeManuellement: false });
+    expect((await lire(autreCompte!)).etat).toBe("a_classer");
+    const regles = await db.select().from(regleCategorisation);
+    expect(regles).toHaveLength(1);
+    expect(regles[0]).toMatchObject({ origine: "correction", motif: "PHARMACIE EXEMPLE", sens: "sortie", compteId: compteA });
+  });
+
+  test("opération inconnue : 0, rien n'est créé", async () => {
+    expect(await reclasserOperation(randomUUID(), cible(catX), true, uid)).toBe(0);
+    expect(await db.select().from(regleCategorisation)).toHaveLength(0);
+  });
+});
+
+describe("groupesAClasser", () => {
+  test("triés par nombre décroissant, sens séparés, `sur` et libellés vides exclus", async () => {
+    await ajouter([
+      { montant: -100, libelle: "Cantine Exemple", jour: "2024-01-05" },
+      { montant: -300, libelle: "Cantine Exemple", jour: "2024-02-05" },
+      { montant: 250, libelle: "Cantine Exemple", jour: "2024-03-05" },
+      { montant: -10, libelle: "Boulangerie Exemple" },
+      { montant: -10, libelle: "Boulangerie Exemple" },
+      { montant: -10, libelle: "Boulangerie Exemple" },
+      { montant: -10, libelle: "Boulangerie Exemple", etat: "sur" },
+      { montant: -10, libelle: "98765" },
+    ]);
+    const g = await groupesAClasser();
+    expect(g.map((x) => [x.libelleNormalise, x.sens, x.nombre])).toEqual([
+      ["BOULANGERIE EXEMPLE", "sortie", 3],
+      ["CANTINE EXEMPLE", "sortie", 2],
+      ["CANTINE EXEMPLE", "entree", 1],
+    ]);
+    const cantine = g[1]!;
+    expect(cantine.totalCentimes).toBe(-400);
+    expect(cantine.premier).toEqual(instantDuJour("2024-01-05"));
+    expect(cantine.dernier).toEqual(instantDuJour("2024-02-05"));
+    expect(cantine.exemple).toBe("Cantine Exemple");
+  });
+});
+
+describe("volume", () => {
+  test("5 000 opérations : application des règles et regroupement sans requête par opération", async () => {
+    await regle("COMMERCE", catX);
+    const ids = await ajouter(Array.from({ length: 5000 }, (_, i) => ({ montant: -100 - i, libelle: `Commerce Exemple ${i % 50}` })));
+    const debut = Date.now();
+    expect(await appliquerRegles(ids)).toBe(5000);
+    expect(Date.now() - debut).toBeLessThan(10_000);
+    await ajouter(Array.from({ length: 5000 }, (_, i) => ({ montant: -5 - i, libelle: `Autre Exemple ${i % 7} ${"x".repeat(i % 3)}` })));
+    const g0 = Date.now();
+    expect((await groupesAClasser()).length).toBeGreaterThan(0);
+    expect(Date.now() - g0).toBeLessThan(5_000);
+  });
+});

@@ -1,8 +1,271 @@
-// Règles de classement des opérations bancaires. Version minimale (import OFX, tâche 4) : `appliquerRegles` ne classe
-// encore rien ; la tâche 5 la remplit (application des règles, classement par groupe, reclassement).
+// Règles de classement des opérations bancaires (spec §9.1, sans IA) : application des règles aux opérations
+// `a_classer`, regroupement des opérations à classer par libellé normalisé, classement d'un groupe d'un geste et
+// reclassement d'une opération (avec règle « pour les semblables »).
+//
+// Une règle correspond si le libellé normalisé de l'opération CONTIENT son motif et si chaque condition est vraie :
+// compte, sens (entrée si le montant est > 0, sortie s'il est < 0) et fourchette de montant (valeur absolue en
+// centimes, bornes incluses). Précision d'une règle = (nombre de conditions non nulles, longueur du motif), comparée
+// dans cet ordre ; le motif lui-même n'est pas compté comme condition. La plus précise gagne ; à précision égale avec
+// des cibles différentes, l'opération reste `a_classer`. Une opération déjà `sur` n'est jamais modifiée par une règle.
+//
+// Performance : les règles sont chargées une fois, la correspondance se fait en mémoire et les mises à jour sont
+// groupées par cible (une requête par cible et par paquet d'identifiants, jamais une par opération).
+// Aucun libellé ni montant n'est écrit dans les logs ni dans le journal d'audit (compteurs et identifiants seulement).
+import { and, desc, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { journaliser } from "@/lib/audit";
+import { db } from "@/lib/db";
+import { operation, regleCategorisation } from "@/lib/db/schema";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Regle = typeof regleCategorisation.$inferSelect;
+type Sens = "entree" | "sortie";
+
+/** Ce que l'on attribue à une opération : catégorie, bien et crédit éventuels. */
+export type Cible = { categorieId: string; bienId: string | null; creditId?: string | null };
+
+export type GroupeAClasser = {
+  libelleNormalise: string;
+  sens: Sens;
+  nombre: number;
+  totalCentimes: number;
+  premier: Date;
+  dernier: Date;
+  /** Un libellé d'origine du groupe, pour que l'utilisateur reconnaisse la ligne. */
+  exemple: string;
+};
+
+/** Taille maximale d'une liste d'identifiants dans une requête (bien en dessous de la limite de paramètres de PostgreSQL). */
+const PAQUET = 5_000;
+
+const sensDe = (montantCentimes: number): Sens | null => (montantCentimes > 0 ? "entree" : montantCentimes < 0 ? "sortie" : null);
+
+const cibleDe = (c: Cible) => ({ categorieId: c.categorieId, bienId: c.bienId, creditId: c.creditId ?? null });
+const cleCible = (c: { categorieId: string; bienId: string | null; creditId: string | null }) =>
+  `${c.categorieId}|${c.bienId ?? ""}|${c.creditId ?? ""}`;
+
+/** Précision d'une règle : [conditions non nulles (compte, sens, fourchette), longueur du motif]. */
+function precision(r: Regle): [number, number] {
+  const conditions = (r.compteId ? 1 : 0) + (r.sens ? 1 : 0) + (r.montantMinCentimes !== null || r.montantMaxCentimes !== null ? 1 : 0);
+  return [conditions, r.motif.length];
+}
+const compare = (a: [number, number], b: [number, number]) => a[0] - b[0] || a[1] - b[1];
+
+type OpALire = { id: string; compteId: string; montantCentimes: number; libelleNormalise: string };
+
+function correspond(r: Regle, o: OpALire): boolean {
+  if (r.motif === "" || !o.libelleNormalise.includes(r.motif)) return false;
+  if (r.compteId !== o.compteId) return false;
+  if (r.sens !== sensDe(o.montantCentimes)) return false;
+  const absolu = Math.abs(o.montantCentimes);
+  if (r.montantMinCentimes !== null && absolu < r.montantMinCentimes) return false;
+  if (r.montantMaxCentimes !== null && absolu > r.montantMaxCentimes) return false;
+  return true;
+}
+
+/** Règle gagnante pour une opération : la plus précise ; `null` si aucune, ou si les plus précises se contredisent. */
+function regleGagnante(regles: Regle[], o: OpALire): Regle | null {
+  let meilleures: Regle[] = [];
+  for (const r of regles) {
+    if (!correspond(r, o)) continue;
+    const c = meilleures[0] ? compare(precision(r), precision(meilleures[0])) : 1;
+    if (c > 0) meilleures = [r];
+    else if (c === 0) meilleures.push(r);
+  }
+  const [premiere, ...autres] = meilleures;
+  if (!premiere) return null;
+  return autres.every((r) => cleCible(r) === cleCible(premiere)) ? premiere : null;
+}
+
+const paquets = <T>(liste: T[]): T[][] => {
+  const r: T[][] = [];
+  for (let i = 0; i < liste.length; i += PAQUET) r.push(liste.slice(i, i + PAQUET));
+  return r;
+};
+
+/** Applique les règles aux opérations données (celles qui sont `a_classer` seulement) ; renvoie le nombre classé. */
+async function appliquerReglesTx(tx: Tx, operationIds: string[]): Promise<number> {
+  if (operationIds.length === 0) return 0;
+  const regles = await tx.select().from(regleCategorisation);
+  if (regles.length === 0) return 0;
+  const parCompte = new Map<string, Regle[]>();
+  for (const r of regles) parCompte.set(r.compteId, [...(parCompte.get(r.compteId) ?? []), r]);
+
+  const parCible = new Map<string, { cible: Regle; ids: string[] }>();
+  for (const lot of paquets(operationIds)) {
+    const ops = await tx
+      .select({ id: operation.id, compteId: operation.compteId, montantCentimes: operation.montantCentimes, libelleNormalise: operation.libelleNormalise })
+      .from(operation)
+      .where(and(inArray(operation.id, lot), eq(operation.etat, "a_classer")));
+    for (const o of ops) {
+      const gagnante = regleGagnante(parCompte.get(o.compteId) ?? [], o);
+      if (!gagnante) continue;
+      const cle = cleCible(gagnante);
+      const entree = parCible.get(cle) ?? { cible: gagnante, ids: [] };
+      entree.ids.push(o.id);
+      parCible.set(cle, entree);
+    }
+  }
+
+  let classees = 0;
+  for (const { cible, ids } of parCible.values()) {
+    for (const lot of paquets(ids)) {
+      // `etat = a_classer` rappelé : une opération classée entre-temps n'est jamais écrasée.
+      const faites = await tx
+        .update(operation)
+        .set({ categorieId: cible.categorieId, bienId: cible.bienId, creditId: cible.creditId, etat: "sur" })
+        .where(and(inArray(operation.id, lot), eq(operation.etat, "a_classer")))
+        .returning({ id: operation.id });
+      classees += faites.length;
+    }
+  }
+  return classees;
+}
 
 /** Applique les règles de classement aux opérations données ; renvoie le nombre d'opérations classées. */
 export async function appliquerRegles(operationIds: string[]): Promise<number> {
-  void operationIds;
-  return 0;
+  return db.transaction((tx) => appliquerReglesTx(tx, operationIds));
+}
+
+/** Groupes d'opérations `a_classer` par (libellé normalisé, sens), du plus nombreux au plus petit. Libellés vides exclus. */
+export async function groupesAClasser(): Promise<GroupeAClasser[]> {
+  const sens = sql<Sens>`case when ${operation.montantCentimes} > 0 then 'entree' else 'sortie' end`;
+  const lignes = await db
+    .select({
+      libelleNormalise: operation.libelleNormalise,
+      sens,
+      nombre: sql<number>`count(*)::int`,
+      totalCentimes: sql<number>`sum(${operation.montantCentimes})::int`,
+      premier: sql<Date>`min(${operation.dateOperation})`,
+      dernier: sql<Date>`max(${operation.dateOperation})`,
+      exemple: sql<string>`min(${operation.libelleOrigine})`,
+    })
+    .from(operation)
+    .where(and(eq(operation.etat, "a_classer"), ne(operation.libelleNormalise, ""), ne(operation.montantCentimes, 0)))
+    .groupBy(operation.libelleNormalise, sens)
+    .orderBy(desc(sql`count(*)`), operation.libelleNormalise, sens);
+  return lignes.map((l) => ({ ...l, premier: new Date(l.premier), dernier: new Date(l.dernier) }));
+}
+
+/**
+ * Pose la règle « motif + sens + compte, sans fourchette » : crée si elle n'existe pas ; si elle existe avec une autre
+ * cible, met cette cible à jour (l'utilisateur vient d'en décider autrement) ; sinon ne fait rien.
+ */
+async function poserRegle(
+  tx: Tx,
+  r: { motif: string; compteId: string; sens: Sens; cible: Cible; origine: "classement" | "correction" },
+): Promise<"creee" | "mise_a_jour" | "inchangee"> {
+  const cible = cibleDe(r.cible);
+  const [existante] = await tx
+    .select()
+    .from(regleCategorisation)
+    .where(
+      and(
+        eq(regleCategorisation.motif, r.motif),
+        eq(regleCategorisation.compteId, r.compteId),
+        eq(regleCategorisation.sens, r.sens),
+        isNull(regleCategorisation.montantMinCentimes),
+        isNull(regleCategorisation.montantMaxCentimes),
+      ),
+    )
+    .orderBy(regleCategorisation.creeAt)
+    .limit(1);
+  if (!existante) {
+    await tx.insert(regleCategorisation).values({ motif: r.motif, compteId: r.compteId, sens: r.sens, ...cible, origine: r.origine });
+    return "creee";
+  }
+  if (cleCible(existante) === cleCible(cible)) return "inchangee";
+  await tx.update(regleCategorisation).set(cible).where(eq(regleCategorisation.id, existante.id));
+  return "mise_a_jour";
+}
+
+/** Opérations `a_classer` d'un compte et d'un sens dont le libellé contient le motif. */
+async function candidates(tx: Tx, compteId: string, sens: Sens, motif: string): Promise<string[]> {
+  const lignes = await tx
+    .select({ id: operation.id })
+    .from(operation)
+    .where(
+      and(
+        eq(operation.etat, "a_classer"),
+        eq(operation.compteId, compteId),
+        sens === "entree" ? gt(operation.montantCentimes, 0) : lt(operation.montantCentimes, 0),
+        sql`strpos(${operation.libelleNormalise}, ${motif}) > 0`,
+      ),
+    );
+  return lignes.map((l) => l.id);
+}
+
+/**
+ * Classe d'un geste toutes les opérations `a_classer` d'un groupe (libellé normalisé + sens) et pose la règle
+ * correspondante, une par compte concerné (une règle est toujours liée à un compte). Une seule transaction.
+ * Renvoie le nombre d'opérations classées.
+ */
+export async function classerGroupe(g: { libelleNormalise: string; sens: Sens }, cible: Cible, utilisateurId: string): Promise<number> {
+  if (g.libelleNormalise === "") return 0;
+  const { classees, creees, misesAJour } = await db.transaction(async (tx) => {
+    const comptes = await tx
+      .selectDistinct({ compteId: operation.compteId })
+      .from(operation)
+      .where(
+        and(
+          eq(operation.etat, "a_classer"),
+          eq(operation.libelleNormalise, g.libelleNormalise),
+          g.sens === "entree" ? gt(operation.montantCentimes, 0) : lt(operation.montantCentimes, 0),
+        ),
+      );
+    let creees = 0;
+    let misesAJour = 0;
+    let classees = 0;
+    for (const { compteId } of comptes) {
+      const issue = await poserRegle(tx, { motif: g.libelleNormalise, compteId, sens: g.sens, cible, origine: "classement" });
+      if (issue === "creee") creees++;
+      if (issue === "mise_a_jour") misesAJour++;
+      classees += await appliquerReglesTx(tx, await candidates(tx, compteId, g.sens, g.libelleNormalise));
+    }
+    return { classees, creees, misesAJour };
+  });
+  await journaliser({
+    utilisateurId,
+    action: "comptes.classement",
+    cible: cible.categorieId,
+    details: { operations: classees, reglesCreees: creees, reglesMisesAJour: misesAJour },
+  });
+  return classees;
+}
+
+/**
+ * Reclasse une opération à la main, quel que soit son état (elle devient `sur`, `classeeManuellement`). Avec
+ * `pourLesSemblables`, pose une règle d'origine `correction` et l'applique aux opérations `a_classer` semblables ;
+ * les opérations déjà `sur` ne sont pas touchées. Une seule transaction. Renvoie le nombre d'opérations classées
+ * (l'opération elle-même comprise), 0 si elle n'existe pas.
+ */
+export async function reclasserOperation(
+  operationId: string,
+  cible: Cible,
+  pourLesSemblables: boolean,
+  utilisateurId: string,
+): Promise<number> {
+  const resultat = await db.transaction(async (tx) => {
+    const [op] = await tx
+      .update(operation)
+      .set({ ...cibleDe(cible), etat: "sur", classeeManuellement: true })
+      .where(eq(operation.id, operationId))
+      .returning({ compteId: operation.compteId, montantCentimes: operation.montantCentimes, libelleNormalise: operation.libelleNormalise });
+    if (!op) return null;
+    let semblables = 0;
+    let regle: "creee" | "mise_a_jour" | "inchangee" | null = null;
+    const sens = sensDe(op.montantCentimes);
+    if (pourLesSemblables && sens && op.libelleNormalise !== "") {
+      regle = await poserRegle(tx, { motif: op.libelleNormalise, compteId: op.compteId, sens, cible, origine: "correction" });
+      semblables = await appliquerReglesTx(tx, await candidates(tx, op.compteId, sens, op.libelleNormalise));
+    }
+    return { semblables, regle };
+  });
+  if (!resultat) return 0;
+  await journaliser({
+    utilisateurId,
+    action: "comptes.classement",
+    cible: operationId,
+    details: { operations: 1 + resultat.semblables, reglesCreees: resultat.regle === "creee" ? 1 : 0, reglesMisesAJour: resultat.regle === "mise_a_jour" ? 1 : 0 },
+  });
+  return 1 + resultat.semblables;
 }
