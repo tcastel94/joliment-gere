@@ -9,6 +9,8 @@ import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
 import { clientIaFactice } from "../../src/lib/ia/factices";
 import { verifierBaseDeTest } from "../garde-base-test";
 import {
+  ANNEE_ANCIENNE,
+  COMPTE_ANNEE_ANCIENNE,
   ID_DOCUMENT_CONSULTATION,
   ID_MAIL_CONSULTATION,
   idMailAEcarter,
@@ -44,6 +46,7 @@ export default async function preparationGlobale(): Promise<void> {
     await fabriquerMailsEnErreur(d);
     await fabriquerMailsAVerifierPermanents(d);
     await fabriquerComptes(d);
+    await fabriquerAnneeAncienne(d);
   } finally {
     await pool.end();
   }
@@ -260,4 +263,36 @@ function operationsAClasser(projet: string, joint: string, livret: string) {
     { date: le("20"), montant: -autrement, libelle: `VIR Divers ${m}` },
     { date: le("21"), montant: autrement, libelle: `VIR Arrivee ${m}`, compte: livret },
   ];
+}
+
+// Écran « Année par année » (comptes.spec.ts) : une année ancienne (ANNEE_ANCIENNE), sur un compte à elle, clos au
+// 1er janvier suivant, dont le seul relevé s'arrête au 30 juin : l'année est « incomplet : il manque <compte> ».
+// Salaire 1 800,00 en mars (maison), loyer de Chessy 600,00 en avril (locatif), courses 250,00 en mai (maison).
+// Toutes classées. Le compte a un numéro : il n'est jamais proposé quand un relevé arrive d'un compte inconnu.
+async function fabriquerAnneeAncienne(d: ReturnType<typeof drizzle>): Promise<void> {
+  const a = ANNEE_ANCIENNE;
+  const compte = "bbbbbbbb-0000-4000-8000-000000000021";
+  const minuit = (jour: string) => sql`(${jour}::timestamp at time zone 'Europe/Paris')`;
+  await d.execute(sql`
+    insert into compte_bancaire (id, banque, libelle, titulaire, type, identifiant_ofx, suivi_depuis, clos_at)
+    values (${compte}, 'Banque Exemple', ${COMPTE_ANNEE_ANCIENNE}, 'commun', 'courant', '99999:00000000021',
+      ${minuit(`${a}-01-01`)}, ${minuit(`${a + 1}-01-01`)})`);
+  const imp = await d.execute<{ id: string }>(sql`
+    insert into import_fichier (sha256, type, compte_id, debut_at, fin_at, lues, importees, deja_connues, ecartees, controle)
+    values ('e2e-annees-import', 'ofx', ${compte}, ${minuit(`${a}-01-01`)}, ${minuit(`${a}-06-30`)}, 0, 0, 0, 0, 'ok')
+    returning id`);
+  const importId = imp.rows[0]!.id;
+  const chessy = (await d.execute<{ id: string }>(sql`select id from bien where nom = 'Chessy'`)).rows[0]!.id;
+  const ops: { jour: string; montant: number; libelle: string; categorie: string; bien: string | null }[] = [
+    { jour: `${a}-03-05`, montant: 180000, libelle: "VIR Salaire Ancien Exemple", categorie: "Salaires", bien: null },
+    { jour: `${a}-04-05`, montant: 60000, libelle: "VIR Locataire Ancien Exemple", categorie: "Loyers", bien: chessy },
+    { jour: `${a}-05-12`, montant: -25000, libelle: "CB Marché Ancien Exemple", categorie: "Courses", bien: null },
+  ];
+  for (const [i, o] of ops.entries()) {
+    await d.execute(sql`
+      insert into operation (compte_id, date_operation, precision_date, montant_centimes, libelle_origine, libelle_normalise,
+        categorie_id, bien_id, etat, source, import_id, empreinte)
+      values (${compte}, ${`${o.jour}T10:00:00Z`}, 'jour', ${o.montant}, ${o.libelle}, ${o.libelle.toUpperCase()},
+        (select id from categorie where nom = ${o.categorie}), ${o.bien}, 'sur', 'fichier', ${importId}, ${`e2e-annees-${i}`})`);
+  }
 }

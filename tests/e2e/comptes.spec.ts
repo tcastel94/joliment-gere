@@ -4,13 +4,23 @@
 // à chaque projet), dépôt de relevés OFX (compte inconnu puis nouveau compte, second dépôt déjà connu, fichier texte
 // refusé, écart de solde annulé puis accepté), mois en cours et page sans session ; écran « À classer » (classer un
 // groupe, confirmer un virement, classer autrement une opération proposée, créer une catégorie sur place, plus rien à
-// classer pour le projet).
+// classer pour le projet) ; écran « Année par année » (colonnes des années, année incomplète, bascule de vue, tableaux
+// défilant dans la page sur téléphone).
 // Les deux projets (pc, telephone) partagent la base : chaque relevé déposé porte un numéro de compte propre au projet.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { formaterEuros } from "../../src/lib/montants";
-import { compteDuProjet, marqueAClasser, MOIS_COMPTES, moisAClasser, moisReclassement, seConnecter, virementsAClasser } from "./comptes";
+import {
+  ANNEE_ANCIENNE,
+  COMPTE_ANNEE_ANCIENNE,
+  compteDuProjet,
+  marqueAClasser,
+  MOIS_COMPTES,   moisAClasser,
+  moisReclassement,
+  seConnecter,
+  virementsAClasser,
+} from "./comptes";
 
 const euros = (centimes: number) => formaterEuros(centimes);
 
@@ -217,11 +227,71 @@ test("mois en cours : chiffres provisoires, sans bandeau « Mois incomplet »", 
   );
 });
 
+// Écran « Année par année » : seule l'année ANNEE_ANCIENNE (preparation-globale.ts) est vérifiée en montants ; les autres
+// années reçoivent des opérations d'autres tests, seules leurs colonnes sont vérifiées.
+test.describe("écran « Année par année »", () => {
+  const anneeCourante = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", year: "numeric" }).format(new Date()));
+  /** Cellule (ligne par son en-tête exact, colonne par l'année) d'un tableau. */
+  const cellule = (page: Page, tableau: string, ligneNom: string, annee: number) =>
+    page
+      .getByTestId(tableau)
+      .getByTestId("ligne")
+      .filter({ has: page.getByRole("rowheader", { name: ligneNom, exact: true }) })
+      .locator(`td[data-annee="${annee}"]`);
+
+  test("années en colonnes, année incomplète signalée, la vue change les chiffres", async ({ page }) => {
+    await page.goto(`/comptes?mois=${MOIS_COMPTES}`);
+    await page.getByRole("link", { name: "Année par année" }).click();
+    await expect(page).toHaveURL(/\/comptes\/annees$/);
+    await expect(page.getByRole("heading", { name: "Année par année", level: 1 })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Tout le foyer" })).toHaveAttribute("aria-selected", "true");
+
+    const totaux = page.getByTestId("tableau-totaux");
+    for (let a = ANNEE_ANCIENNE; a <= anneeCourante; a++) {
+      await expect(totaux.getByRole("columnheader", { name: new RegExp(`^${a}`) })).toBeVisible();
+    }
+    await expect(totaux.locator(`th[data-annee="${anneeCourante}"]`)).toContainText("en cours");
+    await expect(totaux.locator(`th[data-annee="${ANNEE_ANCIENNE}"]`)).toContainText("incomplet");
+    const mention = page.getByTestId("annees-incompletes").getByRole("listitem").filter({ hasText: `${ANNEE_ANCIENNE} incomplet : il manque` });
+    await expect(mention).toContainText(COMPTE_ANNEE_ANCIENNE);
+    // Une année incomplète n'est pas comparée (ni la suivante).
+    await expect(cellule(page, "tableau-totaux", "Écart avec l'année d'avant", ANNEE_ANCIENNE)).toHaveText("—");
+    await expect(cellule(page, "tableau-totaux", "Écart avec l'année d'avant", ANNEE_ANCIENNE + 1)).toHaveText("—");
+
+    await expect(cellule(page, "tableau-totaux", "Entrées", ANNEE_ANCIENNE)).toHaveText(euros(240000));
+    await expect(cellule(page, "tableau-totaux", "Sorties", ANNEE_ANCIENNE)).toHaveText(euros(25000));
+    await expect(cellule(page, "tableau-totaux", "Résultat", ANNEE_ANCIENNE)).toHaveText(`+ ${euros(215000)}`);
+    await expect(cellule(page, "tableau-categories", "Salaires", ANNEE_ANCIENNE)).toHaveText(euros(180000));
+    await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(`+ ${euros(180000)}`);
+
+    await page.getByRole("tab", { name: "Le locatif" }).click();
+    await expect(page).toHaveURL(/\/comptes\/annees\?vue=locatif$/);
+    await expect(cellule(page, "tableau-totaux", "Entrées", ANNEE_ANCIENNE)).toHaveText(euros(60000));
+    await expect(cellule(page, "tableau-categories", "Loyers", ANNEE_ANCIENNE)).toHaveText(euros(60000));
+    await expect(cellule(page, "tableau-mois", "Mars", ANNEE_ANCIENNE)).toHaveText(`+ ${euros(0)}`);
+    await expect(page.getByRole("link", { name: "Retour aux comptes" })).toHaveAttribute("href", "/comptes?vue=locatif");
+
+    await page.getByRole("tab", { name: "La maison" }).click();
+    await expect(cellule(page, "tableau-totaux", "Entrées", ANNEE_ANCIENNE)).toHaveText(euros(180000));
+    await expect(cellule(page, "tableau-totaux", "Sorties", ANNEE_ANCIENNE)).toHaveText(euros(25000));
+  });
+
+  test("vue inconnue : tout le foyer ; les tableaux défilent sans élargir la page", async ({ page }) => {
+    await page.goto("/comptes/annees?vue=nimporte");
+    await expect(page.getByRole("tab", { name: "Tout le foyer" })).toHaveAttribute("aria-selected", "true");
+    await expect(cellule(page, "tableau-totaux", "Entrées", ANNEE_ANCIENNE)).toHaveText(euros(240000));
+    const debordement = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(debordement).toBeLessThanOrEqual(0);
+  });
+});
+
 // Contexte neuf, jamais connecté (le contexte du test a reçu une session dans beforeEach).
 test("sans session, la page renvoie vers la connexion", async ({ browser, baseURL }) => {
   const contexte = await browser.newContext({ baseURL });
   const page = await contexte.newPage();
   await page.goto("/comptes");
+  await expect(page).toHaveURL(/\/connexion$/);
+  await page.goto("/comptes/annees");
   await expect(page).toHaveURL(/\/connexion$/);
   await contexte.close();
 });

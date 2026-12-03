@@ -96,3 +96,11 @@ export const marqueAClasser = (projet: string): string => `AC ${projet}`;
 /** Montants (centimes) des deux virements proposés de chaque projet : distincts, pour ne jamais s'apparier entre projets. */
 export const virementsAClasser = (projet: string): { confirme: number; autrement: number } =>
   projet === "pc" ? { confirme: 61000, autrement: 73000 } : { confirme: 62000, autrement: 74000 };
+
+/**
+ * Écran « Année par année » : année ancienne fabriquée (preparation-globale.ts, `fabriquerAnneeAncienne`), sur un compte
+ * clos fin 2021 dont le relevé ne couvre que le premier semestre : l'année est incomplète pour lui. Aucun autre test
+ * n'écrit d'opération cette année-là. Foyer : entrées 2 400,00 (maison 1 800,00, locatif 600,00).
+ */
+export const ANNEE_ANCIENNE = 2021;
+export const COMPTE_ANNEE_ANCIENNE = "Compte ancien Exemple";

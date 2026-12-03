@@ -102,10 +102,11 @@ function conditionVue(vue: Vue): SQL {
 }
 
 /**
- * Opérations comptées du mois dans la vue, avec leur sens et leur « genre » de ligne :
+ * Opérations comptées de la période `[debut, fin)` dans la vue, avec leur sens et leur « genre » de ligne :
  * `a_classer` (état à classer, ou catégorie absente), `non_reparti` (vue foyer seulement), sinon `categorie`.
+ * Partagée avec la comparaison annuelle (`comparaison.ts`) : une seule définition de ce qui compte.
  */
-function operationsComptees(vue: Vue, debut: Date, fin: Date): SQL {
+export function operationsComptees(vue: Vue, debut: Date, fin: Date): SQL {
   const genreNonReparti =
     vue.type === "foyer"
       ? sql`when o.bien_id is null and cat.nature in (${listeSql(NATURES_DE_BIEN)}) then 'non_reparti'`
