@@ -37,6 +37,8 @@ export type IssueImport =
       ecartees: number;
       aClasser: number;
       controle: Controle;
+      /** Nature du solde de fin du fichier (null : le fichier n'en donne pas) ; un solde disponible n'est pas contrôlé. */
+      typeSolde: "comptable" | "disponible" | null;
     }
   | { etat: "compte_inconnu"; finNumero: string /* 4 derniers caractères */ }
   | { etat: "refuse"; message: string }
@@ -48,6 +50,7 @@ const TAILLE_LOT = 500;
 
 const MSG_TROP_LOURD = "Ce fichier est trop lourd (5 Mo au plus).";
 const MSG_AUTRE_COMPTE = "Ce fichier vient d'un autre compte.";
+const MSG_COMPTE_DEJA_ASSOCIE = "Ce compte est déjà associé à un autre numéro.";
 const MSG_COMPTE_ABSENT = "Ce compte n'existe pas.";
 const MSG_NOUVEAU_COMPTE = "Indiquez la banque, le nom, le titulaire et le type du nouveau compte.";
 
@@ -142,6 +145,7 @@ async function issueDejaImporte(
     ecartees: ligne.ecartees,
     aClasser: 0,
     controle: estControle(ligne.controle) ? ligne.controle : "non_controle",
+    typeSolde: ligne.typeSolde ?? null,
   };
 }
 
@@ -178,7 +182,7 @@ async function resoudreCompte(
     if (!choisi) return { issue: refuse(MSG_COMPTE_ABSENT) };
     // Rattaché à ce fichier entre-temps par un dépôt simultané : c'est bien le compte du relevé.
     if (choisi.identifiantOfx === identifiant) return { compte: choisi, cree: false };
-    if (choisi.identifiantOfx !== null) return { issue: refuse(MSG_AUTRE_COMPTE) };
+    if (choisi.identifiantOfx !== null) return { issue: refuse(MSG_COMPTE_DEJA_ASSOCIE) };
     await tx.update(compteBancaire).set({ identifiantOfx: identifiant }).where(eq(compteBancaire.id, choisi.id));
     return { compte: { ...choisi, identifiantOfx: identifiant }, cree: false };
   }
@@ -407,7 +411,18 @@ async function importerDansTransaction(
       importId,
       operationIds,
       lues: releve.operations.length,
-      issue: { etat: "importe", compte: compte.libelle, debut, fin, ajoutees, dejaConnues, ecartees, aClasser: 0, controle },
+      issue: {
+        etat: "importe",
+        compte: compte.libelle,
+        debut,
+        fin,
+        ajoutees,
+        dejaConnues,
+        ecartees,
+        aClasser: 0,
+        controle,
+        typeSolde: releve.solde?.type ?? null,
+      },
     },
   };
 }

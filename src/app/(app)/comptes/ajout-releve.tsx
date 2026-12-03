@@ -1,6 +1,7 @@
 // Bouton « Ajouter un relevé » de l'écran Comptes (client) : un <label> stylé en bouton, lié à un champ fichier masqué
 // qui accepte plusieurs fichiers. Les fichiers partent un par un, dans l'ordre ; chacun reçoit un compte rendu en
-// français courant (« 42 opérations ajoutées, 12 déjà connues, 30 à classer. Solde vérifié. »).
+// français courant (« Compte « Compte joint », relevé du 01/03/2024 au 31/03/2024 : 42 opérations ajoutées, 12 déjà
+// connues, 30 à classer. Solde vérifié. »).
 // Deux issues demandent une réponse avant de passer au fichier suivant :
 //  - compte inconnu : « À quel compte appartient ce relevé (numéro finissant par 1234) ? », avec les comptes encore sans
 //    numéro et « Nouveau compte » (banque, nom, titulaire, type) ; le même fichier repart avec la réponse ;
@@ -35,8 +36,14 @@ const NOUVEAU = "nouveau";
 
 const pluriel = (n: number, un: string, plusieurs: string) => `${n.toLocaleString("fr-FR")} ${n > 1 ? plusieurs : un}`;
 
-/** Compte rendu d'un relevé importé, en français courant. */
-function texteImporte(r: Extract<IssueImport, { etat: "importe" }>): string {
+/** "2024-03-01" (jour de Paris) → "01/03/2024". */
+const jourFrancais = (jour: string) => `${jour.slice(8, 10)}/${jour.slice(5, 7)}/${jour.slice(0, 4)}`;
+
+/**
+ * Compte rendu d'un relevé importé, en français courant : le compte auquel le fichier a été rattaché (une erreur de
+ * rattachement se voit aussitôt), la période couverte, les compteurs, puis le résultat du contrôle des soldes.
+ */
+export function texteImporte(r: Extract<IssueImport, { etat: "importe" }>): string {
   const morceaux = [
     pluriel(r.ajoutees, "opération ajoutée", "opérations ajoutées"),
     pluriel(r.dejaConnues, "déjà connue", "déjà connues"),
@@ -46,10 +53,13 @@ function texteImporte(r: Extract<IssueImport, { etat: "importe" }>): string {
   const controle = {
     ok: "Solde vérifié.",
     premier_import: "Premier relevé de ce compte : solde enregistré.",
-    non_controle: "Solde non vérifiable pour cette banque.",
+    non_controle:
+      r.typeSolde === "disponible"
+        ? "Solde non vérifié : cette banque ne donne que le solde disponible, qui peut différer du solde réel."
+        : "Solde non vérifié : le relevé n'indique pas de solde.",
     ecart_accepte: "Importé avec un écart de solde signalé.",
   }[r.controle];
-  return `${morceaux.join(", ")}. ${controle}`;
+  return `Compte « ${r.compte} », relevé du ${jourFrancais(r.debut)} au ${jourFrancais(r.fin)} : ${morceaux.join(", ")}. ${controle}`;
 }
 
 export function AjoutReleve({ comptes, tailleMax }: { comptes: CompteSansNumero[]; tailleMax: number }) {

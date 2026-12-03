@@ -46,8 +46,11 @@ export type ChiffresMois = {
   entrees: LigneCategorie[];
   sorties: LigneCategorie[];
   aClasser: number;
-  /** Vue foyer seulement : somme des derniers soldes comptables connus des comptes ouverts (indépendant du mois). */
-  solde: { centimes: number; au: Date } | null;
+  /**
+   * Vue foyer seulement (indépendant du mois) : somme des soldes de fin des derniers relevés des comptes ouverts, date
+   * la plus ancienne, et libellés des comptes ouverts sans solde connu (non comptés).
+   */
+  solde: { centimes: number; au: Date; sansReleve: string[] } | null;
   /** Libellés des comptes dont une partie du mois n'est pas couverte (triés). */
   incomplet: string[];
 };
@@ -147,35 +150,75 @@ type LigneSql = {
 };
 
 type TotauxSql = { entrees: string; sorties: string; a_classer: number };
-type SoldeSql = { comptes: number; connus: number; centimes: string | null; au_ms: string | null };
 
-/** Somme des derniers soldes comptables connus des comptes ouverts ; null si l'un d'eux n'en a pas (ou aucun compte). */
+type SoldeSql = { libelle: string; centimes: string | null; au_ms: string | null };
+
+/**
+ * Solde du foyer (spec §8.2 et §10) : pour chaque compte ouvert, le solde de fin annoncé par son dernier relevé
+ * accepté (comptable, ou à défaut disponible : c'est le relevé qui choisit), additionnés ; la date est la plus ancienne
+ * de ces dates. Un compte ouvert sans aucun solde connu n'est pas compté et son libellé est rendu dans `sansReleve`.
+ * null si aucun compte ouvert n'a de solde connu.
+ */
 async function soldeDuFoyer(executant: Pick<typeof db, "execute">): Promise<ChiffresMois["solde"]> {
   const resultat = await executant.execute<SoldeSql>(sql`
     with actifs as (
-      select id from compte_bancaire where clos_at is null or clos_at > now()
+      select id, libelle from compte_bancaire where clos_at is null or clos_at > now()
     ),
     derniers as (
       select distinct on (i.compte_id)
         i.compte_id, i.solde_fin_centimes, coalesce(i.solde_fin_at, i.fin_at) as au
       from import_fichier i
       where i.compte_id is not null
-        and i.type_solde = 'comptable'
         and i.controle <> 'echec'
         and i.solde_fin_centimes is not null
       order by i.compte_id, coalesce(i.solde_fin_at, i.fin_at) desc, i.cree_at desc
     )
     select
-      count(*)::int as comptes,
-      count(d.compte_id)::int as connus,
-      sum(d.solde_fin_centimes)::bigint as centimes,
-      (extract(epoch from min(d.au)) * 1000)::bigint as au_ms
+      a.libelle,
+      d.solde_fin_centimes::bigint as centimes,
+      (extract(epoch from d.au) * 1000)::bigint as au_ms
     from actifs a
     left join derniers d on d.compte_id = a.id
+    order by a.libelle, a.id
   `);
-  const r = resultat.rows[0]!;
-  if (r.comptes === 0 || r.connus < r.comptes || r.centimes === null || r.au_ms === null) return null;
-  return { centimes: Number(r.centimes), au: new Date(Number(r.au_ms)) };
+  let centimes = 0;
+  let au: number | null = null;
+  const sansReleve: string[] = [];
+  for (const r of resultat.rows) {
+    if (r.centimes === null || r.au_ms === null) {
+      sansReleve.push(r.libelle);
+      continue;
+    }
+    centimes += Number(r.centimes);
+    au = au === null ? Number(r.au_ms) : Math.min(au, Number(r.au_ms));
+  }
+  if (au === null) return null;
+  if (!Number.isSafeInteger(centimes)) throw new Error("Solde du foyer hors des entiers sûrs.");
+  return { centimes, au: new Date(au), sansReleve };
+}
+
+export type EcartAccepte = { compte: string; accepteLe: Date; ecartCentimes: number };
+
+/**
+ * Comptes dont le DERNIER relevé accepté (hors échecs, par date d'import) a été importé malgré un écart de solde
+ * (spec §8.2 : « l'écart reste enregistré et affiché avec le compte »). Un relevé suivant contrôlé efface la ligne.
+ * `ecartCentimes` : solde annoncé − solde attendu. Triés par libellé de compte.
+ */
+export async function ecartsAcceptes(): Promise<EcartAccepte[]> {
+  const resultat = await db.execute<{ libelle: string; cree_ms: string; ecart: number }>(sql`
+    with derniers as (
+      select distinct on (i.compte_id) i.compte_id, i.controle, i.ecart_centimes, i.cree_at
+      from import_fichier i
+      where i.compte_id is not null and i.controle <> 'echec'
+      order by i.compte_id, i.cree_at desc
+    )
+    select c.libelle, floor(extract(epoch from d.cree_at) * 1000)::bigint as cree_ms, d.ecart_centimes as ecart
+    from derniers d
+    join compte_bancaire c on c.id = d.compte_id
+    where d.controle = 'ecart_accepte' and d.ecart_centimes is not null
+    order by c.libelle, c.id
+  `);
+  return resultat.rows.map((r) => ({ compte: r.libelle, accepteLe: new Date(Number(r.cree_ms)), ecartCentimes: Number(r.ecart) }));
 }
 
 /** Chiffres d'un mois de Paris (`mois` de 1 à 12) dans une vue. */

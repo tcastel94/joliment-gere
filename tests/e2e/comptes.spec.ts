@@ -10,6 +10,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { montantSigne } from "../../src/lib/comptes/affichage";
+import { formaterDateParis } from "../../src/lib/dates";
 import { formaterEuros } from "../../src/lib/montants";
 import {
   ANNEE_ANCIENNE,
@@ -199,7 +201,9 @@ test("dépôt d'un relevé : compte inconnu, nouveau compte, puis second dépôt
   await page.getByLabel("Titulaire").selectOption({ label: "Commun" });
   await page.getByLabel("Type").selectOption({ label: "Compte courant" });
   await page.getByRole("button", { name: "Importer", exact: true }).click();
-  await expect(page.getByTestId("comptes-rendus")).toContainText("6 opérations ajoutées");
+  await expect(page.getByTestId("comptes-rendus")).toContainText(
+    `Compte « Compte test ${projet} », relevé du 01/03/2024 au 31/03/2024 : 6 opérations ajoutées`,
+  );
   await expect(page.getByTestId("comptes-rendus")).toContainText("Premier relevé de ce compte : solde enregistré.");
 
   await deposer(page, "releve.ofx", releve);
@@ -242,6 +246,29 @@ test("écart de solde : annuler n'importe rien, « Importer quand même » impor
   await page.getByRole("button", { name: "Importer quand même" }).click();
   await expect(page.getByTestId("comptes-rendus")).toContainText("6 opérations ajoutées");
   await expect(page.getByTestId("comptes-rendus")).toContainText("Importé avec un écart de solde signalé.");
+
+  // L'écart accepté reste affiché avec le compte (vue foyer), avec sa date et son montant signé.
+  await page.goto("/comptes");
+  await expect(page.getByTestId("ecarts-acceptes")).toContainText(
+    `Compte écart ${info.project.name} : écart de solde accepté le ${formaterDateParis(new Date())} (${montantSigne(-1234)}).`,
+  );
+  await page.getByRole("tab", { name: "La maison" }).click();
+  await expect(page.getByTestId("ecarts-acceptes")).toHaveCount(0);
+});
+
+test("solde des comptes : affiché pour le mois en cours, comptes sans relevé nommés à part", async ({ page }, info) => {
+  const acct = numero(info.project.name, 3);
+  await page.goto("/comptes");
+  await deposer(page, "solde.ofx", genererOfx(acct, [{ jour: "2024-09-02", montant: "-1.00" }], { montant: "321.00", jour: "2024-09-02" }));
+  await page.getByLabel("Nouveau compte").check();
+  await page.getByLabel("Banque").fill("Banque Exemple");
+  await page.getByLabel("Nom du compte").fill(`Compte solde ${info.project.name}`);
+  await page.getByRole("button", { name: "Importer", exact: true }).click();
+  await expect(page.getByTestId("comptes-rendus")).toContainText("1 opération ajoutée");
+  await page.reload();
+  await expect(page.getByTestId("chiffre-solde")).toBeVisible();
+  // Le « Livret Exemple » (preparation-globale.ts) n'a aucun relevé : il est nommé, non compté.
+  await expect(page.getByTestId("solde-sans-releve")).toContainText("Livret Exemple");
 });
 
 test("mois en cours : chiffres provisoires, sans bandeau « Mois incomplet »", async ({ page }) => {

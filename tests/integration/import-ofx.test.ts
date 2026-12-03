@@ -82,6 +82,7 @@ describe("reconnaissance du compte", () => {
       ecartees: 0,
       aClasser: 6,
       controle: "premier_import",
+      typeSolde: "comptable",
     });
     const [c] = await db.select().from(compteBancaire);
     expect(c).toMatchObject({ identifiantOfx: "10001:00000000001", banque: "Banque Exemple", titulaire: "commun", type: "courant" });
@@ -128,7 +129,7 @@ describe("reconnaissance du compte", () => {
   test("le même fichier une seconde fois → ajoutees 0, rien de nouveau en base", async () => {
     importe(await importerOfx(lire("sgml-1252.ofx"), uid, { nouveauCompte: NOUVEAU }));
     const r = importe(await importerOfx(lire("sgml-1252.ofx"), uid));
-    expect(r).toMatchObject({ ajoutees: 0, dejaConnues: 6, aClasser: 0, debut: "2024-01-01", fin: "2024-01-31", compte: "Compte joint" });
+    expect(r).toMatchObject({ ajoutees: 0, dejaConnues: 6, aClasser: 0, debut: "2024-01-01", fin: "2024-01-31", compte: "Compte joint", typeSolde: "comptable" });
     expect(await compter()).toEqual({ comptes: 1, operations: 6, imports: 1 });
   });
 
@@ -173,8 +174,9 @@ describe("reconnaissance du compte", () => {
       .insert(compteBancaire)
       .values({ ...NOUVEAU, identifiantOfx: "99999:00000000099", suiviDepuis: instantDuJour("2020-01-01") })
       .returning({ id: compteBancaire.id });
+    // Compte choisi déjà associé à un autre numéro : refusé avec un message qui le dit.
     const r = await importerOfx(lire("sgml-1252.ofx"), uid, { compteId: b!.id });
-    expect(r).toEqual({ etat: "refuse", message: "Ce fichier vient d'un autre compte." });
+    expect(r).toEqual({ etat: "refuse", message: "Ce compte est déjà associé à un autre numéro." });
 
     // Fichier déjà rattaché à un compte A, déposé sur B.
     importe(await importerOfx(lire("xml-202.ofx"), uid, { nouveauCompte: NOUVEAU }));
@@ -313,7 +315,7 @@ describe("contrôle par les soldes", () => {
 
   test("solde disponible seul (xml-220) → non contrôlé, opérations importées", async () => {
     const r = importe(await importerOfx(lire("xml-220.ofx"), uid, { nouveauCompte: NOUVEAU }));
-    expect(r).toMatchObject({ ajoutees: 6, controle: "non_controle" });
+    expect(r).toMatchObject({ ajoutees: 6, controle: "non_controle", typeSolde: "disponible" });
     expect((await compter()).operations).toBe(6);
   });
 });

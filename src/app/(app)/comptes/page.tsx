@@ -4,8 +4,11 @@
 // (défaut : tout le foyer, mois en cours à Paris). Une valeur invalide est ignorée (retour au défaut), jamais une erreur.
 // Contenu : sélecteur de mois (précédent / suivant, jamais au-delà du mois en cours), onglets de vue, filtre par bien
 // en vue locatif ; cartes « Résultat du mois », « Entrées », « Sorties » et, en vue foyer pour le mois en cours
-// seulement, « Solde des comptes au JJ/MM » s'il est connu ; bandeau « Mois en cours : chiffres provisoires. » ou, pour
-// un mois passé, « Mois incomplet : il manque <comptes> » ; listes des entrées et des sorties par catégorie (chaque
+// seulement, « Solde des comptes au JJ/MM » (solde de fin du dernier relevé de chaque compte ouvert, comptable ou à
+// défaut disponible ; les comptes encore sans relevé sont nommés à part, non comptés) ; en vue foyer, une ligne par
+// compte dont le dernier relevé a été importé malgré un écart de solde (« <compte> : écart de solde accepté le
+// JJ/MM/AAAA (<montant signé>). ») ; bandeau « Mois en cours : chiffres provisoires. » ou, pour un mois passé,
+// « Mois incomplet : il manque <comptes> » ; listes des entrées et des sorties par catégorie (chaque
 // ligne ouvre ses opérations, reclassables, crédit compris) ; liens « À classer (N) », « Année par année » et
 // « Crédits » ; bouton « Ajouter un relevé ». « Reste du mois », « À venir » et « À regarder » appartiennent à la livraison 2b : absents ici.
 // Chaque chiffre vient du SQL (`chiffresDuMois`, `operationsDe`) ; les montants s'écrivent avec `formaterEuros`.
@@ -24,7 +27,7 @@ import { Onglets } from "@/components/jg/onglets";
 import { exigerSession } from "@/lib/auth/cookie";
 import { lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
 import { TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
-import { chiffresDuMois, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
+import { chiffresDuMois, ecartsAcceptes, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
 import { bien, categorie, compteBancaire, credit } from "@/lib/db/schema";
 import { formaterDateParis, ZONE_PARIS } from "@/lib/dates";
@@ -106,7 +109,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
   if (etat.bienId && !locatifs.some((b) => b.id === etat.bienId)) etat.bienId = null;
   const vue: Vue = etat.vue === "locatif" ? { type: "locatif", ...(etat.bienId ? { bienId: etat.bienId } : {}) } : { type: etat.vue };
 
-  const chiffres = await chiffresDuMois(vue, annee, numeroMois);
+  const [chiffres, ecarts] = await Promise.all([chiffresDuMois(vue, annee, numeroMois), etat.vue === "foyer" ? ecartsAcceptes() : []]);
   const enCours = etat.mois === moisCourant;
   const avec = (changement: Partial<Etat>) => adresse({ ...etat, detail: null, ...changement });
 
@@ -224,9 +227,25 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
             valeur={formaterEuros(chiffres.solde.centimes)}
             detail="D'après les derniers relevés"
             delai={180}
-          />
+          >
+            {chiffres.solde.sansReleve.length > 0 ? (
+              <span data-testid="solde-sans-releve" className="text-[13px] text-muted-foreground">
+                Sans {chiffres.solde.sansReleve.join(", ")} : aucun relevé.
+              </span>
+            ) : null}
+          </Tuile>
         ) : null}
       </ul>
+
+      {ecarts.length > 0 ? (
+        <ul data-testid="ecarts-acceptes" className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+          {ecarts.map((e) => (
+            <li key={e.compte} className="break-words">
+              {e.compte} : écart de solde accepté le {formaterDateParis(e.accepteLe)} ({montantSigne(e.ecartCentimes)}).
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <div className="grid grid-cols-1 items-start gap-4 min-[1100px]:grid-cols-2">
         {listes.map((liste, n) => {
@@ -293,7 +312,21 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
   );
 }
 
-function Tuile({ libelle, testid, valeur, detail, delai }: { libelle: string; testid: string; valeur: string; detail: string; delai: number }) {
+function Tuile({
+  libelle,
+  testid,
+  valeur,
+  detail,
+  delai,
+  children,
+}: {
+  libelle: string;
+  testid: string;
+  valeur: string;
+  detail: string;
+  delai: number;
+  children?: React.ReactNode;
+}) {
   return (
     <li className="jg-entree flex flex-col gap-1.5 rounded-[22px] bg-card p-5 text-card-foreground shadow-carte" style={{ animationDelay: `${delai}ms` }}>
       <span className="text-[13px] font-bold text-muted-foreground">{libelle}</span>
@@ -301,6 +334,7 @@ function Tuile({ libelle, testid, valeur, detail, delai }: { libelle: string; te
         {valeur}
       </span>
       <span className="text-[13px] text-muted-foreground">{detail}</span>
+      {children}
     </li>
   );
 }

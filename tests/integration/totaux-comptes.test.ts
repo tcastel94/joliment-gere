@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { comptesNonCouverts } from "@/lib/comptes/couverture";
 import { instantDuJour } from "@/lib/comptes/libelle";
-import { chiffresDuMois, operationsDe, type ChiffresMois, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
+import { chiffresDuMois, ecartsAcceptes, operationsDe, type ChiffresMois, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
 import { bien, categorie, compteBancaire, credit, echeanceCredit, importFichier, operation } from "@/lib/db/schema";
 import type { NATURES } from "@/lib/db/schema/comptes";
@@ -40,7 +40,7 @@ async function creerCompte(libelle: string, type: "courant" | "epargne" = "coura
   return c!.id;
 }
 
-type Solde = { centimes: number; jour: string; type?: "comptable" | "disponible"; controle?: "ok" | "echec" };
+type Solde = { centimes: number; jour: string; type?: "comptable" | "disponible"; controle?: "ok" | "echec" | "ecart_accepte"; ecart?: number };
 async function creerImport(compteId: string, solde?: Solde): Promise<string> {
   const [i] = await db
     .insert(importFichier)
@@ -58,6 +58,7 @@ async function creerImport(compteId: string, solde?: Solde): Promise<string> {
       soldeFinAt: solde ? instantDuJour(solde.jour) : null,
       typeSolde: solde ? (solde.type ?? "comptable") : null,
       controle: solde?.controle ?? "ok",
+      ecartCentimes: solde?.ecart ?? null,
     })
     .returning({ id: importFichier.id });
   return i!.id;
@@ -301,7 +302,7 @@ describe("découpage des mensualités", () => {
 });
 
 describe("solde du foyer", () => {
-  test("null hors vue foyer, null si un compte actif n'a pas de solde comptable", async () => {
+  test("null hors vue foyer et tant qu'aucun compte n'a de solde ; un solde seulement disponible compte", async () => {
     expect((await chiffresDuMois(MAISON, 2025, 3)).solde).toBeNull();
     expect((await chiffresDuMois(LOCATIF, 2025, 3)).solde).toBeNull();
     // Aucun solde connu.
@@ -309,11 +310,12 @@ describe("solde du foyer", () => {
     await creerImport(compteA, { centimes: 150_000, jour: "2025-03-31" });
     await creerImport(compteB, { centimes: 50_000, jour: "2025-03-28", type: "disponible" });
     await creerImport(compteC, { centimes: 400_000, jour: "2025-03-30" });
-    // Le compte B n'a qu'un solde disponible.
-    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toBeNull();
+    // Le compte B n'a qu'un solde disponible : c'est le solde de fin de son dernier relevé, il compte.
+    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 600_000, au: instantDuJour("2025-03-28"), sansReleve: [] });
+    expect((await chiffresDuMois(MAISON, 2025, 3)).solde).toBeNull();
   });
 
-  test("somme des derniers soldes comptables ; date = la plus ancienne ; échecs et comptes clos ignorés", async () => {
+  test("somme des derniers soldes ; date = la plus ancienne ; échecs et comptes clos ignorés", async () => {
     await creerImport(compteA, { centimes: 999, jour: "2025-01-31" });
     await creerImport(compteA, { centimes: 150_000, jour: "2025-03-31" });
     await creerImport(compteA, { centimes: 5, jour: "2025-04-30", controle: "echec" });
@@ -321,9 +323,44 @@ describe("solde du foyer", () => {
     await creerImport(compteC, { centimes: 400_000, jour: "2025-03-30" });
     await creerCompte("Ancien clos", "courant", instantDuJour("2024-07-01"));
     const c = await chiffresDuMois(FOYER, 2025, 3);
-    expect(c.solde).toEqual({ centimes: 500_000, au: instantDuJour("2025-03-28") });
+    expect(c.solde).toEqual({ centimes: 500_000, au: instantDuJour("2025-03-28"), sansReleve: [] });
     // Indépendant du mois demandé.
     expect((await chiffresDuMois(FOYER, 2024, 1)).solde).toEqual(c.solde);
+  });
+
+  test("le dernier relevé fait foi, qu'il donne un solde comptable ou disponible", async () => {
+    await creerImport(compteA, { centimes: 150_000, jour: "2025-03-31" });
+    await creerImport(compteA, { centimes: 140_000, jour: "2025-04-15", type: "disponible" });
+    await creerImport(compteB, { centimes: 10_000, jour: "2025-04-10" });
+    await creerImport(compteC, { centimes: 20_000, jour: "2025-04-12" });
+    expect((await chiffresDuMois(FOYER, 2025, 4)).solde).toEqual({ centimes: 170_000, au: instantDuJour("2025-04-10"), sansReleve: [] });
+  });
+
+  test("un compte ouvert sans relevé : solde des autres, et le compte nommé à part", async () => {
+    await creerImport(compteA, { centimes: 150_000, jour: "2025-03-31" });
+    await creerImport(compteC, { centimes: 400_000, jour: "2025-03-30" });
+    // Un import sans solde ne compte pas comme un solde connu.
+    await creerImport(compteB);
+    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 550_000, au: instantDuJour("2025-03-30"), sansReleve: ["Compte B"] });
+  });
+});
+
+describe("écarts de solde acceptés", () => {
+  test("un par compte dont le dernier relevé est un écart accepté ; disparaît après un relevé contrôlé", async () => {
+    expect(await ecartsAcceptes()).toEqual([]);
+    await creerImport(compteA, { centimes: 150_000, jour: "2025-03-31" });
+    const accepte = await creerImport(compteA, { centimes: 160_000, jour: "2025-04-30", controle: "ecart_accepte", ecart: -1_234 });
+    await creerImport(compteB, { centimes: 1_000, jour: "2025-04-30", controle: "ecart_accepte", ecart: 500 });
+    // Un échec ultérieur ne change rien.
+    await creerImport(compteB, { centimes: 2_000, jour: "2025-05-31", controle: "echec", ecart: 77 });
+    const ecarts = await ecartsAcceptes();
+    expect(ecarts).toEqual([
+      { compte: "Compte A", accepteLe: (await db.select().from(importFichier).where(eq(importFichier.id, accepte)))[0]!.creeAt, ecartCentimes: -1_234 },
+      { compte: "Compte B", accepteLe: expect.any(Date), ecartCentimes: 500 },
+    ]);
+    // Un relevé contrôlé plus récent du compte A efface sa ligne.
+    await creerImport(compteA, { centimes: 170_000, jour: "2025-05-31" });
+    expect((await ecartsAcceptes()).map((e) => e.compte)).toEqual(["Compte B"]);
   });
 });
 
