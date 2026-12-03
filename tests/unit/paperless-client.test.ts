@@ -75,6 +75,32 @@ test("etatTeleversement : SUCCESS donne reussi avec related_document", async () 
   expect(await client().etatTeleversement("u1")).toEqual({ etat: "reussi", documentId: 17 });
 });
 
+test("etatTeleversement : refus de doublon au format de Paperless 3 (réponse réelle, API 9)", async () => {
+  // Réponse relevée sur le NAS le 03/12/2026 (titre remplacé) : plus de « (#n) » dans la phrase, et l'identifiant
+  // du document existant est aussi donné par `related_document`.
+  reponse = {
+    statut: 200,
+    corps: [
+      {
+        task_name: "consume_file",
+        status: "FAILURE",
+        result: "Not consuming: It is a duplicate of document #4",
+        related_document: 4,
+        duplicate_documents: [{ id: 4, title: "Titre", deleted_at: null }],
+      },
+    ],
+  };
+  expect(await client().etatTeleversement("u1")).toEqual({ etat: "doublon", documentId: 4 });
+});
+
+test("doublon : `related_document` fait foi quand il est renseigné, la phrase ne sert que de repli", async () => {
+  reponse = {
+    statut: 200,
+    corps: [{ status: "FAILURE", result: "Not consuming: It is a duplicate of document #4", related_document: 9 }],
+  };
+  expect(await client().etatTeleversement("u1")).toEqual({ etat: "doublon", documentId: 9 });
+});
+
 test("etatTeleversement : FAILURE duplicate donne doublon avec l'identifiant", async () => {
   reponse = {
     statut: 200,

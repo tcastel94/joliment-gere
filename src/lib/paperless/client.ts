@@ -157,13 +157,18 @@ export function creerClientPaperless(
       // Tâche absente de Paperless : pas encore visible, ou perdue. L'appelant décide selon l'ancienneté.
       if (!t) return { etat: "inconnue" };
       const texte = typeof t.result === "string" ? t.result : "";
-      // Doublon : d'après le texte, quel que soit le statut final (SUCCESS ou FAILURE selon la version). Le texte
-      // reprend le nom du fichier et le titre (« Facture #12 ») : l'identifiant est la DERNIÈRE occurrence « (#n) »,
-      // celle que Paperless ajoute après le titre du document existant (à défaut, le dernier « #n »).
-      const doublon = /duplicate/i.test(texte)
-        ? ([...texte.matchAll(/\(#(\d+)\)/g)].at(-1) ?? [...texte.matchAll(/#(\d+)/g)].at(-1))
-        : undefined;
-      if (doublon) return { etat: "doublon", documentId: Number(doublon[1]) };
+      // Doublon : reconnu au texte, quel que soit le statut final (SUCCESS ou FAILURE selon la version).
+      //  - Paperless 3 (relevé le 03/12/2026) : « Not consuming: It is a duplicate of document #4 », et l'identifiant
+      //    du document existant est aussi dans `related_document` : c'est lui qui fait foi quand il est renseigné.
+      //  - Versions précédentes : le texte reprend le nom du fichier et le titre (« Facture #12 ») et
+      //    `related_document` est vide : l'identifiant est la DERNIÈRE occurrence « (#n) », celle que Paperless
+      //    ajoute après le titre du document existant (à défaut, le dernier « #n »).
+      if (/duplicate/i.test(texte)) {
+        const lie = t.related_document === null || t.related_document === "" ? NaN : Number(t.related_document);
+        if (Number.isInteger(lie) && lie > 0) return { etat: "doublon", documentId: lie };
+        const trouve = [...texte.matchAll(/\(#(\d+)\)/g)].at(-1) ?? [...texte.matchAll(/#(\d+)/g)].at(-1);
+        if (trouve) return { etat: "doublon", documentId: Number(trouve[1]) };
+      }
       switch (t.status) {
         case "PENDING":
         case "STARTED":
