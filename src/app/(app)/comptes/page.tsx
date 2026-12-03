@@ -256,7 +256,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
                         >
                           <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                             <span className="flex items-baseline justify-between gap-3">
-                              <span className="text-[15px] font-bold break-words">{l.nom}</span>
+                              <span data-testid="nom-ligne" className="text-[15px] font-bold break-words">{l.nom}</span>
                               <span className="text-[15px] font-extrabold whitespace-nowrap tabular-nums">{formaterEuros(l.totalCentimes)}</span>
                             </span>
                             <Barre valeur={l.totalCentimes / max} className="h-1.5" />

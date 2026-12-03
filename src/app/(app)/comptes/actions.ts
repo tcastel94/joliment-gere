@@ -16,6 +16,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LONGUEUR_MAX_NOM = 100;
 
 const MSG_GENERIQUE = "Le relevé n'a pas pu être importé. Réessayez dans quelques instants.";
+const MSG_RECLASSEMENT = "Le classement n'a pas pu être enregistré.";
+/** « Ce fichier est trop lourd (5 Mo au plus). », d'après la limite du service. */
+const MSG_TROP_LOURD = `Ce fichier est trop lourd (${(TAILLE_MAX_RELEVE / (1024 * 1024)).toLocaleString("fr-FR")} Mo au plus).`;
 
 const refuse = (message: string): IssueImport => ({ etat: "refuse", message });
 const texte = (formData: FormData, cle: string): string => {
@@ -32,7 +35,7 @@ export async function importerReleveAction(formData: FormData): Promise<IssueImp
   const { utilisateur } = await exigerSession();
   const fichier = formData.get("fichier");
   if (!(fichier instanceof File) || fichier.size === 0) return refuse("Choisissez un fichier de relevé.");
-  if (fichier.size > TAILLE_MAX_RELEVE) return refuse("Ce fichier est trop lourd (5 Mo au plus).");
+  if (fichier.size > TAILLE_MAX_RELEVE) return refuse(MSG_TROP_LOURD);
 
   const options: { compteId?: string; nouveauCompte?: NouveauCompte; accepterEcart?: boolean } = {};
   const compteId = texte(formData, "compteId");
@@ -67,20 +70,24 @@ export async function importerReleveAction(formData: FormData): Promise<IssueImp
 }
 
 /**
- * Reclasse une opération (formulaire du détail d'une ligne) : champs `operationId`, `categorieId`, `bienId` (vide =
- * aucun bien) et `semblables` (case cochée : faire pareil pour les opérations semblables encore à classer).
- * Une entrée invalide est ignorée ; l'écran affiche ensuite l'état réel de l'opération.
+ * Reclasse une opération (formulaire du détail d'une ligne, par `useActionState`) : champs `operationId`,
+ * `categorieId`, `bienId` (vide = aucun bien) et `semblables` (case cochée : faire pareil pour les opérations
+ * semblables encore à classer). Le crédit de l'opération n'est jamais modifié ici (le formulaire n'a pas de champ
+ * « Crédit »). Renvoie null si c'est enregistré, sinon un court message affiché près du formulaire.
  */
-export async function reclasserOperationAction(formData: FormData): Promise<void> {
+export async function reclasserOperationAction(_precedent: string | null, formData: FormData): Promise<string | null> {
   const { utilisateur } = await exigerSession();
   const operationId = texte(formData, "operationId");
   const categorieId = texte(formData, "categorieId");
   const bienId = texte(formData, "bienId");
-  if (!UUID.test(operationId) || !UUID.test(categorieId) || (bienId !== "" && !UUID.test(bienId))) return;
+  if (!UUID.test(operationId) || (bienId !== "" && !UUID.test(bienId))) return MSG_RECLASSEMENT;
+  if (!UUID.test(categorieId)) return "Choisissez une catégorie.";
+  let classees = 0;
   try {
-    await reclasserOperation(operationId, { categorieId, bienId: bienId === "" ? null : bienId }, formData.get("semblables") === "on", utilisateur.id);
+    classees = await reclasserOperation(operationId, { categorieId, bienId: bienId === "" ? null : bienId }, formData.get("semblables") === "on", utilisateur.id);
   } catch {
     console.error("[comptes] erreur inattendue pendant un reclassement");
   }
   revalidatePath("/comptes");
+  return classees > 0 ? null : MSG_RECLASSEMENT;
 }

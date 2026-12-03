@@ -7,9 +7,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
 import { appliquerRegles, classerGroupe, groupesAClasser, reclasserOperation, type Cible } from "@/lib/comptes/regles";
 import { db } from "@/lib/db";
-import { bien, categorie, compteBancaire, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
+import { bien, categorie, compteBancaire, credit, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
 
 let uid: string;
+const LIBELLE_CREDIT = "Prêt Exemple règles";
 let compteA: string;
 let compteB: string;
 let importId: string;
@@ -26,6 +27,7 @@ async function creerCategorie(nom: string): Promise<string> {
 beforeEach(async () => {
   await db.delete(operation);
   await db.delete(regleCategorisation);
+  await db.delete(credit).where(eq(credit.libelle, LIBELLE_CREDIT));
   await db.delete(importFichier);
   await db.delete(compteBancaire);
   await db.delete(utilisateur).where(eq(utilisateur.email, "regles@exemple.test"));
@@ -226,6 +228,57 @@ describe("reclassement manuel", () => {
     const regles = await db.select().from(regleCategorisation);
     expect(regles).toHaveLength(1);
     expect(regles[0]).toMatchObject({ origine: "correction", motif: "PHARMACIE EXEMPLE", sens: "sortie", compteId: null });
+  });
+
+  /** Crédit fabriqué, rattaché à des opérations : `reclasserOperation` ne doit y toucher que si on le lui demande. */
+  async function creerCredit(): Promise<string> {
+    const [c] = await db
+      .insert(credit)
+      .values({
+        libelle: LIBELLE_CREDIT,
+        banque: "Banque Exemple",
+        capitalCentimes: 10_000_000,
+        tauxPcm: 1350,
+        dureeMois: 240,
+        debutAt: instantDuJour("2020-01-01"),
+        mensualiteCentimes: 85_000,
+        etat: "valide",
+      })
+      .returning({ id: credit.id });
+    return c!.id;
+  }
+
+  test("sans creditId dans la cible, l'opération garde son crédit", async () => {
+    const creditId = await creerCredit();
+    const [id] = await ajouter([{ montant: -90_000, libelle: "ECH Prêt Exemple", etat: "sur" }]);
+    await db.update(operation).set({ categorieId: catX, creditId }).where(eq(operation.id, id!));
+    expect(await reclasserOperation(id!, cible(catY, bienId), false, uid)).toBe(1);
+    expect(await lire(id!)).toMatchObject({ categorieId: catY, bienId, creditId, etat: "sur", classeeManuellement: true });
+  });
+
+  test("règle des semblables : elle reprend le crédit de l'opération et n'efface pas celui d'une règle existante", async () => {
+    const creditId = await creerCredit();
+    const [ech, suivante] = await ajouter([
+      { montant: -90_000, libelle: "ECH Prêt Exemple", etat: "sur" },
+      { montant: -90_000, libelle: "ECH Prêt Exemple", jour: "2024-04-10" },
+    ]);
+    await db.update(operation).set({ categorieId: catX, creditId }).where(eq(operation.id, ech!));
+    // Règle qui rattache les mensualités à leur crédit, déjà posée.
+    await db.insert(regleCategorisation).values({ motif: "ECH PRET EXEMPLE", compteId: null, sens: "sortie", categorieId: catX, creditId, origine: "classement" });
+    expect(await reclasserOperation(ech!, cible(catX, bienId), true, uid)).toBe(2);
+    expect(await lire(ech!)).toMatchObject({ creditId, bienId });
+    expect(await lire(suivante!)).toMatchObject({ etat: "sur", categorieId: catX, bienId, creditId });
+    const regles = await db.select().from(regleCategorisation);
+    expect(regles).toHaveLength(1);
+    expect(regles[0]).toMatchObject({ categorieId: catX, bienId, creditId });
+  });
+
+  test("creditId explicitement null : le crédit est retiré", async () => {
+    const creditId = await creerCredit();
+    const [id] = await ajouter([{ montant: -90_000, libelle: "ECH Prêt Exemple", etat: "sur" }]);
+    await db.update(operation).set({ categorieId: catX, creditId }).where(eq(operation.id, id!));
+    expect(await reclasserOperation(id!, { categorieId: catY, bienId: null, creditId: null }, false, uid)).toBe(1);
+    expect(await lire(id!)).toMatchObject({ categorieId: catY, creditId: null });
   });
 
   test("opération inconnue : 0, rien n'est créé", async () => {

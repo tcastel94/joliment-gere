@@ -69,7 +69,7 @@ export function AjoutReleve({ comptes, tailleMax }: { comptes: CompteSansNumero[
       const fichier = fichiers[i]!;
       const opts = i === indice ? options : {};
       if (fichier.size > tailleMax) {
-        ajouter({ nom: fichier.name, texte: "Ce fichier est trop lourd (5 Mo au plus).", ok: false });
+        ajouter({ nom: fichier.name, texte: `Ce fichier est trop lourd (${(tailleMax / (1024 * 1024)).toLocaleString("fr-FR")} Mo au plus).`, ok: false });
         continue;
       }
       const donnees = new FormData();
@@ -156,13 +156,17 @@ export function AjoutReleve({ comptes, tailleMax }: { comptes: CompteSansNumero[
         </div>
       ) : null}
 
-      <ul data-testid="comptes-rendus" role="status" className="flex max-w-[26rem] flex-col gap-1.5 text-sm sm:text-right">
-        {rapports.map((r, i) => (
-          <li key={i} className={cn("break-words", !r.ok && "text-destructive")}>
-            <span className="font-bold">{r.nom}</span> : {r.texte}
-          </li>
-        ))}
-      </ul>
+      <div data-testid="comptes-rendus" role="status" className="max-w-[26rem] text-sm sm:text-right">
+        {rapports.length > 0 ? (
+          <ul className="flex flex-col gap-1.5">
+            {rapports.map((r, i) => (
+              <li key={i} className={cn("break-words", !r.ok && "text-destructive")}>
+                <span className="font-bold">{r.nom}</span> : {r.texte}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   );
 }

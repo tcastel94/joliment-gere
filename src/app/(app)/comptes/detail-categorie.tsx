@@ -1,9 +1,11 @@
 // Détail d'une ligne de l'écran Comptes : les opérations du mois de cette ligne (date, libellé, compte, bien, montant),
 // chacune avec son formulaire de reclassement en un geste : deux listes (catégorie ; bien, « Aucun » permis), la case
-// « Faire pareil pour les opérations semblables » et « Enregistrer ». Le formulaire appelle directement l'action serveur
-// (il fonctionne même sans JavaScript) ; le bouton se désactive pendant l'envoi pour éviter un double envoi.
+// « Faire pareil pour les opérations semblables » et « Enregistrer ». Le formulaire appelle l'action serveur par
+// `useActionState` (il fonctionne même sans JavaScript) ; le bouton se désactive pendant l'envoi pour éviter un double
+// envoi, et un échec s'affiche en clair sous le formulaire. Le crédit d'une opération n'est jamais modifié ici.
 // Les dates arrivent déjà écrites par la page (une opération datée au mois n'affiche jamais de jour).
 "use client";
+import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { Bouton } from "@/components/jg/bouton";
 import { reclasserOperationAction } from "./actions";
@@ -53,41 +55,54 @@ export function DetailCategorie({ operations, categories, biens }: { operations:
             </span>
             <span className="text-[15px] font-extrabold whitespace-nowrap tabular-nums">{o.montant}</span>
           </div>
-          <form action={reclasserOperationAction} className="grid grid-cols-1 items-end gap-2.5 min-[560px]:grid-cols-[1fr_1fr_auto]">
-            <input type="hidden" name="operationId" value={o.id} />
-            <label className="flex flex-col gap-1 text-[13px] font-bold">
-              Catégorie
-              <select name="categorieId" required defaultValue={o.categorieId ?? ""} className={CLASSE_LISTE}>
-                <option value="" disabled>
-                  Choisir…
-                </option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nom}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">
-              Bien
-              <select name="bienId" defaultValue={o.bienId ?? ""} className={CLASSE_LISTE}>
-                <option value="">Aucun</option>
-                {biens.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.nom}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {/* La case précède le bouton sur téléphone ; sur grand écran, elle passe sous la rangée. */}
-            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px] text-muted-foreground min-[560px]:order-last min-[560px]:col-span-3">
-              <input type="checkbox" name="semblables" className="size-[18px] accent-primary" />
-              Faire pareil pour les opérations semblables
-            </label>
-            <BoutonEnregistrer />
-          </form>
+          <FormulaireReclassement operation={o} categories={categories} biens={biens} />
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Formulaire de reclassement d'une opération ; affiche le message de l'action en cas d'échec. */
+function FormulaireReclassement({ operation: o, categories, biens }: { operation: OperationDetail; categories: Choix[]; biens: Choix[] }) {
+  const [erreur, envoyer] = useActionState(reclasserOperationAction, null);
+  return (
+    <form action={envoyer} className="grid grid-cols-1 items-end gap-2.5 min-[560px]:grid-cols-[1fr_1fr_auto]">
+      <input type="hidden" name="operationId" value={o.id} />
+      <label className="flex flex-col gap-1 text-[13px] font-bold">
+        Catégorie
+        <select name="categorieId" required defaultValue={o.categorieId ?? ""} className={CLASSE_LISTE}>
+          <option value="" disabled>
+            Choisir…
+          </option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nom}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1 text-[13px] font-bold">
+        Bien
+        <select name="bienId" defaultValue={o.bienId ?? ""} className={CLASSE_LISTE}>
+          <option value="">Aucun</option>
+          {biens.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.nom}
+            </option>
+          ))}
+        </select>
+      </label>
+      {/* La case précède le bouton sur téléphone ; sur grand écran, elle passe sous la rangée. */}
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px] text-muted-foreground min-[560px]:order-last min-[560px]:col-span-3">
+        <input type="checkbox" name="semblables" className="size-[18px] accent-primary" />
+        Faire pareil pour les opérations semblables
+      </label>
+      <BoutonEnregistrer />
+      {erreur ? (
+        <p role="alert" className="text-sm text-destructive min-[560px]:order-last min-[560px]:col-span-3">
+          {erreur}
+        </p>
+      ) : null}
+    </form>
   );
 }

@@ -133,8 +133,9 @@ async function fabriquerMailsAVerifierPermanents(d: ReturnType<typeof drizzle>):
 //             interne de 500,00 ne compte nulle part ;
 //   maison  : entrées 2 500,00 ; sorties 200,00 ;
 //   locatif : entrées 820,00 ; sorties 1 050,00 (tout sur « Chessy », bien créé par la migration du référentiel).
-// Un mois par projet Playwright (avril pour pc, mai pour telephone) porte deux courses (40,00 et 25,00) que le test
-// de reclassement modifie. Le « Livret Exemple » n'a aucun relevé : ces mois sont signalés incomplets pour lui. Les
+// Un mois par projet Playwright (avril pour pc, mai pour telephone) porte deux courses (40,00 et 25,00), une
+// opération semblable à la seconde encore à classer (15,00) et une mensualité du prêt (900,00, avec son échéance) :
+// le test de reclassement les modifie. Le « Livret Exemple » n'a aucun relevé : ces mois sont signalés incomplets pour lui. Les
 // deux comptes ont un numéro : ils ne sont jamais proposés quand un relevé arrive d'un compte inconnu.
 async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
   const joint = "bbbbbbbb-0000-4000-8000-000000000001";
@@ -209,5 +210,13 @@ async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
     const mois = moisReclassement(projet);
     await inserer({ date: `${mois}-08T10:00:00Z`, montant: -4000, libelle: `CB Epicerie Exemple ${projet}`, categorie: "Courses" });
     await inserer({ date: `${mois}-09T10:00:00Z`, montant: -2500, libelle: `CB Boulangerie Exemple ${projet}`, categorie: "Courses" });
+    // Semblable encore à classer : classée par « Faire pareil pour les opérations semblables ».
+    await inserer({ date: `${mois}-16T10:00:00Z`, montant: -1500, libelle: `CB Boulangerie Exemple ${projet}`, categorie: null });
+    // Mensualité du prêt, avec l'échéance du mois : son découpage doit survivre à un reclassement.
+    const debutMois = mois === "2025-04" ? "2025-03-31T22:00:00Z" : "2025-04-30T22:00:00Z"; // 1er du mois, minuit à Paris
+    await d.execute(sql`
+      insert into echeance_credit (credit_id, mois, capital_centimes, interets_centimes, assurance_centimes, restant_du_centimes, origine)
+      values (${credit}, ${debutMois}, 70000, 15000, 5000, 5000000, 'calcul')`);
+    await inserer({ date: `${mois}-25T10:00:00Z`, montant: -90000, libelle: `ECH Prêt Exemple ${projet}`, categorie: "Crédits", bien: chessy, credit });
   }
 }

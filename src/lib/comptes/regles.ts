@@ -20,7 +20,10 @@ export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Regle = typeof regleCategorisation.$inferSelect;
 type Sens = "entree" | "sortie";
 
-/** Ce que l'on attribue à une opération : catégorie, bien et crédit éventuels. */
+/**
+ * Ce que l'on attribue à une opération : catégorie, bien et crédit éventuels. Pour `reclasserOperation`, `creditId`
+ * absent (undefined) garde le crédit actuel de l'opération et `null` le retire ; ailleurs, absent vaut `null`.
+ */
 export type Cible = { categorieId: string; bienId: string | null; creditId?: string | null };
 
 export type GroupeAClasser = {
@@ -244,7 +247,8 @@ export async function classerGroupe(g: { libelleNormalise: string; sens: Sens },
 }
 
 /**
- * Reclasse une opération à la main, quel que soit son état (elle devient `sur`, `classeeManuellement`). Avec
+ * Reclasse une opération à la main, quel que soit son état (elle devient `sur`, `classeeManuellement`). Sans
+ * `cible.creditId`, l'opération garde son crédit (et la règle des semblables aussi) ; `null` le retire. Avec
  * `pourLesSemblables`, pose une règle d'origine `correction` et l'applique aux opérations `a_classer` semblables ;
  * les opérations déjà `sur` ne sont pas touchées. Une seule transaction. Renvoie le nombre d'opérations classées
  * (l'opération elle-même comprise), 0 si elle n'existe pas.
@@ -256,9 +260,17 @@ export async function reclasserOperation(
   utilisateurId: string,
 ): Promise<number> {
   const resultat = await db.transaction(async (tx) => {
+    // Crédit absent de la cible : l'opération garde le sien (un formulaire sans champ « Crédit » n'y touche pas),
+    // et la règle posée pour les semblables le reprend aussi.
+    let cibleEffective = cible;
+    if (cible.creditId === undefined) {
+      const [actuelle] = await tx.select({ creditId: operation.creditId }).from(operation).where(eq(operation.id, operationId)).for("update");
+      if (!actuelle) return null;
+      cibleEffective = { ...cible, creditId: actuelle.creditId };
+    }
     const [op] = await tx
       .update(operation)
-      .set({ ...cibleDe(cible), etat: "sur", classeeManuellement: true })
+      .set({ ...cibleDe(cibleEffective), etat: "sur", classeeManuellement: true })
       .where(eq(operation.id, operationId))
       .returning({ compteId: operation.compteId, montantCentimes: operation.montantCentimes, libelleNormalise: operation.libelleNormalise });
     if (!op) return null;
@@ -266,7 +278,7 @@ export async function reclasserOperation(
     let regle: "creee" | "mise_a_jour" | "inchangee" | null = null;
     const sens = sensDe(op.montantCentimes);
     if (pourLesSemblables && sens && op.libelleNormalise !== "") {
-      const r = await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: null, sens, cible, origine: "correction" });
+      const r = await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: null, sens, cible: cibleEffective, origine: "correction" });
       regle = r.regle;
       semblables = r.classees;
     }

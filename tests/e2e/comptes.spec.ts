@@ -1,8 +1,8 @@
 // Tests e2e de l'écran « Comptes » (Bloc 2a) : chiffres du mois fabriqué (mars 2025, preparation-globale.ts) dans les
 // trois vues, détail d'une ligne (une opération datée au mois n'affiche pas de jour), découpage d'un crédit, filtre
-// par bien, reclassement d'une opération (mois propre à chaque projet), dépôt de relevés OFX (compte inconnu puis
-// nouveau compte, second dépôt déjà connu, fichier texte refusé, écart de solde annulé puis accepté), mois en cours
-// et page sans session.
+// par bien, reclassement d'une opération (catégorie, bien, semblables ; une mensualité garde son crédit ; mois propre
+// à chaque projet), dépôt de relevés OFX (compte inconnu puis nouveau compte, second dépôt déjà connu, fichier texte
+// refusé, écart de solde annulé puis accepté), mois en cours et page sans session.
 // Les deux projets (pc, telephone) partagent la base : chaque relevé déposé porte un numéro de compte propre au projet.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -43,9 +43,12 @@ async function deposer(page: Page, nom: string, contenu: Buffer): Promise<void> 
   await page.getByLabel("Ajouter un relevé").setInputFiles({ name: nom, mimeType: "application/octet-stream", buffer: contenu });
 }
 
-/** Ligne d'une liste (entrées ou sorties) par son nom exact. */
+/** Ligne d'une liste (entrées ou sorties) par son nom exact (pas par le texte de son détail ouvert). */
 const ligne = (page: Page, liste: "entrees" | "sorties", nom: string) =>
-  page.getByTestId(`liste-${liste}`).getByTestId("ligne").filter({ has: page.getByText(nom, { exact: true }) });
+  page
+    .getByTestId(`liste-${liste}`)
+    .getByTestId("ligne")
+    .filter({ has: page.getByTestId("nom-ligne").and(page.getByText(nom, { exact: true })) });
 
 test.beforeEach(async ({ page }, info) => {
   await seConnecter(page, compteDuProjet("comptes", info.project.name));
@@ -107,16 +110,41 @@ test("vues maison et locatif, filtre par bien", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Chessy", exact: true })).toHaveAttribute("aria-current", "true");
 });
 
-test("reclasser une opération fait baisser le total de son ancienne catégorie", async ({ page }, info) => {
+test("reclasser une opération (catégorie, bien, semblables) fait baisser le total de son ancienne catégorie", async ({ page }, info) => {
   const projet = info.project.name;
   await page.goto(`/comptes?mois=${moisReclassement(projet)}`);
   await expect(ligne(page, "sorties", "Courses")).toContainText(euros(6500));
+  await expect(ligne(page, "sorties", "À classer")).toContainText(euros(1500));
   await ligne(page, "sorties", "Courses").getByRole("link").click();
   const op = page.getByTestId("operation").filter({ hasText: `CB Boulangerie Exemple ${projet}` });
   await op.getByLabel("Catégorie").selectOption({ label: "Loisirs" });
+  await op.getByLabel("Bien").selectOption({ label: "BCR" });
+  await op.getByLabel("Faire pareil pour les opérations semblables").check();
   await op.getByRole("button", { name: "Enregistrer" }).click();
   await expect(ligne(page, "sorties", "Courses")).toContainText(euros(4000));
-  await expect(ligne(page, "sorties", "Loisirs")).toContainText(euros(2500));
+  // La semblable encore à classer (15,00) a suivi : Loisirs = 25,00 + 15,00, plus de ligne « À classer ».
+  await expect(ligne(page, "sorties", "Loisirs")).toContainText(euros(4000));
+  await expect(ligne(page, "sorties", "À classer")).toHaveCount(0);
+  await ligne(page, "sorties", "Loisirs").getByRole("link").click();
+  const loisirs = page.getByTestId("operation");
+  await expect(loisirs).toHaveCount(2);
+  for (const o of await loisirs.all()) await expect(o).toContainText("BCR");
+});
+
+test("enregistrer une mensualité de crédit sans rien changer garde son découpage", async ({ page }, info) => {
+  const projet = info.project.name;
+  await page.goto(`/comptes?mois=${moisReclassement(projet)}`);
+  const credits = ligne(page, "sorties", "Crédits");
+  const decoupage = `dont capital ${euros(70000)} · intérêts ${euros(15000)} · assurance ${euros(5000)}`;
+  await expect(credits).toContainText(decoupage);
+  await credits.getByRole("link").click();
+  const op = page.getByTestId("operation").filter({ hasText: `ECH Prêt Exemple ${projet}` });
+  await op.getByLabel("Faire pareil pour les opérations semblables").check();
+  const reponse = page.waitForResponse((r) => r.request().method() === "POST");
+  await op.getByRole("button", { name: "Enregistrer" }).click();
+  await reponse;
+  await page.reload();
+  await expect(ligne(page, "sorties", "Crédits")).toContainText(decoupage);
 });
 
 test("dépôt d'un relevé : compte inconnu, nouveau compte, puis second dépôt déjà connu", async ({ page }, info) => {
