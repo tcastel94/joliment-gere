@@ -35,12 +35,12 @@ au quotidien**, et puissent comparer d'une année sur l'autre.
 ## 4. Objectifs, non-objectifs, anti-objectifs (livraison 2a)
 
 **Objectifs**
-- Charger l'historique : le grand livre du classeur de 2019 à décembre 2023, puis les relevés bancaires à partir de
-  janvier 2024.
+- Charger l'historique : le grand livre du classeur de 2019 à décembre 2023, puis les exports bancaires OFX à partir de
+  janvier 2024, dans la limite de ce que chaque banque laisse exporter (§7, « Trous »).
 - Classer chaque opération par **catégorie** et par **bien**, par règles, sans IA ; ce qui est incertain va dans « À classer ».
 - Un écran **Comptes** : entrées, sorties, résultat, détail au clic, trois vues (tout le foyer, la maison, le locatif),
   filtre par bien, comparaison d'une année sur l'autre.
-- Une **fiche par crédit** (environ 8) avec son échéancier, et le découpage de chaque mensualité.
+- Une **fiche par crédit** (une dizaine) avec son échéancier, et le découpage de chaque mensualité.
 
 **Non-objectifs (2a)**
 - Pas de synchro bancaire, pas de prélèvements à venir, pas d'alertes ni de conseils : livraison 2b.
@@ -75,9 +75,36 @@ livre, colonnes `Année | Mois | Compte | Catégorie | Statut | Montant | Sous-C
 Louvroil), avec par mois des colonnes de capital, intérêts, assurance et un cash-flow. Les autres crédits (environ 8 au
 total) ne sont documentés que par les offres de prêt et tableaux d'amortissement présents dans le Drive jmnolihome.
 
-**Fichiers bancaires [En attente]** : Jeff relève, pour Boursorama, Caisse d'Épargne, Société Générale et BNP, quel
-format d'export existe (OFX, CSV, PDF) et jusqu'à quelle date il remonte. L'appli mobile Boursorama ne donne que des PDF.
-Le nombre de lecteurs à écrire en dépend (§8).
+**Fichiers bancaires (échantillons déposés par Jeff le 03/12/2026, structure relevée sans lecture des contenus)** :
+les quatre banques exportent en **OFX** depuis leur site web. Un fichier = un compte courant.
+
+| Banque | Variante OFX | Encodage | Période couverte par l'export | Opérations | Solde fourni |
+|---|---|---|---|---|---|
+| Boursorama | 2.2 (XML) | UTF-8 | 02/01/2023 → 30/11/2026 | 4 821 | un solde de fin (`AVAILBAL` seul) |
+| Caisse d'Épargne | 1.02 (SGML) | annoncé 1252 | 04/10/2024 → 02/12/2026 | 506 | un solde de fin (`LEDGERBAL`) |
+| BNP | 2.02 (XML) | UTF-8 | 04/11/2025 → 01/12/2026 | 65 | un solde de fin |
+| Société Générale | 1.02 (SGML) | Windows-1252 | 05/06/2026 → 01/12/2026 | 93 | un solde de fin |
+
+Ce que ces échantillons apprennent :
+- **Profondeur très inégale** : près de 4 ans chez Boursorama, 26 mois à la Caisse d'Épargne, 13 mois chez BNP, 6 mois
+  à la Société Générale. Entre la fin du classeur (décembre 2023) et le début de chaque export, il y a donc un **trou**
+  pour trois comptes sur quatre (§7, « Trous »).
+- **Aucun fichier ne donne de solde de départ** : seulement un solde de fin, daté. Le contrôle « solde de départ +
+  opérations = solde d'arrivée » sur un fichier seul est impossible (§8.2).
+- Chaque opération porte un identifiant bancaire (`FITID`), unique dans les quatre fichiers, mais de nature différente
+  selon la banque (numéro, identifiant aléatoire, ou chaîne fabriquée à partir de la date, du montant et du libellé).
+- Des couples (jour, montant) identiques existent dans trois fichiers sur quatre, jusqu'à 8 opérations le même jour
+  pour le même montant : le « rang » de l'empreinte (§8.3) est indispensable.
+- Écarts à tolérer par le lecteur : dates sur 8, 14 ou 18 caractères ; montants avec ou sans signe `+` ; libellé dans
+  `NAME` seul ou `NAME` + `MEMO` ; type de compte et code banque hors norme chez Boursorama.
+- **Seuls quatre comptes ont été exportés**, alors que le classeur en nomme 28 : la liste des comptes encore ouverts et
+  à suivre reste à établir avec Jeff **[En attente]**.
+
+**Crédits (mêmes échantillons)** : quatre tableaux d'amortissement en PDF texte (BCR, Chessy, Louvroil, Magny ; trois
+mises en page différentes, avec capital, intérêts, assurance et capital restant dû par échéance) et sept captures
+d'écran des espaces clients (quatre prêts immobiliers Caisse d'Épargne, un Société Générale, deux crédits à la
+consommation BNP et Boursorama). Les captures donnent exactement les champs d'une fiche : capital emprunté, capital
+restant dû, mensualité, taux, dates de début et de fin. Les crédits à la consommation n'ont pas de tableau.
 
 ## 6. Données
 
@@ -149,36 +176,65 @@ Règles :
 
 **Bascule [Choix du concepteur]** : le classeur fait foi **jusqu'à décembre 2023 inclus** ; les fichiers bancaires
 prennent le relais **à partir de janvier 2024**. L'import d'un fichier bancaire ignore les opérations antérieures à la
-bascule pour un compte déjà couvert par le classeur. Raison : sans date au jour, on ne peut pas reconnaître de façon sûre
-la même opération dans les deux sources.
+bascule pour un compte déjà couvert par le classeur (cas de l'export Boursorama, qui commence en janvier 2023). Raison :
+sans date au jour, on ne peut pas reconnaître de façon sûre la même opération dans les deux sources.
+
+**Trous entre le classeur et les exports [Proposition, à trancher par Jeff]** : avec les exports du 03/12/2026, il
+manque janvier à septembre 2024 pour la Caisse d'Épargne, janvier 2024 à octobre 2025 pour BNP, janvier 2024 à mai 2026
+pour la Société Générale. Trois façons de faire :
+1. **(Recommandé pour 2a)** livrer avec l'OFX seul et **montrer le trou** : chaque compte connaît sa période couverte,
+   et toute année ou tout mois où un compte suivi n'est pas couvert est marqué « incomplet » avec le nom du compte
+   manquant, y compris dans la comparaison annuelle. Aucun total n'est présenté comme complet s'il ne l'est pas.
+2. Combler ensuite avec les **relevés mensuels PDF** officiels (disponibles sur plusieurs années dans les espaces
+   clients) : un lecteur par banque, soit trois lecteurs, admis uniquement avec contrôle par les soldes (un relevé PDF
+   donne, lui, un solde de départ et un solde d'arrivée). C'est un lot à part, décidé après la recette de 2a.
+3. Combler à la main dans le classeur pour 2024 : non retenu, c'est le travail que l'appli doit supprimer.
+
+Dès maintenant, sans attendre l'appli : **refaire un export OFX par compte avant que la fenêtre de chaque banque ne
+glisse** (tous les trois mois pour la Société Générale), et conserver les fichiers hors dépôt. Un mois sorti de la
+fenêtre n'est plus récupérable qu'en PDF.
 
 ## 8. Import de fichiers bancaires (dans l'appli)
 
 ### 8.1 Parcours
-Écran Comptes → « Ajouter un relevé » → choix du compte → dépôt d'un ou plusieurs fichiers. L'appli affiche ensuite, par
+Écran Comptes → « Ajouter un relevé » → dépôt d'un ou plusieurs fichiers (le compte est reconnu, §8.2). L'appli affiche ensuite, par
 fichier : période, nombre d'opérations ajoutées, déjà connues, à classer, et le résultat du contrôle. Deux gestes.
 
-### 8.2 Formats **[En attente des échantillons]**
-- **OFX** (format bancaire standard) : un seul lecteur pour toutes les banques. Préféré quand il existe.
-- **CSV** : un lecteur par banque (colonnes, séparateur, encodage et format des montants diffèrent).
-- **PDF** : un lecteur par banque, **texte extrait sans IA** (relevés officiels téléchargés, pas de scans). Admis
-  uniquement avec le contrôle par les soldes.
+### 8.2 Formats **[Décidé d'après les échantillons du 03/12/2026]**
+- **OFX uniquement en 2a** : les quatre banques le fournissent. **Un seul lecteur**, qui accepte les deux variantes
+  (1.x en SGML, sans balises fermantes ; 2.x en XML) et les encodages UTF-8 et Windows-1252, et tolère les écarts
+  listés au §5. Pas de lecteur CSV. Le PDF n'est pas dans 2a (§7, « Trous », option 2).
+- Le compte est **reconnu par le numéro contenu dans le fichier** : au premier dépôt d'un compte inconnu, l'appli
+  demande à quel compte l'associer (ou d'en créer un) ; ensuite le choix du compte disparaît du parcours. Un fichier
+  déposé sur le mauvais compte est refusé. Le numéro est stocké comme les autres données, jamais écrit dans un log.
+- Un fichier qui n'est pas un OFX lisible, ou qui contient plusieurs comptes, est refusé avec un message clair ; rien
+  n'est deviné. Les jeux de test sont des OFX **fabriqués**, un par variante ; aucun fichier réel dans le dépôt.
 
-Un fichier dont le format n'est pas reconnu est refusé avec un message clair ; rien n'est deviné.
-
-**Contrôle par les soldes [Décidé pour le PDF]** : quand le fichier donne un solde de départ et un solde d'arrivée (PDF,
-OFX), l'appli vérifie que solde de départ + somme des opérations lues = solde d'arrivée, au centime. Si le contrôle
-échoue, **aucune opération de ce fichier n'est importée** et le fichier est signalé « à vérifier ». Un CSV sans solde est
-importé sans ce contrôle, et le compte rendu le dit.
+**Contrôle par les soldes [Choix du concepteur, remplace le contrôle « départ + opérations = arrivée »]** : un OFX ne
+donne qu'un solde de fin, daté. L'appli enregistre ce solde à chaque import (`import_fichier`), et contrôle **d'un
+import au suivant** : solde connu à la date A + somme des opérations enregistrées entre A et B = solde annoncé à la
+date B, au centime. Conséquences :
+- Le **premier** import d'un compte ne peut pas être contrôlé ; le compte rendu le dit (« solde enregistré, pas encore
+  de point de comparaison »).
+- Si le contrôle échoue, **aucune opération du fichier n'est importée**, le fichier est signalé « à vérifier » et le
+  message donne l'écart. Cause la plus probable : un export qui ne recouvre pas le précédent (il manque des jours
+  entre les deux), d'où la consigne d'exporter avec recouvrement.
+- Boursorama ne fournit qu'un solde « disponible », qui peut différer du solde comptable (opérations de carte en
+  attente). **[Builder, à mesurer sur deux exports réels successifs]** : si l'écart n'est pas nul et stable, le
+  contrôle est désactivé pour cette banque et le compte rendu l'indique ; il n'est jamais « ajusté » pour passer.
+- Le solde affiché en haut de l'écran Comptes est ce solde de fin, avec sa date.
 
 ### 8.3 Dédoublonnage
-Deux exports qui se chevauchent, deux formats différents pour la même période (un OFX puis un PDF), ou plus tard un
+Deux exports qui se chevauchent, plus tard deux formats différents pour la même période (un OFX puis un PDF), ou un
 fichier et la synchro, ne doivent pas doubler une opération. Empreinte **[Choix du concepteur]** : compte + date +
 montant + rang parmi les opérations du même compte, du même jour et du même montant. **Le libellé n'en fait pas partie** :
 il diffère d'un format à l'autre pour une même opération. Deux paiements identiques le même jour restent deux
 opérations grâce au rang, à condition que chaque fichier couvre des journées entières, ce qui est le cas d'un relevé.
-Upsert sur l'empreinte ; le premier libellé reçu est conservé. L'identifiant bancaire fourni par un format (OFX) est
-enregistré pour la synchro future, mais ne sert pas à l'identité.
+Upsert sur l'empreinte ; le premier libellé reçu est conservé. L'identifiant bancaire (`FITID`) est enregistré pour la
+synchro future, mais **ne sert pas à l'identité** : selon la banque c'est un numéro, un identifiant aléatoire ou une
+chaîne fabriquée à partir du libellé, et rien ne garantit qu'il reste le même d'un export à l'autre. Les échantillons
+confirment le besoin du rang (jusqu'à 8 opérations de même montant le même jour sur un compte). La date retenue est la
+date d'opération comptable (`DTPOSTED`), ramenée au jour en `Europe/Paris`.
 
 ## 9. Classement
 
@@ -228,11 +284,17 @@ Simplicité et absence de jargon comme partout (Morgane) ; PC et téléphone ; c
 
 - **Création des fiches [Choix du concepteur, à confirmer par Jeff]** : **saisie guidée, sans extraction automatique**.
   Pour chaque crédit, un formulaire court (bien, banque, capital, taux, durée, date de début, différé, assurance,
-  mensualité) rempli par Jeff avec le document de la banque ouvert à côté (lien vers le document déjà collecté). Huit
-  fiches, une seule fois. Pour les quatre prêts de l'onglet « Amort. », l'échéancier est déjà importé et la fiche ne
+  mensualité, capital restant dû à une date) rempli par Jeff avec le document de la banque ouvert à côté (lien vers le
+  document déjà collecté). Les captures d'écran du 03/12/2026 montrent que l'espace client de chaque banque affiche
+  justement ces champs : une fiche se remplit en recopiant un écran. Une dizaine de fiches (immobilier et
+  consommation ; un crédit à la consommation n'est rattaché à aucun bien), une seule fois. Pour les quatre prêts de l'onglet « Amort. », l'échéancier est déjà importé et la fiche ne
   demande que ces champs. Raison : construire une lecture automatique fiable des offres de prêt coûterait bien plus que
   huit saisies, et une erreur de lecture sur un taux fausserait tout. La lecture automatique pourra venir plus tard.
   La fiche reste `a_valider` jusqu'à sa validation ; aucun chiffre d'une fiche non validée n'entre dans un total.
+- **Tableaux d'amortissement PDF** : quatre existent (trois mises en page). Ils ne sont **pas lus automatiquement en
+  2a** : trois lecteurs pour quatre documents, alors que l'échéancier se calcule. Ils restent attachés à la fiche comme
+  document source et servent de points de repère. Leur lecture pourra être ajoutée si le calcul s'écarte trop (prêts à
+  phases : préfinancement, différé total), ce que l'écart affiché ci-dessous révélera.
 - **Échéancier** : celui du classeur quand il existe (quatre prêts) ; sinon un échéancier **calculé par le code** à
   partir de la fiche validée, marqué `calcul`. Le tableau de la banque n'est pas ressaisi : Jeff contrôle sur la fiche
   quelques points de repère lus sur le document (mensualité, capital restant dû à une date), et un écart avec
@@ -273,15 +335,17 @@ Simplicité et absence de jargon comme partout (Morgane) ; PC et téléphone ; c
    compte rendu des lignes écartées par motif ; relance sans doublon.
 2. Aucune ligne « Prévisionnel », aucun compte professionnel, aucune donnée de l'onglet « Divers » en base.
 3. Import de relevés : un même fichier déposé deux fois, ou deux fichiers qui se chevauchent, n'ajoutent aucune
-   opération en double ; un PDF dont les soldes ne tombent pas juste n'importe rien.
+   opération en double ; les quatre variantes OFX (une par banque) sont lues ; un fichier dont le solde ne raccorde
+   pas avec l'import précédent n'importe rien ; un fichier déposé sur le mauvais compte est refusé.
 4. Écran Comptes : les trois vues et le filtre par bien donnent des totaux égaux aux requêtes SQL de contrôle ; un
    virement interne ne change ni les entrées ni les sorties.
 5. Une opération incertaine n'est jamais affichée comme classée ; une correction avec règle classe les semblables.
-6. Les huit crédits ont une fiche ; une fiche non validée ne contribue à aucun total ; le découpage d'une mensualité
+6. Chaque crédit a une fiche ; une fiche non validée ne contribue à aucun total ; le découpage d'une mensualité
    égale la ligne de l'échéancier.
-7. Comparaison annuelle disponible de 2019 à l'année en cours, années incomplètes signalées.
+7. Comparaison annuelle disponible de 2019 à l'année en cours ; tout mois ou toute année où un compte suivi n'est pas
+   couvert est marqué incomplet, avec le nom du compte manquant.
 
 ## 15. Laissé au builder
 
-Bibliothèques de lecture (xlsx, OFX, PDF texte), schéma détaillé et index, forme exacte des règles, mise en page fine des
+Bibliothèques de lecture (xlsx, OFX), schéma détaillé et index, forme exacte des règles, mise en page fine des
 écrans dans le respect de la maquette et du §10, découpage en tâches, jeux de données fabriqués pour les tests.
