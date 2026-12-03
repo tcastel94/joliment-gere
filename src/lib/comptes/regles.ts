@@ -16,7 +16,7 @@ import { journaliser } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { operation, regleCategorisation } from "@/lib/db/schema";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Regle = typeof regleCategorisation.$inferSelect;
 type Sens = "entree" | "sortie";
 
@@ -195,6 +195,20 @@ async function candidates(tx: Tx, compteId: string, sens: Sens, motif: string): 
 }
 
 /**
+ * Pose la règle (voir `poserRegle`) puis l'applique aux opérations `a_classer` du même compte et du même sens dont le
+ * libellé contient le motif. À appeler dans la transaction de l'action de l'utilisateur ; renvoie l'issue de la
+ * pose et le nombre d'opérations classées.
+ */
+export async function poserEtAppliquerRegle(
+  tx: Tx,
+  r: { motif: string; compteId: string; sens: Sens; cible: Cible; origine: "classement" | "correction" },
+): Promise<{ regle: "creee" | "mise_a_jour" | "inchangee"; classees: number }> {
+  const regle = await poserRegle(tx, r);
+  const classees = await appliquerReglesTx(tx, await candidates(tx, r.compteId, r.sens, r.motif));
+  return { regle, classees };
+}
+
+/**
  * Classe d'un geste toutes les opérations `a_classer` d'un groupe (libellé normalisé + sens) et pose la règle
  * correspondante, une par compte concerné (une règle est toujours liée à un compte). Une seule transaction.
  * Renvoie le nombre d'opérations classées.
@@ -216,10 +230,10 @@ export async function classerGroupe(g: { libelleNormalise: string; sens: Sens },
     let misesAJour = 0;
     let classees = 0;
     for (const { compteId } of comptes) {
-      const issue = await poserRegle(tx, { motif: g.libelleNormalise, compteId, sens: g.sens, cible, origine: "classement" });
-      if (issue === "creee") creees++;
-      if (issue === "mise_a_jour") misesAJour++;
-      classees += await appliquerReglesTx(tx, await candidates(tx, compteId, g.sens, g.libelleNormalise));
+      const r = await poserEtAppliquerRegle(tx, { motif: g.libelleNormalise, compteId, sens: g.sens, cible, origine: "classement" });
+      if (r.regle === "creee") creees++;
+      if (r.regle === "mise_a_jour") misesAJour++;
+      classees += r.classees;
     }
     return { classees, creees, misesAJour };
   });
@@ -255,8 +269,9 @@ export async function reclasserOperation(
     let regle: "creee" | "mise_a_jour" | "inchangee" | null = null;
     const sens = sensDe(op.montantCentimes);
     if (pourLesSemblables && sens && op.libelleNormalise !== "") {
-      regle = await poserRegle(tx, { motif: op.libelleNormalise, compteId: op.compteId, sens, cible, origine: "correction" });
-      semblables = await appliquerReglesTx(tx, await candidates(tx, op.compteId, sens, op.libelleNormalise));
+      const r = await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: op.compteId, sens, cible, origine: "correction" });
+      regle = r.regle;
+      semblables = r.classees;
     }
     return { semblables, regle };
   });
