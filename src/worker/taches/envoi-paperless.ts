@@ -2,11 +2,15 @@
 // déposé par `ajouterTeleversement` (src/lib/documents/televersement.ts). À chaque passage (2 min) la tâche :
 //  1. interroge les téléversements `en_cours` : réussite ou doublon → ligne `document` (upsert sur paperless_id),
 //     téléversement `termine` (contenu effacé), pièce jointe `envoyee` ; tâche en échec côté Paperless → retour à
-//     `a_envoyer` avec un essai de plus (`echec` au 10e) ; toujours en cours depuis plus d'une heure (y compris
-//     tâche inconnue de Paperless) → même retour, rien ne reste bloqué en silence ;
-//  2. envoie jusqu'à 20 téléversements `a_envoyer` : refus définitif de Paperless (autre 4xx) → `echec` (contenu
-//     conservé pour une reprise manuelle). Le contenu (jusqu'à 100 Mo) n'est lu qu'au moment d'envoyer CET élément :
-//     les listes du passage ne le chargent jamais.
+//     `a_envoyer` avec un essai de plus (`echec` au 10e) ; tâche que Paperless a encore en file ou en lecture → on
+//     ATTEND, sans renvoi ni essai (renvoyer un fichier déjà en file ne fait qu'allonger la file) ; tâche inconnue
+//     de Paperless depuis plus d'une heure (perdue), ou connue mais pas finie après 24 h (bloquée) → retour à
+//     `a_envoyer` avec un essai de plus : rien ne reste bloqué en silence ;
+//  2. envoie des téléversements `a_envoyer` dans la limite des places libres : jamais plus de 20 fichiers en attente
+//     chez Paperless à la fois (contre-pression). Tant qu'il n'a pas rendu les précédents, rien de nouveau ne part :
+//     c'est son rythme de lecture qui règle celui des envois. Refus définitif de Paperless (autre 4xx) → `echec`
+//     (contenu conservé pour une reprise manuelle). Le contenu (jusqu'à 100 Mo) n'est lu qu'au moment d'envoyer CET
+//     élément : les listes du passage ne le chargent jamais.
 // Règle R8 : une panne (réseau, 5xx, 429, délai) ou une erreur d'autorisation (401/403) n'est jamais un échec du
 // fichier : l'élément garde son état, seul `erreur` est renseignée, et le passage S'ARRÊTE (on ne martèle pas le NAS)
 // puis ÉCHOUE avec un message fixe (« Paperless injoignable : envoi reporté » ou « Paperless refuse l'accès :
@@ -26,10 +30,14 @@ import type { DefinitionTache } from "@/worker/planificateur";
 
 export const NOM_ENVOI_PAPERLESS = "envoi-paperless";
 export const INTERVALLE_ENVOI_PAPERLESS_MINUTES = 2;
-const ENVOIS_MAX_PAR_PASSAGE = 20;
+/** Contre-pression : nombre maximal de fichiers en attente chez Paperless (statut `en_cours`) à un instant donné. */
+export const EN_COURS_MAX = 20;
 const INTERROGATIONS_MAX_PAR_PASSAGE = 100;
 const ESSAIS_MAX = 10;
-const DELAI_EN_COURS_MAX_MS = 60 * 60_000;
+/** Tâche inconnue de Paperless : au-delà d'une heure, elle est considérée comme perdue et le fichier est renvoyé. */
+const DELAI_TACHE_INCONNUE_MS = 60 * 60_000;
+/** Tâche connue de Paperless mais jamais finie : au-delà de 24 h, elle est considérée comme bloquée. */
+const DELAI_TACHE_CONNUE_MS = 24 * 60 * 60_000;
 export const MESSAGE_PAPERLESS_INJOIGNABLE = "Paperless injoignable : envoi reporté";
 export const MESSAGE_PAPERLESS_ACCES_REFUSE = "Paperless refuse l'accès : vérifier la configuration";
 const MESSAGE_ERREUR_INATTENDUE = "Erreur inattendue pendant l'envoi ; nouvel essai prévu.";
@@ -141,7 +149,7 @@ async function ecrireSansPropager(t: Ligne, ecriture: () => Promise<void>): Prom
 
 /** Interroge Paperless pour un téléversement en cours. Renvoie la raison d'arrêter le passage, ou null. */
 async function interroger(t: Ligne, client: ClientPaperless, m: Date, signal: AbortSignal): Promise<Arret | null> {
-  const expire = m.getTime() - t.majAt.getTime() > DELAI_EN_COURS_MAX_MS;
+  const attente = m.getTime() - t.majAt.getTime();
   let etat: Awaited<ReturnType<ClientPaperless["etatTeleversement"]>>;
   try {
     etat = await client.etatTeleversement(t.tachePaperless ?? "", signal);
@@ -164,10 +172,14 @@ async function interroger(t: Ligne, client: ClientPaperless, m: Date, signal: Ab
     await ecrireSansPropager(t, () => terminer(t, documentId, m));
   } else if (etat.etat === "echec") {
     await ecrireSansPropager(t, () => reessayerPlusTard(t, "Paperless n'a pas pu traiter le fichier.", m, "en_cours"));
-  } else if (expire) {
-    // Paperless répond « en cours » (ou ne connaît plus la tâche) depuis plus d'une heure : on renvoie le fichier.
-    await ecrireSansPropager(t, () => reessayerPlusTard(t, "Paperless n'a pas terminé le traitement dans l'heure.", m, "en_cours"));
+  } else if (etat.etat === "inconnue" && attente > DELAI_TACHE_INCONNUE_MS) {
+    // Paperless ne connaît pas cette tâche depuis plus d'une heure : elle est perdue, on renvoie le fichier.
+    await ecrireSansPropager(t, () => reessayerPlusTard(t, "Paperless a perdu la trace du fichier ; nouvel envoi prévu.", m, "en_cours"));
+  } else if (etat.etat === "en_cours" && attente > DELAI_TACHE_CONNUE_MS) {
+    // Paperless a la tâche mais ne la finit pas depuis 24 h : elle est bloquée, on renvoie le fichier.
+    await ecrireSansPropager(t, () => reessayerPlusTard(t, "Paperless n'a pas terminé le traitement en 24 heures.", m, "en_cours"));
   }
+  // Sinon (en file ou en lecture chez Paperless, ou inconnue depuis peu) : on attend le prochain passage.
   return null;
 }
 
@@ -227,13 +239,14 @@ export function creerTacheEnvoiPaperless(deps: {
       const client = await deps.client();
       if (!client) return; // Paperless non configuré : rien à faire
 
-      // Listes établies avant les interrogations (sans le contenu) : un élément remis en file ce passage attend le suivant.
+      // Liste établie avant les interrogations (sans le contenu) : un élément remis en file ce passage attend le
+      // suivant. On en prend au plus EN_COURS_MAX ; le nombre réellement envoyé dépend des places libres (plus bas).
       const aEnvoyer = await db
         .select(colonnesSansContenu)
         .from(televersement)
         .where(eq(televersement.statut, "a_envoyer"))
         .orderBy(asc(televersement.creeAt))
-        .limit(ENVOIS_MAX_PAR_PASSAGE);
+        .limit(EN_COURS_MAX);
       const enCours = await db
         .select(colonnesSansContenu)
         .from(televersement)
@@ -248,7 +261,17 @@ export function creerTacheEnvoiPaperless(deps: {
         arret = await interroger(t, client, maintenant(), signal);
         if (arret) break;
       }
-      for (const t of arret ? [] : aEnvoyer) {
+      // Contre-pression : on compte ce qui attend encore chez Paperless APRÈS les interrogations, et on ne remplit
+      // que les places libres. Tant que Paperless n'a rien rendu, rien de nouveau ne part.
+      let placesLibres = 0;
+      if (!arret) {
+        const [compte] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(televersement)
+          .where(eq(televersement.statut, "en_cours"));
+        placesLibres = Math.max(0, EN_COURS_MAX - (compte?.n ?? 0));
+      }
+      for (const t of aEnvoyer.slice(0, placesLibres)) {
         if (signal.aborted) return;
         arret = await envoyer(t, client, maintenant(), signal);
         if (arret) break;

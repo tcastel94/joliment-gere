@@ -34,6 +34,8 @@ export type ClientPaperless = {
     signal?: AbortSignal,
   ): Promise<
     | { etat: "en_cours" }
+    /** Paperless ne connaît pas (ou plus) cette tâche : pas encore visible juste après l'envoi, ou perdue. */
+    | { etat: "inconnue" }
     | { etat: "reussi"; documentId: number }
     | { etat: "doublon"; documentId: number }
     | { etat: "echec"; raison: string }
@@ -152,8 +154,8 @@ export function creerClientPaperless(
       const t = (Array.isArray(liste) ? liste[0] : undefined) as
         | { status?: string; result?: string | null; related_document?: string | number | null }
         | undefined;
-      // Tâche pas encore visible : on la considère en attente.
-      if (!t) return { etat: "en_cours" };
+      // Tâche absente de Paperless : pas encore visible, ou perdue. L'appelant décide selon l'ancienneté.
+      if (!t) return { etat: "inconnue" };
       const texte = typeof t.result === "string" ? t.result : "";
       // Doublon : d'après le texte, quel que soit le statut final (SUCCESS ou FAILURE selon la version). Le texte
       // reprend le nom du fichier et le titre (« Facture #12 ») : l'identifiant est la DERNIÈRE occurrence « (#n) »,

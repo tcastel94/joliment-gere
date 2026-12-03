@@ -65,9 +65,9 @@ test("etatTeleversement : PENDING et STARTED donnent en_cours", async () => {
   expect(requetes[0]!.chemin).toBe("/api/tasks/?task_id=u1");
 });
 
-test("etatTeleversement : tâche inconnue (liste vide) donne en_cours", async () => {
+test("etatTeleversement : tâche inconnue (liste vide) donne inconnue", async () => {
   reponse = { statut: 200, corps: [] };
-  expect(await client().etatTeleversement("u1")).toEqual({ etat: "en_cours" });
+  expect(await client().etatTeleversement("u1")).toEqual({ etat: "inconnue" });
 });
 
 test("etatTeleversement : SUCCESS donne reussi avec related_document", async () => {

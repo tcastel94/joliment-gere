@@ -194,11 +194,59 @@ test("ajouterTeleversement est un upsert sur (origine, origine_id)", async () =>
   expect(await db.select().from(televersement)).toHaveLength(1);
 });
 
-test("en_cours depuis plus d'une heure sans réponse définitive : retour à a_envoyer, essais + 1", async () => {
+test("contre-pression : jamais plus de 20 fichiers en attente chez Paperless, les suivants patientent", async () => {
+  for (let i = 0; i < 30; i++) await ajouter(`d${String(i).padStart(2, "0")}`);
+  const { client, envoyes } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  await lancer(client);
+  await lancer(client);
+  await lancer(client);
+  const lignes = await db.select().from(televersement);
+  expect(envoyes).toHaveLength(20);
+  expect(lignes.filter((l) => l.statut === "en_cours")).toHaveLength(20);
+  expect(lignes.filter((l) => l.statut === "a_envoyer")).toHaveLength(10);
+});
+
+test("contre-pression : une place rendue par Paperless est aussitôt réutilisée", async () => {
+  for (let i = 0; i < 22; i++) await ajouter(`d${String(i).padStart(2, "0")}`);
+  // Paperless ne rend que la première tâche ; les autres restent en file chez lui.
+  const { client, envoyes } = fauxClient({ etat: (uuid) => (uuid === "tache-1" ? { etat: "reussi", documentId: 7 } : { etat: "en_cours" }) });
+  await lancer(client); // 20 envois
+  await lancer(client); // tache-1 terminée → 1 place → 1 envoi
+  const lignes = await db.select().from(televersement);
+  expect(envoyes).toHaveLength(21);
+  expect(lignes.filter((l) => l.statut === "termine")).toHaveLength(1);
+  expect(lignes.filter((l) => l.statut === "en_cours")).toHaveLength(20);
+  expect(lignes.filter((l) => l.statut === "a_envoyer")).toHaveLength(1);
+});
+
+test("tâche encore en file chez Paperless après plus d'une heure : on attend, aucun renvoi, aucun essai", async () => {
+  const id = await ajouter("d1");
+  const t0 = new Date("2026-11-28T10:00:00Z");
+  const { client, envoyes } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
+  await lancer(client, () => t0); // envoi à t0
+  await lancer(client, () => new Date(t0.getTime() + 61 * 60_000));
+  await lancer(client, () => new Date(t0.getTime() + 23 * 60 * 60_000));
+  const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
+  expect(t).toMatchObject({ statut: "en_cours", essais: 0, tachePaperless: "tache-1", erreur: null });
+  expect(envoyes).toHaveLength(1);
+});
+
+test("tâche connue de Paperless mais toujours pas finie après 24 h : retour à a_envoyer, essais + 1", async () => {
   const id = await ajouter("d1");
   const t0 = new Date("2026-11-28T10:00:00Z");
   const { client } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
-  await lancer(client, () => t0); // envoi à t0
+  await lancer(client, () => t0);
+  await lancer(client, () => new Date(t0.getTime() + 25 * 60 * 60_000));
+  const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
+  expect(t).toMatchObject({ statut: "a_envoyer", essais: 1, tachePaperless: null });
+  expect(t!.erreur).toBeTruthy();
+});
+
+test("tâche inconnue de Paperless : patience pendant une heure, puis retour à a_envoyer, essais + 1", async () => {
+  const id = await ajouter("d1");
+  const t0 = new Date("2026-11-28T10:00:00Z");
+  const { client } = fauxClient({ etat: () => ({ etat: "inconnue" }) });
+  await lancer(client, () => t0);
   await lancer(client, () => new Date(t0.getTime() + 59 * 60_000));
   expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "en_cours", essais: 0 });
 
@@ -206,15 +254,6 @@ test("en_cours depuis plus d'une heure sans réponse définitive : retour à a_e
   const [t] = await db.select().from(televersement).where(eq(televersement.id, id));
   expect(t).toMatchObject({ statut: "a_envoyer", essais: 1, tachePaperless: null });
   expect(t!.erreur).toBeTruthy();
-});
-
-test("tâche inconnue de Paperless (réponse en_cours) : traitée par le délai d'une heure, pas d'echec immédiat", async () => {
-  await ajouter("d1");
-  const t0 = new Date("2026-11-28T10:00:00Z");
-  const { client } = fauxClient({ etat: () => ({ etat: "en_cours" }) });
-  await lancer(client, () => t0);
-  await lancer(client, () => new Date(t0.getTime() + 5 * 60_000));
-  expect((await db.select().from(televersement))[0]).toMatchObject({ statut: "en_cours", essais: 0 });
 });
 
 test("une erreur de base sur un élément n'empêche pas les autres", async () => {
