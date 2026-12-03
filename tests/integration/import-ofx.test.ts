@@ -237,13 +237,14 @@ describe("contrôle par les soldes", () => {
     const second = Array.from({ length: 6 }, (_, i) => ({ jour: jour(2024, 7, i + 15), montant: "-5.00" }));
     const fichier2 = genererOfx({ debut: "2024-07-15", fin: "2024-07-20", ops: second, solde: { montant: "457.66", jour: "2024-07-20" } });
     const r = await importerOfx(fichier2, uid);
-    // Solde annoncé 457,66 − solde attendu 470,00 = −12,34 : il manque une sortie de 12,34 € dans la base.
+    // Solde annoncé 457,66 − solde attendu 470,00 = −12,34 (une sortie de 12,34 € manque dans la base).
     expect(r).toEqual({
       etat: "ecart",
       ecartCentimes: -1234,
       message:
-        "Le solde ne raccorde pas avec le relevé précédent : il manque 12,34\u00a0€ d'opérations. Refaites un export dont la " +
-        "période recouvre celle du précédent, ou importez quand même : l'écart restera signalé.",
+        "Le solde ne raccorde pas avec le relevé précédent. Le solde annoncé par la banque est inférieur de 12,34\u00a0€ à " +
+        "celui que donnent les opérations connues. Refaites un export dont la période recouvre celle du précédent, ou " +
+        "importez quand même : l'écart restera signalé.",
     });
     expect((await compter()).operations).toBe(10);
     const echecs = await db.select().from(importFichier).where(eq(importFichier.controle, "echec"));
@@ -298,14 +299,14 @@ describe("contrôle par les soldes", () => {
     expect(JSON.stringify(audit)).not.toMatch(/1234|12,34|12\.34|45766/);
   });
 
-  test("solde annoncé plus haut que prévu → écart positif, « en trop »", async () => {
+  test("solde annoncé plus haut que prévu → écart positif, « supérieur »", async () => {
     const premier = [{ jour: "2024-08-01", montant: "-10.00" }];
     importe(
       await importerOfx(genererOfx({ ops: premier, solde: { montant: "100.00", jour: "2024-08-01" } }), uid, { nouveauCompte: NOUVEAU }),
     );
     const r = await importerOfx(genererOfx({ ops: [{ jour: "2024-08-02", montant: "-5.00" }], solde: { montant: "105.00", jour: "2024-08-02" } }), uid);
     expect(r).toMatchObject({ etat: "ecart", ecartCentimes: 1000 });
-    if (r.etat === "ecart") expect(r.message).toContain("il y a 10,00\u00a0€ d'opérations en trop");
+    if (r.etat === "ecart") expect(r.message).toContain("est supérieur de 10,00\u00a0€ à celui que donnent les opérations connues");
     if (r.etat === "ecart") expect(r.message).toContain("recouvre");
     expect((await compter()).operations).toBe(1);
   });

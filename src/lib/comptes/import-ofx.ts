@@ -100,18 +100,15 @@ const estControle = (c: string): c is Controle =>
 
 /**
  * Message d'un écart de solde. `ecartCentimes` = solde annoncé par la banque − solde attendu (solde de référence +
- * opérations connues de la base) = somme nette des opérations réelles absentes de la base (ou présentes en trop).
- * - écart < 0 : la banque annonce moins que prévu → il manque des sorties dans la base (cas d'un trou entre deux
- *   exports, presque toujours fait de dépenses) : « il manque X d'opérations » ;
- * - écart > 0 : la banque annonce plus que prévu → la base compte des sorties en trop (ou il manque une entrée) :
- *   « il y a X d'opérations en trop ».
+ * opérations connues de la base) : écart < 0 → solde annoncé inférieur, écart > 0 → supérieur. Le sens ne dit pas
+ * quelle opération manque (une sortie absente et une entrée en trop donnent le même signe) : la phrase reste neutre.
  * X est la valeur absolue de l'écart ; le message ne contient aucune autre donnée du fichier.
  */
 export function messageEcart(ecartCentimes: number): string {
-  const montant = formaterEuros(Math.abs(ecartCentimes));
-  const constat = ecartCentimes < 0 ? `il manque ${montant} d'opérations` : `il y a ${montant} d'opérations en trop`;
+  const sens = ecartCentimes < 0 ? "inférieur" : "supérieur";
   return (
-    `Le solde ne raccorde pas avec le relevé précédent : ${constat}. ` +
+    "Le solde ne raccorde pas avec le relevé précédent. " +
+    `Le solde annoncé par la banque est ${sens} de ${formaterEuros(Math.abs(ecartCentimes))} à celui que donnent les opérations connues. ` +
     "Refaites un export dont la période recouvre celle du précédent, ou importez quand même : l'écart restera signalé."
   );
 }
