@@ -8,7 +8,16 @@ import { Pool } from "pg";
 import { hacherMotDePasse } from "../../src/lib/auth/motdepasse";
 import { clientIaFactice } from "../../src/lib/ia/factices";
 import { verifierBaseDeTest } from "../garde-base-test";
-import { ID_DOCUMENT_CONSULTATION, ID_MAIL_CONSULTATION, idMailAEcarter, moisReclassement, TOUS_LES_COMPTES } from "./comptes";
+import {
+  ID_DOCUMENT_CONSULTATION,
+  ID_MAIL_CONSULTATION,
+  idMailAEcarter,
+  marqueAClasser,
+  moisAClasser,
+  moisReclassement,
+  TOUS_LES_COMPTES,
+  virementsAClasser,
+} from "./comptes";
 
 export default async function preparationGlobale(): Promise<void> {
   const url = process.env.DATABASE_URL_TEST;
@@ -135,7 +144,8 @@ async function fabriquerMailsAVerifierPermanents(d: ReturnType<typeof drizzle>):
 //   locatif : entrées 820,00 ; sorties 1 050,00 (tout sur « Chessy », bien créé par la migration du référentiel).
 // Un mois par projet Playwright (avril pour pc, mai pour telephone) porte deux courses (40,00 et 25,00), une
 // opération semblable à la seconde encore à classer (15,00) et une mensualité du prêt (900,00, avec son échéance) :
-// le test de reclassement les modifie. Le « Livret Exemple » n'a aucun relevé : ces mois sont signalés incomplets pour lui. Les
+// le test de reclassement les modifie. Écran « À classer » : un autre mois par projet (juin pour pc, juillet pour
+// telephone, voir `fabriquerAClasser`). Le « Livret Exemple » n'a aucun relevé : ces mois sont signalés incomplets pour lui. Les
 // deux comptes ont un numéro : ils ne sont jamais proposés quand un relevé arrive d'un compte inconnu.
 async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
   const joint = "bbbbbbbb-0000-4000-8000-000000000001";
@@ -182,6 +192,7 @@ async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
     bien?: string;
     credit?: string;
     precision?: "jour" | "mois";
+    compte?: string;
   };
   let rang = 0;
   const inserer = async (o: Op) => {
@@ -190,7 +201,7 @@ async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
     await d.execute(sql`
       insert into operation (compte_id, date_operation, precision_date, montant_centimes, libelle_origine, libelle_normalise,
         categorie_id, bien_id, credit_id, etat, source, import_id, empreinte)
-      values (${joint}, ${o.date}, ${o.precision ?? "jour"}, ${o.montant}, ${o.libelle}, ${o.libelle.toUpperCase()},
+      values (${o.compte ?? joint}, ${o.date}, ${o.precision ?? "jour"}, ${o.montant}, ${o.libelle}, ${o.libelle.toUpperCase()},
         ${categorieId}, ${o.bien ?? null}, ${o.credit ?? null}, ${categorieId === null ? "a_classer" : "sur"}, 'fichier',
         ${importId}, ${`e2e-comptes-${rang}`})`);
   };
@@ -219,4 +230,34 @@ async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
       values (${credit}, ${debutMois}, 70000, 15000, 5000, 5000000, 'calcul')`);
     await inserer({ date: `${mois}-25T10:00:00Z`, montant: -90000, libelle: `ECH Prêt Exemple ${projet}`, categorie: "Crédits", bien: chessy, credit });
   }
+  for (const projet of ["pc", "telephone"]) {
+    for (const o of operationsAClasser(projet, joint, livret)) await inserer({ ...o, categorie: null });
+  }
+}
+
+/**
+ * Opérations à classer de l'écran « À classer » pour un projet (comptes.spec.ts), toutes dans son mois
+ * (`moisAClasser`) sauf une : 9 opérations à classer ce mois-là.
+ *   - « PRLV Assurance » : 3 × 20,00 (groupe sur un seul mois) ;
+ *   - « CB Librairie » : 18,00 cinq mois plus tôt et 12,00 (groupe sur deux mois) ; « CB Fleuriste » : 35,00 ;
+ *   - deux paires sortie du compte joint / entrée sur le livret, le lendemain : proposées comme virements.
+ */
+function operationsAClasser(projet: string, joint: string, livret: string) {
+  const mois = moisAClasser(projet);
+  const avant = projet === "pc" ? "2025-01" : "2025-02";
+  const m = marqueAClasser(projet);
+  const { confirme, autrement } = virementsAClasser(projet);
+  const le = (jour: string) => `${mois}-${jour}T10:00:00Z`;
+  return [
+    { date: le("05"), montant: -2000, libelle: `PRLV Assurance ${m}` },
+    { date: le("12"), montant: -2000, libelle: `PRLV Assurance ${m}` },
+    { date: le("19"), montant: -2000, libelle: `PRLV Assurance ${m}` },
+    { date: `${avant}-15T10:00:00Z`, montant: -1800, libelle: `CB Librairie ${m}` },
+    { date: le("15"), montant: -1200, libelle: `CB Librairie ${m}` },
+    { date: le("17"), montant: -3500, libelle: `CB Fleuriste ${m}` },
+    { date: le("03"), montant: -confirme, libelle: `VIR Epargne ${m}` },
+    { date: le("04"), montant: confirme, libelle: `VIR Recu ${m}`, compte: livret },
+    { date: le("20"), montant: -autrement, libelle: `VIR Divers ${m}` },
+    { date: le("21"), montant: autrement, libelle: `VIR Arrivee ${m}`, compte: livret },
+  ];
 }

@@ -1,15 +1,19 @@
 "use server";
-// Actions serveur de l'écran « Comptes » : dépôt d'un relevé bancaire (OFX) et reclassement d'une opération.
-// Chacune commence par exigerSession(), valide ses champs (identifiants, valeurs permises) puis délègue aux services
-// (src/lib/comptes/import-ofx.ts, src/lib/comptes/regles.ts). Une entrée invalide donne un court message en français ou
+// Actions serveur de l'écran « Comptes » : dépôt d'un relevé bancaire (OFX) et reclassement d'une opération ; et de
+// l'écran « À classer » : classement d'un groupe (avec création d'une catégorie sur place) et confirmation d'un
+// virement entre comptes. Chacune commence par exigerSession(), valide ses champs (identifiants, valeurs permises) puis délègue aux services
+// (src/lib/comptes/import-ofx.ts, src/lib/comptes/regles.ts, src/lib/comptes/virements.ts). Une entrée invalide donne un court message en français ou
 // est ignorée, jamais une erreur 500. Aucune erreur brute n'est renvoyée ni écrite dans les logs : un `console.error`
 // ne contient qu'une phrase fixe (ni nom de fichier, ni libellé, ni montant, ni numéro de compte), et l'issue d'un
 // import (qui peut porter un écart en centimes) n'est jamais journalisée ici.
+import { eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { exigerSession } from "@/lib/auth/cookie";
 import { importerOfx, TAILLE_MAX_RELEVE, type IssueImport, type NouveauCompte } from "@/lib/comptes/import-ofx";
-import { reclasserOperation } from "@/lib/comptes/regles";
-import { TITULAIRES_COMPTE, TYPES_COMPTE } from "@/lib/db/schema";
+import { classerGroupe, reclasserOperation } from "@/lib/comptes/regles";
+import { confirmerVirement } from "@/lib/comptes/virements";
+import { db } from "@/lib/db";
+import { categorie, NATURES, SENS_REGLE, TITULAIRES_COMPTE, TYPES_COMPTE } from "@/lib/db/schema";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Longueur maximale d'un nom de banque ou de compte saisi. */
@@ -17,6 +21,14 @@ const LONGUEUR_MAX_NOM = 100;
 
 const MSG_GENERIQUE = "Le relevé n'a pas pu être importé. Réessayez dans quelques instants.";
 const MSG_RECLASSEMENT = "Le classement n'a pas pu être enregistré.";
+const MSG_DEJA_CLASSE = "Ce groupe était déjà classé.";
+const MSG_VIREMENT = "Ce virement n'a pas pu être confirmé.";
+/** Longueur maximale d'un libellé normalisé reçu (bien au-delà des libellés bancaires réels). */
+const LONGUEUR_MAX_LIBELLE = 500;
+/** Longueur maximale du nom d'une catégorie créée sur place. */
+const LONGUEUR_MAX_CATEGORIE = 60;
+/** Valeur de la liste « Catégorie » qui demande une nouvelle catégorie (même valeur dans `a-classer/formulaires.tsx`). */
+const NOUVELLE_CATEGORIE = "nouvelle";
 /** « Ce fichier est trop lourd (5 Mo au plus). », d'après la limite du service. */
 const MSG_TROP_LOURD = `Ce fichier est trop lourd (${(TAILLE_MAX_RELEVE / (1024 * 1024)).toLocaleString("fr-FR")} Mo au plus).`;
 
@@ -90,4 +102,85 @@ export async function reclasserOperationAction(_precedent: string | null, formDa
   }
   revalidatePath("/comptes");
   return classees > 0 ? null : MSG_RECLASSEMENT;
+}
+
+/**
+ * Catégorie de ce nom, sans tenir compte des majuscules : la catégorie existante est reprise ; sinon elle est créée
+ * avec la nature donnée (`on conflict do nothing` : si l'autre utilisateur vient de la créer sous le même nom exact,
+ * c'est la sienne qui est reprise). Renvoie son identifiant.
+ */
+async function categorieDuNom(nom: string, nature: (typeof NATURES)[number]): Promise<string> {
+  const memeNom = sql`lower(${categorie.nom}) = lower(${nom})`;
+  const [existante] = await db.select({ id: categorie.id }).from(categorie).where(memeNom).limit(1);
+  if (existante) return existante.id;
+  const [creee] = await db.insert(categorie).values({ nom, nature }).onConflictDoNothing({ target: categorie.nom }).returning({ id: categorie.id });
+  if (creee) return creee.id;
+  const [concurrente] = await db.select({ id: categorie.id }).from(categorie).where(eq(categorie.nom, nom)).limit(1);
+  if (!concurrente) throw new Error("Catégorie introuvable après sa création.");
+  return concurrente.id;
+}
+
+/**
+ * Classe d'un geste un groupe de l'écran « À classer » (formulaire par `useActionState`) : champs `libelle` (libellé
+ * normalisé du groupe), `sens` (`entree` | `sortie`), `bienId` (vide = aucun bien) et soit `categorieId`, soit
+ * `categorieId=nouvelle` avec `nouvelleCategorie` (nom, 1 à 60 caractères ; un nom qui existe déjà, majuscules mises à
+ * part, reprend la catégorie existante) et `nature`. Renvoie null si c'est enregistré (les écrans « À classer » et
+ * « Comptes » sont alors revalidés), « Ce groupe était déjà classé. » si plus aucune de ses opérations n'était à
+ * classer (l'écran n'est pas rechargé, pour que le message reste visible), sinon un court message d'échec.
+ */
+export async function classerGroupeAction(_precedent: string | null, formData: FormData): Promise<string | null> {
+  const { utilisateur } = await exigerSession();
+  const libelle = texte(formData, "libelle");
+  const sens = texte(formData, "sens");
+  const bienId = texte(formData, "bienId");
+  let categorieId = texte(formData, "categorieId");
+  if (libelle === "" || libelle.length > LONGUEUR_MAX_LIBELLE || !(SENS_REGLE as readonly string[]).includes(sens)) return MSG_RECLASSEMENT;
+  if (bienId !== "" && !UUID.test(bienId)) return MSG_RECLASSEMENT;
+  const nouvelle = categorieId === NOUVELLE_CATEGORIE;
+  const nom = texte(formData, "nouvelleCategorie");
+  const nature = texte(formData, "nature");
+  if (nouvelle) {
+    if (nom === "" || nom.length > LONGUEUR_MAX_CATEGORIE) return `Le nom de la nouvelle catégorie fait de 1 à ${LONGUEUR_MAX_CATEGORIE} caractères.`;
+    if (!(NATURES as readonly string[]).includes(nature)) return "Choisissez le type de la nouvelle catégorie.";
+  } else if (!UUID.test(categorieId)) {
+    return "Choisissez une catégorie.";
+  }
+  let classees: number;
+  try {
+    if (nouvelle) categorieId = await categorieDuNom(nom, nature as (typeof NATURES)[number]);
+    classees = await classerGroupe(
+      { libelleNormalise: libelle, sens: sens as (typeof SENS_REGLE)[number] },
+      { categorieId, bienId: bienId === "" ? null : bienId },
+      utilisateur.id,
+    );
+  } catch {
+    console.error("[comptes] erreur inattendue pendant le classement d'un groupe");
+    return MSG_RECLASSEMENT;
+  }
+  if (classees === 0) return MSG_DEJA_CLASSE;
+  revalidatePath("/comptes/a-classer");
+  revalidatePath("/comptes");
+  return null;
+}
+
+/**
+ * Confirme une paire proposée comme virement entre les comptes du foyer (formulaire par `useActionState`) : champs
+ * `sortieId`, `entreeId` et `toujours` (case cochée : poser les règles pour les prochains mouvements entre ces deux
+ * comptes). Renvoie null si c'est enregistré (écrans revalidés), sinon un court message ; une paire devenue invalide
+ * (l'une des opérations classée entre-temps) est refusée par le service sans rien modifier.
+ */
+export async function confirmerVirementAction(_precedent: string | null, formData: FormData): Promise<string | null> {
+  const { utilisateur } = await exigerSession();
+  const sortieId = texte(formData, "sortieId");
+  const entreeId = texte(formData, "entreeId");
+  if (!UUID.test(sortieId) || !UUID.test(entreeId) || sortieId === entreeId) return MSG_VIREMENT;
+  try {
+    await confirmerVirement(sortieId, entreeId, formData.get("toujours") === "on", utilisateur.id);
+  } catch {
+    console.error("[comptes] un virement entre comptes n'a pas pu être confirmé");
+    return MSG_VIREMENT;
+  }
+  revalidatePath("/comptes/a-classer");
+  revalidatePath("/comptes");
+  return null;
 }

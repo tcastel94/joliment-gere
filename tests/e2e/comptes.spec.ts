@@ -2,13 +2,15 @@
 // trois vues, détail d'une ligne (une opération datée au mois n'affiche pas de jour), découpage d'un crédit, filtre
 // par bien, reclassement d'une opération (catégorie, bien, semblables ; une mensualité garde son crédit ; mois propre
 // à chaque projet), dépôt de relevés OFX (compte inconnu puis nouveau compte, second dépôt déjà connu, fichier texte
-// refusé, écart de solde annulé puis accepté), mois en cours et page sans session.
+// refusé, écart de solde annulé puis accepté), mois en cours et page sans session ; écran « À classer » (classer un
+// groupe, confirmer un virement, classer autrement une opération proposée, créer une catégorie sur place, plus rien à
+// classer pour le projet).
 // Les deux projets (pc, telephone) partagent la base : chaque relevé déposé porte un numéro de compte propre au projet.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { formaterEuros } from "../../src/lib/montants";
-import { compteDuProjet, MOIS_COMPTES, moisReclassement, seConnecter } from "./comptes";
+import { compteDuProjet, marqueAClasser, MOIS_COMPTES, moisAClasser, moisReclassement, seConnecter, virementsAClasser } from "./comptes";
 
 const euros = (centimes: number) => formaterEuros(centimes);
 
@@ -222,4 +224,119 @@ test("sans session, la page renvoie vers la connexion", async ({ browser, baseUR
   await page.goto("/comptes");
   await expect(page).toHaveURL(/\/connexion$/);
   await contexte.close();
+});
+
+// Écran « À classer » : chaque projet travaille sur ses propres opérations (mois `moisAClasser`, libellés marqués
+// « AC <projet> », montants de virement distincts), en série et dans cet ordre : chaque test part de l'état laissé par le
+// précédent. Les deux projets et les autres tests partagent la base : d'autres opérations à classer (relevés déposés,
+// « CB Inconnu Exemple »…) restent présentes, si bien que l'état vide « Tout est classé. » n'est pas atteignable ici de
+// façon sûre ; il est vérifié au rendu (tests/unit/a-classer.test.ts). Le dernier test vérifie qu'il ne reste plus rien
+// du projet.
+test.describe.serial("écran « À classer »", () => {
+  /** Groupes dont le libellé (pas le texte des listes) contient `libelle`. */
+  const groupe = (page: Page, libelle: string) =>
+    page.getByTestId("groupe").filter({ has: page.getByTestId("libelle-groupe").filter({ hasText: libelle }) });
+  const virement = (page: Page, centimes: number) => page.getByTestId("virement").filter({ hasText: euros(centimes) });
+  const compteur = (page: Page, n: number) => page.getByRole("link", { name: `À classer (${n})` });
+
+  async function classer(page: Page, libelle: string, categorie: string): Promise<void> {
+    const g = groupe(page, libelle);
+    await g.getByLabel(/^Catégorie/).selectOption({ label: categorie });
+    await g.getByRole("button", { name: "Classer" }).click();
+    await expect(g).toHaveCount(0);
+  }
+
+  test("classer un groupe le fait disparaître et baisse d'autant le compteur des Comptes", async ({ page }, info) => {
+    const projet = info.project.name;
+    const m = marqueAClasser(projet);
+    await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
+    await compteur(page, 9).click();
+    await expect(page).toHaveURL(/\/comptes\/a-classer$/);
+    await expect(page.getByRole("heading", { name: "À classer", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Retour aux comptes" })).toHaveAttribute("href", "/comptes");
+    const nomMois = projet === "pc" ? "juin 2025" : "juillet 2025";
+    await expect(groupe(page, `PRLV Assurance ${m}`)).toContainText(`3 opérations, en ${nomMois}`);
+    await expect(groupe(page, `PRLV Assurance ${m}`)).toContainText(`− ${euros(6000)}`);
+    await expect(groupe(page, `CB Librairie ${m}`)).toContainText(
+      projet === "pc" ? "2 opérations, de janvier 2025 à juin 2025" : "2 opérations, de février 2025 à juillet 2025",
+    );
+    await expect(groupe(page, `CB Fleuriste ${m}`)).toContainText(`1 opération, en ${nomMois}`);
+    await classer(page, `PRLV Assurance ${m}`, "Charges de copropriété");
+    await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
+    await expect(compteur(page, 6)).toBeVisible();
+  });
+
+  test("confirmer un virement retire la paire", async ({ page }, info) => {
+    const projet = info.project.name;
+    const m = marqueAClasser(projet);
+    const { confirme } = virementsAClasser(projet);
+    await page.goto("/comptes/a-classer");
+    const v = virement(page, confirme);
+    await expect(v).toContainText(
+      `${euros(confirme)} sortis de Compte joint Exemple le 3, entrés sur Livret Exemple le 4 ${projet === "pc" ? "juin" : "juillet"} 2025 : c'est un virement entre vos comptes ?`,
+    );
+    const toujours = v.getByLabel("Faire pareil à l'avenir pour ces deux comptes");
+    await expect(toujours).not.toBeChecked();
+    await expect(v).toContainText("À cocher seulement si tous les mouvements entre ces deux comptes sont des virements entre vous.");
+    await v.getByRole("button", { name: "Oui" }).click();
+    await expect(v).toHaveCount(0);
+    await expect(groupe(page, `VIR Epargne ${m}`)).toHaveCount(0);
+    await expect(groupe(page, `VIR Recu ${m}`)).toHaveCount(0);
+    await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
+    await expect(compteur(page, 4)).toBeVisible();
+  });
+
+  test("classer autrement l'une des deux opérations retire aussi la proposition", async ({ page }, info) => {
+    const projet = info.project.name;
+    const m = marqueAClasser(projet);
+    const { autrement } = virementsAClasser(projet);
+    await page.goto("/comptes/a-classer");
+    await expect(virement(page, autrement)).toHaveCount(1);
+    await classer(page, `VIR Divers ${m}`, "Loisirs");
+    await expect(virement(page, autrement)).toHaveCount(0);
+    // L'entrée reste à classer, dans son groupe.
+    await expect(groupe(page, `VIR Arrivee ${m}`)).toHaveCount(1);
+  });
+
+  test("créer une catégorie sur place ; un nom existant reprend la catégorie", async ({ page }, info) => {
+    const projet = info.project.name;
+    const m = marqueAClasser(projet);
+    const nouvelle = `Abonnements ${m}`;
+    await page.goto("/comptes/a-classer");
+    const librairie = groupe(page, `CB Librairie ${m}`);
+    await librairie.getByLabel(/^Catégorie/).selectOption({ label: "Nouvelle catégorie…" });
+    await librairie.getByLabel("Nom de la nouvelle catégorie").fill(nouvelle);
+    await librairie.getByLabel(/^Type/).selectOption({ label: "Vie courante" });
+    await librairie.getByRole("button", { name: "Classer" }).click();
+    await expect(librairie).toHaveCount(0);
+
+    // « loisirs » existe déjà sous le nom « Loisirs » : elle est reprise, pas créée une seconde fois.
+    const fleuriste = groupe(page, `CB Fleuriste ${m}`);
+    await fleuriste.getByLabel(/^Catégorie/).selectOption({ label: "Nouvelle catégorie…" });
+    await fleuriste.getByLabel("Nom de la nouvelle catégorie").fill("  loisirs ");
+    await fleuriste.getByLabel(/^Type/).selectOption({ label: "Autre" });
+    await fleuriste.getByRole("button", { name: "Classer" }).click();
+    await expect(fleuriste).toHaveCount(0);
+
+    const liste = groupe(page, `VIR Arrivee ${m}`).getByLabel(/^Catégorie/);
+    await expect(liste.locator("option", { hasText: nouvelle })).toHaveCount(1);
+    await expect(liste.locator("option").filter({ hasText: /^loisirs$/ })).toHaveCount(0);
+
+    // Dans le mois du projet : 12,00 sous la nouvelle catégorie, 35,00 + 730,00 (ou 740,00) sous « Loisirs ».
+    await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
+    await expect(ligne(page, "sorties", nouvelle)).toContainText(euros(1200));
+    await expect(ligne(page, "sorties", "Loisirs")).toContainText(euros(3500 + virementsAClasser(projet).autrement));
+    await expect(compteur(page, 1)).toBeVisible();
+  });
+
+  test("plus rien à classer pour le projet une fois ses derniers groupes classés", async ({ page }, info) => {
+    const projet = info.project.name;
+    const m = marqueAClasser(projet);
+    await page.goto("/comptes/a-classer");
+    await classer(page, `VIR Arrivee ${m}`, "Salaires");
+    await expect(groupe(page, m)).toHaveCount(0);
+    for (const centimes of Object.values(virementsAClasser(projet))) await expect(virement(page, centimes)).toHaveCount(0);
+    await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
+    await expect(compteur(page, 0)).toBeVisible();
+  });
 });

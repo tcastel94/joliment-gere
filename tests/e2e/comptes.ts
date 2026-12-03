@@ -85,3 +85,14 @@ export const idMailAEcarter = (projet: string): string =>
  */
 export const MOIS_COMPTES = "2025-03";
 export const moisReclassement = (projet: string): string => (projet === "pc" ? "2025-04" : "2025-05");
+
+/**
+ * Écran « À classer » : mois propre à chaque projet Playwright (opérations à classer et virements proposés, fabriqués
+ * par preparation-globale.ts), et marque de leurs libellés (« PRLV Assurance AC pc »), propre au projet et distincte
+ * des libellés que d'autres tests laissent à classer.
+ */
+export const moisAClasser = (projet: string): string => (projet === "pc" ? "2025-06" : "2025-07");
+export const marqueAClasser = (projet: string): string => `AC ${projet}`;
+/** Montants (centimes) des deux virements proposés de chaque projet : distincts, pour ne jamais s'apparier entre projets. */
+export const virementsAClasser = (projet: string): { confirme: number; autrement: number } =>
+  projet === "pc" ? { confirme: 61000, autrement: 73000 } : { confirme: 62000, autrement: 74000 };
