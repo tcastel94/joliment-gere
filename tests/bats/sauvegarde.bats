@@ -253,6 +253,23 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   done
 }
 
+@test "restauration : table du bloc 2a absente (operation) -> échec, nettoyage fait" {
+  fichier 2026-11-27
+  FAUX_TABLE_ABSENTE=operation run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"table de production absente : operation"* ]]
+  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+}
+
+@test "restauration : les tables du bloc 2a sont vérifiées" {
+  fichier 2026-11-27
+  run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -eq 0 ]
+  for table in compte_bancaire bien categorie import_fichier operation regle_categorisation credit echeance_credit; do
+    grep -q "public.${table}'" "$JOURNAL_APPELS"
+  done
+}
+
 @test "restauration : 3 utilisateurs au lieu de 2 -> échec" {
   fichier 2026-11-27
   FAUX_NB_UTILISATEURS=3 run "$RACINE/deploy/scripts/jg-restauration-test.sh"
