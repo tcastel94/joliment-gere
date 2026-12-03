@@ -265,7 +265,9 @@ export async function classerGroupe(g: { libelleNormalise: string; sens: Sens },
 /**
  * Reclasse une opération à la main, quel que soit son état (elle devient `sur`, `classeeManuellement`). Sans
  * `cible.creditId`, l'opération garde son crédit (et la règle des semblables aussi) ; `null` le retire. Avec
- * `pourLesSemblables`, pose une règle d'origine `correction` et l'applique aux opérations `a_classer` semblables ;
+ * `pourLesSemblables`, pose une règle d'origine `correction` et l'applique aux opérations `a_classer` semblables (si
+ * une règle au montant exact de l'opération existe pour ce motif et ce sens, c'est elle qui est corrigée, et appliquée
+ * aux opérations à classer de ce montant ; la règle sans montant n'est alors pas touchée) ;
  * les opérations déjà `sur` ne sont pas touchées. Une seule transaction. Renvoie le nombre d'opérations classées
  * (l'opération elle-même comprise), 0 si elle n'existe pas.
  */
@@ -294,7 +296,34 @@ export async function reclasserOperation(
     let regle: "creee" | "mise_a_jour" | "inchangee" | null = null;
     const sens = sensDe(op.montantCentimes);
     if (pourLesSemblables && sens && op.libelleNormalise !== "") {
-      const r = await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: null, sens, cible: cibleEffective, origine: "correction" });
+      // Une règle au montant exact (posée en rattachant des mensualités à un crédit) l'emporte sur la règle sans
+      // montant pour ce montant : c'est donc ELLE qu'on corrige, et elle seule ; la règle sans montant reste telle
+      // quelle. Son crédit suit la même convention (absent = celui de la règle, null = retiré, sinon celui donné).
+      const montant = Math.abs(op.montantCentimes);
+      const [auMontant] = await tx
+        .select({ creditId: regleCategorisation.creditId })
+        .from(regleCategorisation)
+        .where(
+          and(
+            eq(regleCategorisation.motif, op.libelleNormalise),
+            isNull(regleCategorisation.compteId),
+            eq(regleCategorisation.sens, sens),
+            eq(regleCategorisation.montantMinCentimes, montant),
+            eq(regleCategorisation.montantMaxCentimes, montant),
+          ),
+        )
+        .orderBy(regleCategorisation.creeAt)
+        .limit(1);
+      const r = auMontant
+        ? await poserEtAppliquerRegle(tx, {
+            motif: op.libelleNormalise,
+            compteId: null,
+            sens,
+            montantCentimes: montant,
+            cible: { categorieId: cible.categorieId, bienId: cible.bienId, creditId: cible.creditId === undefined ? auMontant.creditId : cible.creditId },
+            origine: "correction",
+          })
+        : await poserEtAppliquerRegle(tx, { motif: op.libelleNormalise, compteId: null, sens, cible: cibleEffective, origine: "correction" });
       regle = r.regle;
       semblables = r.classees;
     }

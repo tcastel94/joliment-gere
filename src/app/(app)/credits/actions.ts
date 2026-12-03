@@ -103,7 +103,10 @@ export async function lierMensualitesAction(_precedent: EtatRattachement, formDa
   const groupe = /^(\d{1,10}):(.+)$/.exec(texte(formData, "groupe"));
   const categorieId = texte(formData, "categorieId");
   if (!UUID.test(creditId)) return erreur(MSG_RATTACHEMENT);
-  if (!groupe || groupe[2]!.length > LONGUEUR_MAX_LIBELLE) return erreur("Choisissez un groupe de prélèvements.");
+  // Montant entier de 1 à 2³¹ − 1 (colonne `integer`) ; au-delà, ce n'est pas un groupe proposé par l'écran.
+  if (!groupe || groupe[2]!.length > LONGUEUR_MAX_LIBELLE || Number(groupe[1]) < 1 || Number(groupe[1]) > 2_147_483_647) {
+    return erreur("Choisissez un groupe de prélèvements.");
+  }
   if (categorieId !== "" && !UUID.test(categorieId)) return erreur("Cette catégorie n'existe plus.");
   let categorieGardee: boolean;
   try {

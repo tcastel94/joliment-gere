@@ -12,7 +12,7 @@ import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
 import { chiffresDuMois } from "@/lib/comptes/totaux";
 import { calculerEcheancier, ErreurSaisieCredit } from "@/lib/credits/echeancier";
 import type { SaisieCredit } from "@/lib/credits/saisie";
-import { appliquerRegles } from "@/lib/comptes/regles";
+import { appliquerRegles, reclasserOperation } from "@/lib/comptes/regles";
 import { enregistrerCredit, groupesDeSorties, lierMensualites, lireCredit, listeCredits, rattacherMensualites, validerCredit } from "@/lib/credits/service";
 import { db } from "@/lib/db";
 import { bien, categorie, compteBancaire, credit, echeanceCredit, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
@@ -285,6 +285,46 @@ describe("lierMensualites", () => {
       interetsCentimes: decA.interetsCentimes + decB.interetsCentimes,
       assuranceCentimes: decA.assuranceCentimes + decB.assuranceCentimes,
     });
+  });
+
+  test("corriger une mensualité rattachée « pour les semblables » corrige la règle de son montant, et elle seule", async () => {
+    await db.insert(regleCategorisation).values({ motif: "ECH PRET EXEMPLE", compteId: null, sens: "sortie", categorieId: catCredit, bienId: bcr, origine: "classement" });
+    const a = await enregistrerCredit({ ...SAISIE, bienId: bcr }, uid);
+    const b = await enregistrerCredit({ ...SAISIE, libelle: "Prêt Exemple B", bienId: chessy, mensualiteCentimes: 80_000, dureeMois: 16, repere: null }, uid);
+    const opA = await ajouter({ libelle: "ECH PRET 11111 EXEMPLE", montant: -101_152, categorieId: catCredit, bienId: bcr, jour: "2025-12-05" });
+    const opB = await ajouter({ libelle: "ECH PRET 22222 EXEMPLE", montant: -80_500, categorieId: catCredit, bienId: chessy, jour: "2025-12-06" });
+    const autreMontant = await ajouter({ libelle: "ECH PRET 33333 EXEMPLE", montant: -1_234, categorieId: catCredit, bienId: bcr, jour: "2025-12-07" });
+    await lierMensualites(a, { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 101_152 }, uid);
+    await lierMensualites(b, { libelleNormalise: "ECH PRET EXEMPLE", montantCentimes: 80_500 }, uid);
+    const reglesAvant = await db.select().from(regleCategorisation).orderBy(regleCategorisation.creeAt);
+    // Mensualité de A importée mais pas encore classée (avant l'application des règles).
+    const enAttente = await ajouter({ libelle: "ECH PRET 11111 EXEMPLE", montant: -101_152, jour: "2026-01-05" });
+
+    // (a) Nouvelle catégorie pour la mensualité de A, crédit « Garder », semblables cochée.
+    expect(await reclasserOperation(opA, { categorieId: catCourses, bienId: bcr }, true, uid)).toBe(2);
+    expect(await lire(opA)).toMatchObject({ categorieId: catCourses, bienId: bcr, creditId: a });
+    expect(await lire(enAttente)).toMatchObject({ etat: "sur", categorieId: catCourses, bienId: bcr, creditId: a });
+    const plusTard = await ajouter({ libelle: "ECH PRET 11111 EXEMPLE", montant: -101_152, jour: "2026-02-05" });
+    const plusTardB = await ajouter({ libelle: "ECH PRET 22222 EXEMPLE", montant: -80_500, jour: "2026-02-06" });
+    expect(await appliquerRegles([plusTard, plusTardB])).toBe(2);
+    expect(await lire(plusTard)).toMatchObject({ categorieId: catCourses, creditId: a });
+
+    // (b) L'autre prêt (même libellé, autre montant) et la règle sans montant n'ont pas bougé.
+    expect(await lire(opB)).toMatchObject({ categorieId: catCredit, bienId: chessy, creditId: b });
+    expect(await lire(plusTardB)).toMatchObject({ categorieId: catCredit, bienId: chessy, creditId: b });
+    const reglesApres = await db.select().from(regleCategorisation).orderBy(regleCategorisation.creeAt);
+    expect(reglesApres).toHaveLength(3);
+    expect(reglesApres[0]).toEqual(reglesAvant[0]);
+    expect(reglesApres[2]).toEqual(reglesAvant[2]);
+    expect(reglesApres[1]).toMatchObject({ montantMinCentimes: 101_152, categorieId: catCourses, bienId: bcr, creditId: a });
+
+    // (c) Sans règle au montant exact : comme avant, c'est la règle sans montant qui est corrigée.
+    const semblable = await ajouter({ libelle: "ECH PRET 33333 EXEMPLE", montant: -1_234, jour: "2026-01-07" });
+    expect(await reclasserOperation(autreMontant, { categorieId: catCourses, bienId: null }, true, uid)).toBe(2);
+    expect(await lire(semblable)).toMatchObject({ etat: "sur", categorieId: catCourses, bienId: null, creditId: null });
+    const finales = await db.select().from(regleCategorisation).orderBy(regleCategorisation.creeAt);
+    expect(finales[0]).toMatchObject({ montantMinCentimes: null, categorieId: catCourses, bienId: null, creditId: null, origine: "classement" });
+    expect(finales.slice(1)).toEqual(reglesApres.slice(1));
   });
 
   test("règle existante : garde sa catégorie et son bien (catégorie choisie signalée) ; une opération d'un autre crédit n'est pas touchée", async () => {
