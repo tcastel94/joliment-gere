@@ -1,0 +1,287 @@
+# Joliment Géré : Bloc 2 (comptes, historique depuis 2019 et crédits)
+
+> 03/12/2026, rédigé avec Jeff (Claude). Complète la spec générale `docs/superpowers/specs/2026-11-28-joliment-gere-design.md`
+> (§7.3 Banques, §7.4 Dépenses, §7.19 Reprise de l'historique). L'interface suit la refonte
+> (`2026-11-29-joliment-gere-refonte-interface-design.md`, direction A).
+
+Légende : **[Décidé]** choisi par Jeff · **[Choix du concepteur]** proposé par Claude, corrigeable · **[Builder]** libre ·
+**[En attente]** dépend d'une information que Jeff doit encore fournir.
+
+## 1. Intention et pourquoi
+
+La tenue des comptes est le sujet principal de l'appli, et rien de livré à ce jour ne la concerne. Le classeur
+`BUDGET JMNOLI.xlsx` a décroché début 2024 parce que la saisie manuelle était trop lourde. **But** : que Jeff et Morgane
+voient leurs entrées, leurs sorties et le détail de leurs crédits, depuis 2019 et jusqu'à aujourd'hui, **sans rien saisir
+au quotidien**, et puissent comparer d'une année sur l'autre.
+
+## 2. Ce qui change par rapport à la spec du 28/11/2026
+
+- **Ordre des blocs [Décidé le 03/12/2026]** : le cœur du Bloc 2 passe **avant** le Bloc 1b (factures). Le rapprochement
+  facture ↔ opération (§7.3 de la spec) reste après le 1b : il n'est pas dans ce document.
+- **Périmètre bancaire [Décidé le 03/12/2026]** : **tout le foyer**, c'est-à-dire les comptes communs **et** les comptes
+  personnels de Jeff et de Morgane, comptes d'épargne compris. **Rien de professionnel** : ni J.Prod, ni le compte pro de
+  Morgane (INDY). Cela remplace « comptes communs uniquement » (§4 et §12 de la spec).
+- **Détail par bien dès ce bloc [Choix du concepteur]** : la spec le plaçait au Bloc 3. Les catégories du classeur portent
+  déjà le bien (« JM - Chessy Charges ») : l'historique le donne sans effort, on le garde.
+- **Crédits immobiliers dès ce bloc [Décidé]** : fiche par crédit et découpage capital / intérêts / assurance.
+
+## 3. Deux livraisons [Décidé : approche A]
+
+| Livraison | Contenu | Dépend de |
+|---|---|---|
+| **2a** (ce document) | Import du classeur ; import de fichiers bancaires ; catégories, biens, règles ; écran Comptes avec vues foyer / maison / locatif et comparaison annuelle ; fiches crédit | rien d'extérieur |
+| **2b** (esquisse au §12, conçue après la recette de 2a) | Synchro Enable Banking ; prélèvements à venir ; bloc « À regarder » ; analyse « moins cher » sur les crédits | 2a en service, points Enable Banking levés |
+
+## 4. Objectifs, non-objectifs, anti-objectifs (livraison 2a)
+
+**Objectifs**
+- Charger l'historique : le grand livre du classeur de 2019 à décembre 2023, puis les relevés bancaires à partir de
+  janvier 2024.
+- Classer chaque opération par **catégorie** et par **bien**, par règles, sans IA ; ce qui est incertain va dans « À classer ».
+- Un écran **Comptes** : entrées, sorties, résultat, détail au clic, trois vues (tout le foyer, la maison, le locatif),
+  filtre par bien, comparaison d'une année sur l'autre.
+- Une **fiche par crédit** (environ 8) avec son échéancier, et le découpage de chaque mensualité.
+
+**Non-objectifs (2a)**
+- Pas de synchro bancaire, pas de prélèvements à venir, pas d'alertes ni de conseils : livraison 2b.
+- Pas de rapprochement avec les factures (après le Bloc 1b). Pas d'import des onglets « Import » / « RECAP »
+  (réservations : Bloc 5), « Contacts » et « Divers ».
+- Pas de saisie manuelle d'opérations au quotidien. Une correction de catégorie n'est pas une saisie.
+
+**Anti-objectifs**
+- Un montant ou une opération importés de travers et affichés comme sûrs.
+- Une opération comptée deux fois (deux imports qui se chevauchent) ou un virement interne compté comme dépense.
+- Un mot de passe, un identifiant ou une donnée réelle (montant, libellé, nom) dans le dépôt ou dans les journaux.
+  L'onglet « Divers » du classeur contient des identifiants : il n'est **jamais** lu par l'import.
+- Devoir ouvrir un tableur ou un terminal pour la tenue courante (le terminal est admis pour l'import initial, fait par Jeff).
+
+## 5. Ce que l'on sait des sources (relevé du 03/12/2026, sans lecture des contenus)
+
+**Classeur, onglet « COMPTES »** : en haut, la liste des comptes avec leurs soldes ; à partir de la ligne 26, le grand
+livre, colonnes `Année | Mois | Compte | Catégorie | Statut | Montant | Sous-Catégorie | Commentaires`.
+- **Pas de date au jour** : seulement l'année et le mois.
+- **Pas de libellé bancaire** : la colonne « Sous-Catégorie » est une description libre écrite à la main, pas le
+  libellé du relevé. Le classeur ne peut donc pas servir à fabriquer des règles de classement (§9.1).
+- Environ 4 400 lignes « Passé » de 2019 à **décembre 2023** ; environ 560 lignes « Prévisionnel » (dont tout 2024 à
+  2026) ; quelques statuts divers (« OK », « CB », « Dans CB »), des variantes de casse (« passé », « PASsé »).
+- 28 libellés de comptes, dont des comptes personnels et des comptes professionnels ; 128 écritures de catégories pour
+  une soixantaine de catégories réelles (variantes de casse et de frappe) ; 425 lignes sans catégorie ; 167 sans
+  montant ; des lignes de totaux (« TOTAL », « total mensuel ») mêlées aux données.
+- Les catégories suivent presque toutes le schéma **titulaire - bien nature**, par exemple « JM - Chessy Charges » :
+  titulaires `JM`, `MG`, `JF`, `JP` ; natures `Revenus`, `Charges`, `Travaux`, `Bien`, `Divers`, `PASSIF Vie`,
+  `PASSIF Confort`, `ACTIF …`, `Transfert interne`, `Regul`.
+
+**Classeur, onglet « Amort. »** : échéanciers mensuels de quatre prêts (résidence principale BCR, Chessy, MLH,
+Louvroil), avec par mois des colonnes de capital, intérêts, assurance et un cash-flow. Les autres crédits (environ 8 au
+total) ne sont documentés que par les offres de prêt et tableaux d'amortissement présents dans le Drive jmnolihome.
+
+**Fichiers bancaires [En attente]** : Jeff relève, pour Boursorama, Caisse d'Épargne, Société Générale et BNP, quel
+format d'export existe (OFX, CSV, PDF) et jusqu'à quelle date il remonte. L'appli mobile Boursorama ne donne que des PDF.
+Le nombre de lecteurs à écrire en dépend (§8).
+
+## 6. Données
+
+Toutes les dates en `timestamptz`, les montants en centimes entiers signés (négatif = sortie), upserts `ON CONFLICT`.
+Noms indicatifs : le schéma détaillé est **[Builder]**.
+
+- `compte_bancaire` : banque, libellé, titulaire (`commun`, `jeff`, `morgane`), type (courant, épargne), actif.
+- `bien` : nom, type (`residence_principale` ou `locatif`). Liste initiale tirée de la spec et du classeur : BCR
+  (résidence principale), Chessy, Chessy G1, Magny, Beaumont, Tonnerre, Louvroil F1, Louvroil F2, Rugny, Chevilly. Entité
+  minimale ici, enrichie au Bloc 5 (baux, locataires).
+- `categorie` : nom, **nature** (revenu, charge, travaux, acquisition, vie courante, confort, épargne, transfert interne,
+  régularisation, divers) et **nature fiscale** facultative (§11).
+- `operation` : compte, date, **précision de la date** (`jour` ou `mois`), montant, libellé d'origine, libellé normalisé,
+  catégorie (nullable), bien (nullable), **état de classement** (`sur`, `a_classer`), source (`classeur`, `fichier`, plus
+  tard `synchro`), import d'origine, empreinte de dédoublonnage (§8.3).
+- `regle_categorisation` : condition (libellé normalisé contient, compte, sens, fourchette de montant), catégorie et bien
+  attribués, origine (import du classeur, correction d'un utilisateur), ordre d'application.
+- `import_fichier` : un enregistrement par fichier déposé ou importé : empreinte SHA-256 du fichier, type, compte,
+  période couverte, lignes lues / importées / écartées par motif, résultat du contrôle par les soldes, auteur, date.
+- `credit` : bien (facultatif : un crédit peut ne concerner aucun bien), banque, capital emprunté, taux, durée, date de début, différé, assurance, **état** (`a_valider`,
+  `valide`), document source (lien vers `document`).
+- `echeance_credit` : crédit, mois, capital, intérêts, assurance, capital restant dû, origine (`classeur`, `document`,
+  `calcul`).
+
+**Vues maison / locatif [Choix du concepteur]** : elles se déduisent du bien (`residence_principale` → maison, `locatif`
+→ locatif). Une opération sans bien appartient à la maison si sa catégorie est de nature vie courante, confort ou revenu (salaires
+et autres revenus non rattachés à un bien). Sinon elle n'apparaît que dans la vue foyer, sous « Non réparti », et compte
+dans « À classer » pour le bien. Pas de colonne « périmètre » à maintenir.
+
+**Ce qui compte comme entrée ou sortie [Choix du concepteur]** : c'est une vue de trésorerie.
+- Toute opération à montant positif est une entrée, toute opération à montant négatif une sortie, **sauf** les
+  opérations de nature transfert interne, qui ne comptent nulle part.
+- Un mouvement entre un compte courant et un compte d'épargne du foyer est un transfert interne (l'épargne est dans le
+  périmètre) : il ne compte pas. La nature « épargne » est réservée aux versements vers un support hors périmètre.
+- Une opération `a_classer` **compte** dans les totaux (c'est de l'argent réellement entré ou sorti), sous la ligne
+  « À classer » ; elle ne disparaît jamais d'un total parce qu'elle n'est pas classée.
+- La mensualité d'un crédit est une sortie pour son montant entier ; le découpage capital / intérêts / assurance est une
+  information affichée, il ne retire rien du total.
+- Acquisitions et travaux sont des sorties, visibles comme telles grâce à leur nature. Régularisations : comptées selon
+  leur signe.
+
+## 7. Import du classeur (une fois, par Jeff, en ligne de commande)
+
+`pnpm jg:import-classeur <fichier.xlsx>`, sur le modèle de `jg:questions-reference` : le fichier doit être **hors du
+dépôt** (code 2 sinon). Deux temps **[Choix du concepteur]** :
+
+1. **À blanc** (par défaut) : rien n'est écrit. Le script produit un compte rendu et **deux tables de correspondance à
+   valider** par Jeff, dans un fichier hors dépôt : les 28 libellés de comptes → compte de l'appli ou « exclu
+   (professionnel) » ; les 128 écritures de catégories → catégorie, nature et bien. Les variantes évidentes (casse,
+   espaces) sont déjà regroupées ; le reste est proposé, jamais décidé en silence.
+2. **`--appliquer`**, avec les deux tables validées : import en une transaction.
+
+Règles :
+- Seules les lignes de statut « Passé » (toutes variantes de casse) sont importées. « Prévisionnel » : écartées, comptées.
+  Statuts divers (« OK », « CB », « Dans CB », 8 lignes en tout) : **[Choix du concepteur]** **non importées** et
+  listées dans le compte rendu à blanc, où Jeff indique ligne par ligne s'il faut les prendre. Raison : une ligne
+  « Dans CB » peut être le détail d'un débit de carte déjà présent, et l'importer la compterait deux fois.
+- Lignes de totaux, lignes sans montant, comptes exclus : écartées, comptées par motif.
+- Ligne sans catégorie : importée, état `a_classer`.
+- Date : premier jour du mois, précision `mois`. L'interface n'affiche jamais un jour pour ces opérations.
+- Catégorie « Transfert interne » et régularisations entre comptes : nature transfert interne (§9.2).
+- **Idempotent** : relancer l'import remplace les opérations de source `classeur` (même transaction), sans toucher aux
+  autres ni aux corrections faites depuis dans l'appli sur des opérations d'autres sources. Une correction faite sur une
+  opération du classeur est conservée si la ligne d'origine est inchangée **[Builder : mécanisme]**.
+- Le compte rendu final donne, par année : lignes lues, importées, à classer, écartées par motif, et les totaux entrées /
+  sorties, que Jeff compare à son classeur. **Critère : la somme importée par année et par compte égale celle du
+  classeur pour les mêmes lignes, au centime.**
+- Onglet « Amort. » : importé dans `echeance_credit` (origine `classeur`) pour les quatre prêts, crédits en `a_valider`.
+
+**Bascule [Choix du concepteur]** : le classeur fait foi **jusqu'à décembre 2023 inclus** ; les fichiers bancaires
+prennent le relais **à partir de janvier 2024**. L'import d'un fichier bancaire ignore les opérations antérieures à la
+bascule pour un compte déjà couvert par le classeur. Raison : sans date au jour, on ne peut pas reconnaître de façon sûre
+la même opération dans les deux sources.
+
+## 8. Import de fichiers bancaires (dans l'appli)
+
+### 8.1 Parcours
+Écran Comptes → « Ajouter un relevé » → choix du compte → dépôt d'un ou plusieurs fichiers. L'appli affiche ensuite, par
+fichier : période, nombre d'opérations ajoutées, déjà connues, à classer, et le résultat du contrôle. Deux gestes.
+
+### 8.2 Formats **[En attente des échantillons]**
+- **OFX** (format bancaire standard) : un seul lecteur pour toutes les banques. Préféré quand il existe.
+- **CSV** : un lecteur par banque (colonnes, séparateur, encodage et format des montants diffèrent).
+- **PDF** : un lecteur par banque, **texte extrait sans IA** (relevés officiels téléchargés, pas de scans). Admis
+  uniquement avec le contrôle par les soldes.
+
+Un fichier dont le format n'est pas reconnu est refusé avec un message clair ; rien n'est deviné.
+
+**Contrôle par les soldes [Décidé pour le PDF]** : quand le fichier donne un solde de départ et un solde d'arrivée (PDF,
+OFX), l'appli vérifie que solde de départ + somme des opérations lues = solde d'arrivée, au centime. Si le contrôle
+échoue, **aucune opération de ce fichier n'est importée** et le fichier est signalé « à vérifier ». Un CSV sans solde est
+importé sans ce contrôle, et le compte rendu le dit.
+
+### 8.3 Dédoublonnage
+Deux exports qui se chevauchent, deux formats différents pour la même période (un OFX puis un PDF), ou plus tard un
+fichier et la synchro, ne doivent pas doubler une opération. Empreinte **[Choix du concepteur]** : compte + date +
+montant + rang parmi les opérations du même compte, du même jour et du même montant. **Le libellé n'en fait pas partie** :
+il diffère d'un format à l'autre pour une même opération. Deux paiements identiques le même jour restent deux
+opérations grâce au rang, à condition que chaque fichier couvre des journées entières, ce qui est le cas d'un relevé.
+Upsert sur l'empreinte ; le premier libellé reçu est conservé. L'identifiant bancaire fourni par un format (OFX) est
+enregistré pour la synchro future, mais ne sert pas à l'identité.
+
+## 9. Classement
+
+### 9.1 Règles, sans IA dans cette livraison **[Choix du concepteur]**
+Le classeur n'ayant pas de libellés bancaires, **il n'existe aucune règle au départ** pour les relevés à partir de 2024.
+Au premier import, toutes ces opérations arrivent donc en « À classer ». Pour que ce travail, fait une seule fois, reste
+court, l'écran « À classer » **regroupe les opérations par libellé normalisé** (chiffres variables et dates retirés) et
+trie les groupes par nombre d'opérations : « 36 opérations, de 2024 à 2026 » se classent d'un geste, catégorie et bien,
+ce qui crée la règle. Les prélèvements et virements récurrents forment peu de groupes pour beaucoup d'opérations ; les
+paiements isolés restent à classer un par un ou à laisser dans une catégorie générale.
+
+Ensuite, pour chaque nouvelle opération : la règle la plus précise qui correspond s'applique (catégorie et, s'il y a
+lieu, bien). Aucune règle, ou deux règles de même précision qui se contredisent : `a_classer`. Les opérations déjà
+classées `sur` ne sont jamais modifiées par une nouvelle règle. L'IA locale pour proposer une catégorie (§7.3 de la
+spec) viendra en 2b, une fois mesuré ce que les règles laissent de côté.
+
+### 9.2 Virements internes
+Une opération de nature transfert interne n'entre ni dans les entrées ni dans les sorties, quelle que soit la vue.
+Détection des nouveaux virements **[Choix du concepteur]** : deux opérations de montants opposés, sur deux comptes du
+foyer, à trois jours d'écart au plus, sont proposées comme transfert interne dans « À classer » ; l'utilisateur confirme,
+et la règle se crée comme en 9.1. Pas de neutralisation automatique sans confirmation.
+
+## 10. Interface
+
+Maquette cliquable vue par Jeff le 03/12/2026 : `docs/superpowers/maquettes/2026-12-03-comptes.html` (données inventées).
+Elle montre aussi des éléments de la livraison 2b (« Reste du mois », « À venir », « À regarder ») : en 2a ils sont
+absents. Nouvelle entrée « Comptes » dans le menu.
+
+- **Sélecteur de mois** et **sélecteur de vue** : Tout le foyer / La maison / Le locatif, plus un **filtre par bien**
+  dans la vue locatif.
+- **Chiffres du haut en 2a** : résultat du mois (entrées moins sorties), entrées, sorties. Le « solde des comptes »
+  n'est affiché que s'il est connu par un relevé, avec sa date (« au 30/11 »), et seulement dans la vue foyer : les
+  comptes sont communs aux deux vues, un « solde du locatif » n'existe pas. « Reste du mois » et « À venir » : 2b.
+- **Entrées et sorties par catégorie** (la maquette dit « par origine » pour les entrées : ce sont les catégories de
+  nature revenu), cliquables jusqu'à la liste des opérations ; une opération se
+  reclasse en un geste (catégorie et bien).
+- **Crédits** : dans les sorties, la ligne des crédits affiche son découpage (capital, intérêts, assurance) dès que
+  l'échéancier du mois est connu et le crédit validé ; sinon le montant seul, sans découpage inventé.
+- **Année par année** : pour la vue choisie, un tableau catégories × années et un tableau mois × années (entrées,
+  sorties, résultat), avec l'écart par rapport à l'année précédente. Les années incomplètes sont marquées comme telles.
+- **À classer** : compteur et liste, accessibles depuis l'écran.
+- **Crédits** (page) : la liste des fiches, leur état (`à valider` / `validée`), le capital restant dû.
+
+Simplicité et absence de jargon comme partout (Morgane) ; PC et téléphone ; chaque chiffre affiché vient du SQL.
+
+## 11. Crédits
+
+- **Création des fiches [Choix du concepteur, à confirmer par Jeff]** : **saisie guidée, sans extraction automatique**.
+  Pour chaque crédit, un formulaire court (bien, banque, capital, taux, durée, date de début, différé, assurance,
+  mensualité) rempli par Jeff avec le document de la banque ouvert à côté (lien vers le document déjà collecté). Huit
+  fiches, une seule fois. Pour les quatre prêts de l'onglet « Amort. », l'échéancier est déjà importé et la fiche ne
+  demande que ces champs. Raison : construire une lecture automatique fiable des offres de prêt coûterait bien plus que
+  huit saisies, et une erreur de lecture sur un taux fausserait tout. La lecture automatique pourra venir plus tard.
+  La fiche reste `a_valider` jusqu'à sa validation ; aucun chiffre d'une fiche non validée n'entre dans un total.
+- **Échéancier** : celui du classeur quand il existe (quatre prêts) ; sinon un échéancier **calculé par le code** à
+  partir de la fiche validée, marqué `calcul`. Le tableau de la banque n'est pas ressaisi : Jeff contrôle sur la fiche
+  quelques points de repère lus sur le document (mensualité, capital restant dû à une date), et un écart avec
+  l'échéancier est affiché, jamais tranché en silence.
+- **Lien avec les opérations** : une règle (9.1) rattache la mensualité prélevée à son crédit ; le découpage affiché
+  vient de l'échéance du même mois.
+- **Capital remboursé** : affiché à part des intérêts et de l'assurance. La vue « patrimoine » de la spec (§7.4) reste
+  au Bloc 3.
+
+## 12. Ce que ce bloc prépare pour la suite
+
+- **2b** : synchro Enable Banking (lecture seule, mode restreint gratuit). Points à lever avant de concevoir : prise en
+  charge de Boursorama, durée des consentements par banque, adresse de retour après validation alors que l'appli n'est
+  joignable que par Tailscale, liaison des comptes personnels. Prélèvements à venir déduits des récurrences de
+  l'historique. Bloc « À regarder ». Analyse des crédits : coût restant de l'assurance par prêt, seuil de rentabilité
+  d'un rachat ; les règles légales citées en séance (changement d'assurance, plafond des pénalités) sont à revérifier.
+- **Bloc 6, analyse financière et fiscale [Demandé par Jeff le 03/12/2026]** : l'IA proposera des pistes à partir des
+  chiffres calculés par le code, à valider avec le comptable. Données qui manqueront et qu'il faudra recueillir dans un
+  **profil fiscal** : régime de chaque bien (nu, meublé, saisonnier ; micro ou réel), mode de détention (nom propre,
+  indivision, SCI), parts et tranche d'imposition, déficits et amortissements en cours, revenus complets du foyer.
+  **Ce bloc y contribue par la nature fiscale des catégories** (charge déductible des revenus locatifs, intérêt
+  d'emprunt, travaux, dépense personnelle…) : renseignée dans la table de correspondance du §7 quand elle est évidente,
+  vide sinon. Aucun calcul d'impôt dans ce bloc.
+
+## 13. Sécurité et exploitation
+
+- Aucune donnée réelle dans le dépôt : les tests utilisent des classeurs et relevés **fabriqués**. Le classeur, les
+  relevés et les tables de correspondance restent hors dépôt.
+- Journaux et messages d'erreur : jamais de montant, de libellé ni de numéro de compte ; des identifiants et des
+  textes fixes, comme pour les mails et les documents.
+- Les fichiers déposés ne sont pas conservés après import **[Choix du concepteur]** : seules leur empreinte et leurs
+  opérations le sont. Le journal d'audit trace chaque import et chaque correction (auteur, date).
+- Toute page et toute action passe par `exigerSession()`.
+
+## 14. Critères d'acceptation (recette 2a)
+
+1. Import du classeur : totaux par année et par compte égaux à ceux du classeur pour les lignes importées, au centime ;
+   compte rendu des lignes écartées par motif ; relance sans doublon.
+2. Aucune ligne « Prévisionnel », aucun compte professionnel, aucune donnée de l'onglet « Divers » en base.
+3. Import de relevés : un même fichier déposé deux fois, ou deux fichiers qui se chevauchent, n'ajoutent aucune
+   opération en double ; un PDF dont les soldes ne tombent pas juste n'importe rien.
+4. Écran Comptes : les trois vues et le filtre par bien donnent des totaux égaux aux requêtes SQL de contrôle ; un
+   virement interne ne change ni les entrées ni les sorties.
+5. Une opération incertaine n'est jamais affichée comme classée ; une correction avec règle classe les semblables.
+6. Les huit crédits ont une fiche ; une fiche non validée ne contribue à aucun total ; le découpage d'une mensualité
+   égale la ligne de l'échéancier.
+7. Comparaison annuelle disponible de 2019 à l'année en cours, années incomplètes signalées.
+
+## 15. Laissé au builder
+
+Bibliothèques de lecture (xlsx, OFX, PDF texte), schéma détaillé et index, forme exacte des règles, mise en page fine des
+écrans dans le respect de la maquette et du §10, découpage en tâches, jeux de données fabriqués pour les tests.
