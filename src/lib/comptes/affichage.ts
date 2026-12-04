@@ -1,7 +1,8 @@
 // Éléments d'affichage partagés par les écrans des comptes (Comptes, À classer, Année par année) : la liste des trois
-// vues (identifiant et libellé des onglets) et l'écriture d'un montant signé. Sans accès à la base, utilisable côté
-// serveur comme côté client.
+// vues (identifiant et libellé des onglets), l'écriture d'un montant signé et le libellé du solde des comptes. Sans
+// accès à la base, utilisable côté serveur comme côté client.
 import type { Vue } from "@/lib/comptes/totaux";
+import { formaterDateParis } from "@/lib/dates";
 import { formaterEuros } from "@/lib/montants";
 
 export type TypeVue = Vue["type"];
@@ -20,4 +21,14 @@ export const lireVue = (valeur: unknown): TypeVue => VUES.find((v) => v.id === v
 export function montantSigne(centimes: number): string {
   if (centimes === 0) return formaterEuros(0);
   return `${centimes < 0 ? "−" : "+"} ${formaterEuros(Math.abs(centimes))}`;
+}
+
+/**
+ * Libellé du solde des comptes (écran Comptes, vue foyer) : « Solde des comptes au JJ/MM/AAAA » quand tous les soldes
+ * sont du même jour de Paris, sinon « Solde des comptes entre le JJ/MM/AAAA et le JJ/MM/AAAA » (plus ancien, plus
+ * récent) : on ne fait jamais passer pour un solde à une date une somme de soldes de dates différentes.
+ */
+export function libelleSolde({ du, au }: { du: Date; au: Date }): string {
+  const [premier, dernier] = [formaterDateParis(du), formaterDateParis(au)];
+  return premier === dernier ? `Solde des comptes au ${premier}` : `Solde des comptes entre le ${premier} et le ${dernier}`;
 }

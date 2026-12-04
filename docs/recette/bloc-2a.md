@@ -40,6 +40,15 @@ SQL
   - [ ] La dernière relance à blanc affiche « Aucune décision en attente : relancez avec --appliquer pour
     importer. » ; `--appliquer` affiche « Import du classeur terminé. ». Bilan obtenu : ___ nouvelles, ___ mises à
     jour, ___ supprimées, ___ conservées.
+  - [ ] **Garde-fou des relevés d'avant 2024** : si des relevés ont déjà été déposés, la relance à blanc avertit
+    quand des opérations de relevés sont datées d'avant 2024, et `--appliquer` refuse (« Refusé : N opérations de
+    relevés bancaires sont datées d'avant 2024, sur N comptes : … », code 2, rien d'écrit). Réparer d'abord le
+    rattachement (exploitation, partie 3, « Réparer un rattachement de relevé ») ; `--malgre-releves-avant-2024`
+    seulement si ces comptes ne sont **pas** dans le classeur. Refus constaté : ☐ oui ☐ non (aucun relevé déposé).
+  - [ ] **Référentiel corrigé à la relance** : après avoir changé la nature d'une catégorie (ou le type d'un bien,
+    section `biens`) dans la correspondance, une relance `--appliquer` affiche « Référentiel : 1 catégorie dont la
+    nature a été corrigée, … » et `select nom, nature from categorie order by 1;` le montre. Deux natures pour un même
+    nom de catégorie sont refusées, avec le nom de la catégorie.
 - [ ] **Critère 1 : totaux égaux au classeur, au centime, par année et par compte.** Requête « par année et par compte »
   de l'exploitation (partie 2.3) comparée au classeur (lignes « Passé » des comptes non exclus, jusqu'à décembre 2023) :
 
@@ -75,6 +84,12 @@ SQL
   « déjà dans le classeur » quand l'export commence avant 2024, et finit par « Premier relevé de ce compte : solde
   enregistré. » (ou « Solde non vérifié : cette banque ne donne que le solde disponible, qui peut différer du solde
   réel. » pour la banque dont le relevé ne donne qu'un solde disponible).
+  - [ ] La question ne propose que des comptes **ouverts** sans numéro (un compte fermé du classeur n'y est pas).
+  - [ ] Pour un export qui commence avant 2024, la phrase « Ce relevé contient des opérations d'avant 2024 : s'il
+    s'agit d'un compte du classeur, choisissez-le ci-dessus, sinon ces mois seraient comptés deux fois. » apparaît
+    avant « Nouveau compte ».
+  - [ ] La période du compte rendu s'arrête au plus tard **la veille** du dépôt (« du … au <veille> ») : le jour du
+    dépôt, encore ouvert, n'est pas compté comme couvert.
 - [ ] **Step 5 : deux exports réels successifs par banque**, le second recouvrant le premier de quelques jours
   (partie 3 de l'exploitation). Contrôle recalculé pour chaque compte, sur ses deux derniers relevés (attendu : `0`
   pour les banques à solde comptable ; pour la banque à solde disponible, noter l'écart des deux passages) :
@@ -138,6 +153,16 @@ SQL
   - [ ] Écran « Comptes » : toute opération non classée est sous la ligne « À classer », jamais sous une catégorie.
   - [ ] Ouvrir une ligne, corriger une opération en cochant « Faire pareil pour les opérations semblables »,
     « Enregistrer » : les opérations semblables encore à classer suivent ; une opération déjà classée n'a pas bougé.
+- [ ] **Règles par égalité du libellé** (amendement du 04/12/2026 au §9.1) : classer un groupe ne classe que ce
+  groupe ; un libellé plus long qui le contient (par exemple le même commerçant suivi d'une ville) reste « à classer »
+  dans son propre groupe. Liste des règles à relire :
+  `select motif, compte_id is not null as par_compte, sens, montant_min_centimes is not null as montant_exact from regle_categorisation order by 1;`
+  (une seule ligne par motif, compte, sens et montant).
+- [ ] **Virement confirmé** : la case s'intitule « Faire pareil à l'avenir pour ces deux libellés », et le texte
+  dessous nomme les deux comptes et dit que seuls ces mêmes libellés seront classés.
+- [ ] **Groupe « Sans libellé »** (s'il y en a) : « Classer » classe ses opérations, sans poser de règle.
+- [ ] **« À classer (N) »** sur l'écran « Comptes » : N est le même quel que soit le mois ou la vue affichés, et égal
+  au total des groupes de l'écran « À classer » : `select count(*) from operation where etat = 'a_classer' and montant_centimes <> 0;`.
 
 ## Écran Comptes et Année par année
 
@@ -176,8 +201,9 @@ SQL
   - [ ] Un virement confirmé (« Oui ») dont les deux opérations sont dans le même mois : les « Entrées » et les
     « Sorties » de ce mois baissent chacune de son montant, le « Résultat du mois » ne change pas, et la paire
     n'apparaît plus dans aucune ligne.
-- [ ] **Solde des comptes** (mois en cours, vue « Tout le foyer » seulement) : la carte « Solde des comptes au JJ/MM »
-  apparaît, y compris pour la banque dont le relevé ne donne qu'un solde disponible ; son montant est égal à la somme,
+- [ ] **Solde des comptes** (mois en cours, vue « Tout le foyer » seulement) : la carte « Solde des comptes au
+  JJ/MM/AAAA » (ou « Solde des comptes entre le JJ/MM/AAAA et le JJ/MM/AAAA » quand les derniers soldes des comptes ne
+  sont pas du même jour : dates à comparer à la colonne `solde_fin_at` des derniers relevés) apparaît, y compris pour la banque dont le relevé ne donne qu'un solde disponible ; son montant est égal à la somme,
   sur les comptes ouverts, du solde de fin du dernier relevé de chaque compte qui en donne un :
 
   ```sql
@@ -231,6 +257,9 @@ SQL
     apparaît.
   - [ ] Pour un mois et un crédit seul sur sa ligne de catégorie, « dont capital … · intérêts … · assurance … » est
     égal à la ligne du même mois dans l'« Échéancier » de la fiche (colonnes « Capital », « Intérêts », « Assurance »).
+  - [ ] Un mois où le prélèvement du crédit ne fait pas le total de l'échéance (mensualité qui a changé, assurance
+    classée dans une autre catégorie, prélèvement en plus) : aucun « dont capital … » (jamais de découpage faux) ; et
+    jamais de découpage sur une ligne d'entrées.
   - [ ] La mensualité compte en entier dans les « Sorties » : le découpage ne retire rien du total.
 - [ ] **Step 8 : écart de chaque fiche au point de repère** (capital restant dû lu chez la banque), phrase lue sur la
   fiche (« L'échéancier calculé correspond au capital restant dû… » ou « … diffère de X … ») :
@@ -250,6 +279,29 @@ SQL
   onglets de vue), « Ajouter un relevé » accepte un fichier OFX depuis le téléphone, « À classer » permet de classer
   un groupe, « Année par année » défile horizontalement avec la première colonne visible, une fiche de crédit et son
   échéancier se lisent.
+
+## Vérifications sur les données réelles (revue finale du 2a, §5)
+
+Ce que seuls les vrais fichiers et le vrai classeur peuvent montrer ; chaque point se coche ici, le détail se note
+hors du dépôt.
+
+- [ ] 1. Les quatre variantes OFX réelles passent le lecteur (encodage, dates sur 8, 14 ou 18 caractères, `NAME` +
+  `MEMO`).
+- [ ] 2. Pour chaque banque : `DTSTART` égale le premier jour réellement fourni, et `DTEND` le jour de l'export (la
+  couverture s'arrête alors à la veille du dépôt).
+- [ ] 3. `DTPOSTED` ne porte ni heure ni décalage de fuseau qui changerait le jour à Paris.
+- [ ] 4. Deux exports successifs de chaque banque, avec recouvrement : nombre de « déjà connues » égal au
+  recouvrement ; fréquence des écarts de solde dus à une opération inscrite après coup notée.
+- [ ] 5. Banque à solde « disponible » : écart nul et stable entre deux exports (spec §8.2).
+- [ ] 6. Classeur : totaux par année et par compte au centime ; formes réelles des libellés « à classer » venus du
+  classeur relues (libellés presque identiques qui resteraient dans des groupes séparés, maintenant que les règles
+  comparent le libellé entier).
+- [ ] 7. `podman cp` puis `node dist/import-classeur.js` dans l'image réellement construite (exceljs et dotenv
+  présents).
+- [ ] 8. Liste des comptes encore ouverts : chaque compte du classeur fermé a son `closLe` ou est exclu ; sinon tous
+  ses mois depuis 2024 sont « incomplets » et le bandeau perd son sens.
+- [ ] 9. Échéancier calculé contre les quatre tableaux PDF et les points de repère (prêts à différé ou à paliers).
+- [ ] 10. Durée du premier classement (nombre de groupes réels) et lisibilité pour Morgane, sur téléphone.
 
 ## Décision
 

@@ -66,6 +66,28 @@ const ligne = (page: Page, liste: "entrees" | "sorties", nom: string) =>
     .getByTestId("ligne")
     .filter({ has: page.getByTestId("nom-ligne").and(page.getByText(nom, { exact: true })) });
 
+/**
+ * Opérations à classer du mois affiché (somme des lignes « À classer » des entrées et des sorties) ; le lien
+ * « À classer (N) » donne, lui, le nombre de toute la base (revue finale, mineur 1) : non déterministe ici, où les deux
+ * projets partagent la base, on vérifie seulement qu'il couvre au moins le mois.
+ */
+async function verifierAClasserDuMois(page: Page, n: number): Promise<void> {
+  const duMois = async () => {
+    let total = 0;
+    for (const liste of ["entrees", "sorties"] as const) {
+      const l = ligne(page, liste, "À classer");
+      if ((await l.count()) === 0) continue;
+      total += Number(/(\d+) opérations?/.exec((await l.textContent()) ?? "")?.[1] ?? Number.NaN);
+    }
+    return total;
+  };
+  await expect.poll(duMois).toBe(n);
+  const lien = page.getByRole("link", { name: /^À classer \(\d+\)$/ });
+  await expect(lien).toHaveAttribute("href", "/comptes/a-classer");
+  const global = Number(/\((\d+)\)/.exec((await lien.textContent()) ?? "")?.[1]);
+  expect(global).toBeGreaterThanOrEqual(n);
+}
+
 test.beforeEach(async ({ page }, info) => {
   await seConnecter(page, compteDuProjet("comptes", info.project.name));
 });
@@ -88,7 +110,7 @@ test("vue foyer : totaux, lignes par catégorie, découpage du crédit, mois inc
   await expect(page.getByTestId("mois-incomplet")).toContainText("Mois incomplet : il manque");
   await expect(page.getByTestId("mois-incomplet")).toContainText("Livret Exemple");
   await expect(page.getByTestId("chiffre-solde")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "À classer (1)" })).toHaveAttribute("href", "/comptes/a-classer");
+  await verifierAClasserDuMois(page, 1);
   await expect(page.getByRole("link", { name: "Année par année" })).toHaveAttribute("href", /^\/comptes\/annees/);
   await expect(page.getByRole("link", { name: "Crédits", exact: true })).toHaveAttribute("href", "/credits");
 });
@@ -273,6 +295,10 @@ test("solde des comptes : affiché pour le mois en cours, comptes sans relevé n
   await expect(page.getByTestId("comptes-rendus")).toContainText("1 opération ajoutée");
   await page.reload();
   await expect(page.getByTestId("chiffre-solde")).toBeVisible();
+  // Toujours l'année ; deux dates quand les soldes des comptes ne sont pas du même jour (mineur 2).
+  await expect(
+    page.getByText(/^Solde des comptes (au \d{2}\/\d{2}\/\d{4}|entre le \d{2}\/\d{2}\/\d{4} et le \d{2}\/\d{2}\/\d{4})$/),
+  ).toBeVisible();
   // Le « Livret Exemple » (preparation-globale.ts) n'a aucun relevé : il est nommé (« pas de solde connu »), non compté.
   await expect(page.getByTestId("solde-sans-releve")).toContainText("Livret Exemple");
   await expect(page.getByTestId("solde-sans-releve")).toContainText(": pas de solde connu.");
@@ -387,7 +413,6 @@ test.describe.serial("écran « À classer »", () => {
   const groupe = (page: Page, libelle: string) =>
     page.getByTestId("groupe").filter({ has: page.getByTestId("libelle-groupe").filter({ hasText: libelle }) });
   const virement = (page: Page, centimes: number) => page.getByTestId("virement").filter({ hasText: euros(centimes) });
-  const compteur = (page: Page, n: number) => page.getByRole("link", { name: `À classer (${n})` });
 
   async function classer(page: Page, libelle: string, categorie: string): Promise<void> {
     const g = groupe(page, libelle);
@@ -396,11 +421,12 @@ test.describe.serial("écran « À classer »", () => {
     await expect(g).toHaveCount(0);
   }
 
-  test("classer un groupe le fait disparaître et baisse d'autant le compteur des Comptes", async ({ page }, info) => {
+  test("classer un groupe le fait disparaître et baisse d'autant les opérations à classer du mois", async ({ page }, info) => {
     const projet = info.project.name;
     const m = marqueAClasser(projet);
     await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
-    await compteur(page, 9).click();
+    await verifierAClasserDuMois(page, 9);
+    await page.getByRole("link", { name: /^À classer \(\d+\)$/ }).click();
     await expect(page).toHaveURL(/\/comptes\/a-classer$/);
     await expect(page.getByRole("heading", { name: "À classer", level: 1 })).toBeVisible();
     await expect(page.getByRole("link", { name: "Retour aux comptes" })).toHaveAttribute("href", "/comptes");
@@ -413,7 +439,7 @@ test.describe.serial("écran « À classer »", () => {
     await expect(groupe(page, `CB Fleuriste ${m}`)).toContainText(`1 opération, en ${nomMois}`);
     await classer(page, `PRLV Assurance ${m}`, "Charges de copropriété");
     await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
-    await expect(compteur(page, 6)).toBeVisible();
+    await verifierAClasserDuMois(page, 6);
   });
 
   test("confirmer un virement retire la paire", async ({ page }, info) => {
@@ -435,7 +461,7 @@ test.describe.serial("écran « À classer »", () => {
     await expect(groupe(page, `VIR Epargne ${m}`)).toHaveCount(0);
     await expect(groupe(page, `VIR Recu ${m}`)).toHaveCount(0);
     await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
-    await expect(compteur(page, 4)).toBeVisible();
+    await verifierAClasserDuMois(page, 4);
   });
 
   test("classer autrement l'une des deux opérations retire aussi la proposition", async ({ page }, info) => {
@@ -478,7 +504,7 @@ test.describe.serial("écran « À classer »", () => {
     await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
     await expect(ligne(page, "sorties", nouvelle)).toContainText(euros(1200));
     await expect(ligne(page, "sorties", "Loisirs")).toContainText(euros(3500 + virementsAClasser(projet).autrement));
-    await expect(compteur(page, 1)).toBeVisible();
+    await verifierAClasserDuMois(page, 1);
   });
 
   test("plus rien à classer pour le projet une fois ses derniers groupes classés", async ({ page }, info) => {
@@ -489,6 +515,6 @@ test.describe.serial("écran « À classer »", () => {
     await expect(groupe(page, m)).toHaveCount(0);
     for (const centimes of Object.values(virementsAClasser(projet))) await expect(virement(page, centimes)).toHaveCount(0);
     await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
-    await expect(compteur(page, 0)).toBeVisible();
+    await verifierAClasserDuMois(page, 0);
   });
 });

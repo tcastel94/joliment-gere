@@ -4,13 +4,14 @@
 // (défaut : tout le foyer, mois en cours à Paris). Une valeur invalide est ignorée (retour au défaut), jamais une erreur.
 // Contenu : sélecteur de mois (précédent / suivant, jamais au-delà du mois en cours), onglets de vue, filtre par bien
 // en vue locatif ; cartes « Résultat du mois », « Entrées », « Sorties » et, en vue foyer pour le mois en cours
-// seulement, « Solde des comptes au JJ/MM » (solde de fin du dernier relevé de chaque compte ouvert, comptable ou à
-// défaut disponible ; les comptes sans relevé portant un solde sont nommés à part, « Sans <comptes> : pas de solde
+// seulement, « Solde des comptes au JJ/MM/AAAA », ou « entre le JJ/MM/AAAA et le JJ/MM/AAAA » quand les soldes ne
+// sont pas tous du même jour (solde de fin du dernier relevé de chaque compte ouvert, comptable ou à défaut disponible ; les comptes sans relevé portant un solde sont nommés à part, « Sans <comptes> : pas de solde
 // connu. », non comptés) ; en vue foyer, quel que soit le mois, une ligne par compte ouvert dont le dernier relevé
 // contrôlé a été importé malgré un écart de solde (« <compte> : écart de solde accepté le JJ/MM/AAAA
 // (<montant signé>). ») ; bandeau « Mois en cours : chiffres provisoires. » ou, pour un mois passé,
 // « Mois incomplet : il manque <comptes> » ; listes des entrées et des sorties par catégorie (chaque
-// ligne ouvre ses opérations, reclassables, crédit compris) ; liens « À classer (N) », « Année par année » et
+// ligne ouvre ses opérations, reclassables, crédit compris) ; liens « À classer (N) » (N : toutes les opérations à classer, tous mois et vues confondus, comme
+// l'écran « À classer »), « Année par année » et
 // « Crédits » ; bouton « Ajouter un relevé ». « Reste du mois », « À venir » et « À regarder » appartiennent à la livraison 2b : absents ici.
 // Chaque chiffre vient du SQL (`chiffresDuMois`, `operationsDe`) ; les montants s'écrivent avec `formaterEuros`.
 import { TZDate } from "@date-fns/tz";
@@ -26,7 +27,7 @@ import { EntetePage } from "@/components/jg/entete-page";
 import { EtatVide } from "@/components/jg/etat-vide";
 import { Onglets } from "@/components/jg/onglets";
 import { exigerSession } from "@/lib/auth/cookie";
-import { lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
+import { libelleSolde, lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
 import { comptesARattacher, TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
 import { chiffresDuMois, ecartsAcceptes, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
@@ -219,7 +220,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
         <Tuile libelle="Sorties" testid="chiffre-sorties" valeur={`− ${formaterEuros(chiffres.sortiesCentimes)}`} detail={nomDuMois(etat.mois)} delai={120} />
         {etat.vue === "foyer" && enCours && chiffres.solde ? (
           <Tuile
-            libelle={`Solde des comptes au ${format(new TZDate(chiffres.solde.au, ZONE_PARIS), "dd/MM")}`}
+            libelle={libelleSolde(chiffres.solde)}
             testid="chiffre-solde"
             valeur={formaterEuros(chiffres.solde.centimes)}
             detail="D'après les derniers relevés"
@@ -301,7 +302,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
       </div>
 
       <nav aria-label="Autres vues des comptes" className="flex flex-wrap gap-2.5">
-        <LienSecondaire href="/comptes/a-classer">À classer ({chiffres.aClasser.toLocaleString("fr-FR")})</LienSecondaire>
+        <LienSecondaire href="/comptes/a-classer">À classer ({chiffres.aClasserTotal.toLocaleString("fr-FR")})</LienSecondaire>
         <LienSecondaire href={etat.vue === "foyer" ? "/comptes/annees" : `/comptes/annees?vue=${etat.vue}`}>Année par année</LienSecondaire>
         <LienSecondaire href="/credits">Crédits</LienSecondaire>
       </nav>

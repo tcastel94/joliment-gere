@@ -245,6 +245,21 @@ describe("totaux par vue", () => {
     expect(ligne(c.sorties, "Non réparti")).toMatchObject({ totalCentimes: 20_000 });
   });
 
+  test("« À classer (N) » : compte global, tous mois et toutes vues confondus (mineur 1)", async () => {
+    // Mars : 2 à classer ; un autre mois et une opération à montant nul (jamais proposée au classement) s'y ajoutent.
+    await ajouter({ quand: "2025-06-10", montant: -4_000, etat: "a_classer" });
+    await ajouter({ quand: "2024-11-10", compte: compteB, montant: 1_000, bien: "Magny", etat: "a_classer" });
+    await ajouter({ montant: 0, etat: "a_classer" });
+    for (const vue of [FOYER, MAISON, LOCATIF]) {
+      for (const [annee, mois] of [[2025, 3], [2025, 6], [2023, 1]] as const) {
+        expect((await chiffresDuMois(vue, annee, mois)).aClasserTotal).toBe(4);
+      }
+    }
+    // Le nombre du mois et de la vue, lui, ne change pas.
+    expect((await chiffresDuMois(FOYER, 2025, 3)).aClasser).toBe(2);
+    expect((await chiffresDuMois(MAISON, 2025, 3)).aClasser).toBe(0);
+  });
+
   test("mois sans opération : tout à zéro", async () => {
     const c = await chiffresDuMois(FOYER, 2025, 6);
     expect(c).toMatchObject({ entreesCentimes: 0, sortiesCentimes: 0, resultatCentimes: 0, entrees: [], sorties: [], aClasser: 0 });
@@ -290,9 +305,43 @@ describe("découpage des mensualités", () => {
 
     await db.update(credit).set({ etat: "valide" }).where(eq(credit.id, credit2));
     expect(decoupage(await chiffresDuMois(LOCATIF, 2025, 3), "T9 Mensualité")).toEqual({ capitalCentimes: 31_000, interetsCentimes: 14_000, assuranceCentimes: 5_000 });
-    // Deux opérations du même crédit : son échéance n'est comptée qu'une fois.
-    await ajouter({ compte: compteB, montant: -1, cat: "mensualite", bien: "Chessy", credit: credit2 });
+    // Deux opérations du même crédit (mensualité payée en deux fois, même total) : son échéance n'est comptée qu'une fois.
+    await db.update(operation).set({ montantCentimes: -30_000 }).where(eq(operation.creditId, credit2));
+    await ajouter({ compte: compteB, montant: -20_000, cat: "mensualite", bien: "Chessy", credit: credit2 });
     expect(decoupage(await chiffresDuMois(FOYER, 2025, 3), "T9 Mensualité")).toEqual({ capitalCentimes: 101_000, interetsCentimes: 39_000, assuranceCentimes: 20_000 });
+  });
+
+  test("absent si l'échéance ne fait pas le total des opérations du crédit dans le mois (mineur 3)", async () => {
+    // Une opération de plus sur le crédit 1 : 110 000 + 1 ≠ 70 000 + 25 000 + 15 000, que cette opération soit sur la
+    // même ligne ou ailleurs (autre catégorie) : c'est le total du crédit dans le mois qui compte.
+    for (const cat of ["mensualite", "frais"]) {
+      const extra = await ajouter({ compte: compteB, montant: -1, cat, bien: "BCR", credit: credit1 });
+      expect(decoupage(await chiffresDuMois(MAISON, 2025, 3), "T9 Mensualité")).toBeUndefined();
+      expect(decoupage(await chiffresDuMois(FOYER, 2025, 3), "T9 Mensualité")).toBeUndefined();
+      await db.delete(operation).where(eq(operation.id, extra));
+    }
+    expect(decoupage(await chiffresDuMois(MAISON, 2025, 3), "T9 Mensualité")).toBeDefined();
+
+    // Mensualité moins chère que l'échéance (assurance prélevée ailleurs, sans crédit) : pas de découpage.
+    await db.update(operation).set({ montantCentimes: -95_000 }).where(eq(operation.creditId, credit1));
+    expect(decoupage(await chiffresDuMois(MAISON, 2025, 3), "T9 Mensualité")).toBeUndefined();
+
+    // Mensualité partagée entre deux catégories : le total du crédit dans le mois est juste, mais aucune ligne ne
+    // porte toute l'échéance : pas de découpage, ni sur l'une ni sur l'autre.
+    await ajouter({ compte: compteB, montant: -15_000, cat: "frais", bien: "BCR", credit: credit1 });
+    const maison = await chiffresDuMois(MAISON, 2025, 3);
+    expect(decoupage(maison, "T9 Mensualité")).toBeUndefined();
+    const foyer = await chiffresDuMois(FOYER, 2025, 3);
+    expect(decoupage(foyer, "T9 Frais bancaires")).toBeUndefined();
+  });
+
+  test("jamais sur une ligne d'entrées (mineur 3)", async () => {
+    // Remboursement reçu, rattaché au crédit 1, du montant de l'échéance : pas de découpage côté entrées.
+    await db.delete(operation).where(eq(operation.creditId, credit1));
+    await ajouter({ compte: compteB, montant: 110_000, cat: "mensualite", bien: "BCR", credit: credit1 });
+    const maison = await chiffresDuMois(MAISON, 2025, 3);
+    expect(ligne(maison.entrees, "T9 Mensualité")).toMatchObject({ totalCentimes: 110_000 });
+    expect(ligne(maison.entrees, "T9 Mensualité")!.decoupage).toBeUndefined();
   });
 
   test("absent d'une ligne sans crédit", async () => {
@@ -311,11 +360,11 @@ describe("solde du foyer", () => {
     await creerImport(compteB, { centimes: 50_000, jour: "2025-03-28", type: "disponible" });
     await creerImport(compteC, { centimes: 400_000, jour: "2025-03-30" });
     // Le compte B n'a qu'un solde disponible : c'est le solde de fin de son dernier relevé, il compte.
-    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 600_000, au: instantDuJour("2025-03-28"), sansReleve: [] });
+    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 600_000, du: instantDuJour("2025-03-28"), au: instantDuJour("2025-03-31"), sansReleve: [] });
     expect((await chiffresDuMois(MAISON, 2025, 3)).solde).toBeNull();
   });
 
-  test("somme des derniers soldes ; date = la plus ancienne ; échecs et comptes clos ignorés", async () => {
+  test("somme des derniers soldes ; dates de la plus ancienne à la plus récente ; échecs et comptes clos ignorés", async () => {
     await creerImport(compteA, { centimes: 999, jour: "2025-01-31" });
     await creerImport(compteA, { centimes: 150_000, jour: "2025-03-31" });
     await creerImport(compteA, { centimes: 5, jour: "2025-04-30", controle: "echec" });
@@ -323,7 +372,7 @@ describe("solde du foyer", () => {
     await creerImport(compteC, { centimes: 400_000, jour: "2025-03-30" });
     await creerCompte("Ancien clos", "courant", instantDuJour("2024-07-01"));
     const c = await chiffresDuMois(FOYER, 2025, 3);
-    expect(c.solde).toEqual({ centimes: 500_000, au: instantDuJour("2025-03-28"), sansReleve: [] });
+    expect(c.solde).toEqual({ centimes: 500_000, du: instantDuJour("2025-03-28"), au: instantDuJour("2025-03-31"), sansReleve: [] });
     // Indépendant du mois demandé.
     expect((await chiffresDuMois(FOYER, 2024, 1)).solde).toEqual(c.solde);
   });
@@ -333,7 +382,14 @@ describe("solde du foyer", () => {
     await creerImport(compteA, { centimes: 140_000, jour: "2025-04-15", type: "disponible" });
     await creerImport(compteB, { centimes: 10_000, jour: "2025-04-10" });
     await creerImport(compteC, { centimes: 20_000, jour: "2025-04-12" });
-    expect((await chiffresDuMois(FOYER, 2025, 4)).solde).toEqual({ centimes: 170_000, au: instantDuJour("2025-04-10"), sansReleve: [] });
+    expect((await chiffresDuMois(FOYER, 2025, 4)).solde).toEqual({ centimes: 170_000, du: instantDuJour("2025-04-10"), au: instantDuJour("2025-04-15"), sansReleve: [] });
+  });
+
+  test("tous les soldes du même jour : une seule date (mineur 2)", async () => {
+    await creerImport(compteA, { centimes: 1_000, jour: "2025-03-31" });
+    await creerImport(compteB, { centimes: 2_000, jour: "2025-03-31" });
+    await creerImport(compteC, { centimes: 3_000, jour: "2025-03-31" });
+    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 6_000, du: instantDuJour("2025-03-31"), au: instantDuJour("2025-03-31"), sansReleve: [] });
   });
 
   test("un compte ouvert sans relevé : solde des autres, et le compte nommé à part", async () => {
@@ -341,7 +397,7 @@ describe("solde du foyer", () => {
     await creerImport(compteC, { centimes: 400_000, jour: "2025-03-30" });
     // Un import sans solde ne compte pas comme un solde connu.
     await creerImport(compteB);
-    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 550_000, au: instantDuJour("2025-03-30"), sansReleve: ["Compte B"] });
+    expect((await chiffresDuMois(FOYER, 2025, 3)).solde).toEqual({ centimes: 550_000, du: instantDuJour("2025-03-30"), au: instantDuJour("2025-03-31"), sansReleve: ["Compte B"] });
   });
 });
 

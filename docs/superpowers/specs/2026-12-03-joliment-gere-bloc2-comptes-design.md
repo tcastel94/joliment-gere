@@ -300,15 +300,24 @@ absents. Nouvelle entrée « Comptes » dans le menu.
   dans la vue locatif.
 - **Chiffres du haut en 2a** : résultat du mois (entrées moins sorties), entrées, sorties. Le « solde des comptes »
   n'est affiché que s'il est connu par un relevé, avec sa date (« au 30/11 »), et seulement dans la vue foyer : les
-  comptes sont communs aux deux vues, un « solde du locatif » n'existe pas. « Reste du mois » et « À venir » : 2b.
+  comptes sont communs aux deux vues, un « solde du locatif » n'existe pas. **Amendement du 04/12/2026 (revue finale,
+  mineur 2)** : la date s'écrit toujours avec l'année (« au 30/11/2026 ») et, quand les derniers soldes des comptes
+  ne sont pas du même jour, la carte le dit : « entre le JJ/MM/AAAA et le JJ/MM/AAAA » (le plus ancien et le plus
+  récent). « Reste du mois » et « À venir » : 2b.
 - **Entrées et sorties par catégorie** (la maquette dit « par origine » pour les entrées : ce sont les catégories de
   nature revenu), cliquables jusqu'à la liste des opérations ; une opération se
   reclasse en un geste (catégorie et bien).
 - **Crédits** : dans les sorties, la ligne des crédits affiche son découpage (capital, intérêts, assurance) dès que
-  l'échéancier du mois est connu et le crédit validé ; sinon le montant seul, sans découpage inventé.
+  l'échéancier du mois est connu et le crédit validé ; sinon le montant seul, sans découpage inventé. **Amendement
+  du 04/12/2026 (revue finale, mineur 3)** : le découpage n'apparaît que sur une ligne de **sorties**, et seulement si
+  capital + intérêts + assurance de l'échéance du mois égale exactement le total des opérations rattachées à ce crédit,
+  sur la ligne comme dans tout le mois ; sinon (mensualité qui a changé, prélèvement partagé entre deux catégories,
+  opération de plus) aucun découpage.
 - **Année par année** : pour la vue choisie, un tableau catégories × années et un tableau mois × années (entrées,
   sorties, résultat), avec l'écart par rapport à l'année précédente. Les années incomplètes sont marquées comme telles.
-- **À classer** : compteur et liste, accessibles depuis l'écran.
+- **À classer** : compteur et liste, accessibles depuis l'écran. **Amendement du 04/12/2026 (revue finale,
+  mineur 1)** : le compteur « À classer (N) » donne le nombre de **toute** la base (tous mois, toutes vues), comme la
+  liste qu'il ouvre ; la ligne « À classer » des listes reste celle du mois et de la vue.
 - **Crédits** (page) : la liste des fiches, leur état (`à valider` / `validée`), le capital restant dû.
 
 Simplicité et absence de jargon comme partout (Morgane) ; PC et téléphone ; chaque chiffre affiché vient du SQL.

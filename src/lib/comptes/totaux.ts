@@ -7,7 +7,9 @@
 // - montant > 0 → entrée, montant < 0 → sortie, montant nul → nulle part ;
 // - une opération classée (`sur`) de nature transfert interne ne compte nulle part ;
 // - une opération `a_classer` compte toujours (quelle que soit la catégorie proposée), sous la ligne « À classer » ;
-// - la mensualité d'un crédit compte en entier ; son découpage capital / intérêts / assurance est une information.
+// - la mensualité d'un crédit compte en entier ; son découpage capital / intérêts / assurance est une information,
+//   donnée seulement sur une ligne de sorties et seulement quand l'échéance du mois fait exactement le total des
+//   opérations du crédit, dans la ligne comme dans tout le mois (sinon on ne découpe rien plutôt que de mal découper).
 //
 // Vues (spec §6, « Vues maison / locatif ») :
 // - foyer : toutes les opérations ;
@@ -34,7 +36,11 @@ export type LigneCategorie = {
   /** Positif, dans les entrées comme dans les sorties. */
   totalCentimes: number;
   nombre: number;
-  /** Échéances du mois des crédits portés par les opérations de la ligne, si toutes sont connues et validées. */
+  /**
+   * Lignes de sorties seulement : échéances du mois des crédits portés par les opérations de la ligne, si chacun de ces
+   * crédits est validé, a une échéance ce mois-là, et si capital + intérêts + assurance de cette échéance égale à la
+   * fois le total des opérations de la ligne rattachées au crédit et le total de toutes ses opérations du mois.
+   */
   decoupage?: { capitalCentimes: number; interetsCentimes: number; assuranceCentimes: number };
 };
 
@@ -45,12 +51,19 @@ export type ChiffresMois = {
   resultatCentimes: number;
   entrees: LigneCategorie[];
   sorties: LigneCategorie[];
+  /** Opérations à classer du mois dans la vue. */
   aClasser: number;
   /**
-   * Vue foyer seulement (indépendant du mois) : somme des soldes de fin des derniers relevés des comptes ouverts, date
-   * la plus ancienne, et libellés des comptes ouverts sans solde connu (non comptés).
+   * Opérations à classer de toute la base (tous mois, toutes vues, montant non nul) : le nombre de l'écran
+   * « À classer », qui les présente toutes.
    */
-  solde: { centimes: number; au: Date; sansReleve: string[] } | null;
+  aClasserTotal: number;
+  /**
+   * Vue foyer seulement (indépendant du mois) : somme des soldes de fin des derniers relevés des comptes ouverts, date
+   * la plus ancienne (`du`) et la plus récente (`au`) de ces soldes (égales si tous sont du même jour), et libellés des
+   * comptes ouverts sans solde connu (non comptés).
+   */
+  solde: { centimes: number; du: Date; au: Date; sansReleve: string[] } | null;
   /** Libellés des comptes dont une partie du mois n'est pas couverte (triés). */
   incomplet: string[];
 };
@@ -149,14 +162,14 @@ type LigneSql = {
   assurance: string | null;
 };
 
-type TotauxSql = { entrees: string; sorties: string; a_classer: number };
+type TotauxSql = { entrees: string; sorties: string; a_classer: number; a_classer_total: number };
 
 type SoldeSql = { libelle: string; centimes: string | null; au_ms: string | null };
 
 /**
  * Solde du foyer (spec §8.2 et §10) : pour chaque compte ouvert, le solde de fin annoncé par son dernier relevé
- * accepté (comptable, ou à défaut disponible : c'est le relevé qui choisit), additionnés ; la date est la plus ancienne
- * de ces dates. Un compte ouvert sans aucun solde connu n'est pas compté et son libellé est rendu dans `sansReleve`.
+ * accepté (comptable, ou à défaut disponible : c'est le relevé qui choisit), additionnés ; les dates rendues sont la
+ * plus ancienne et la plus récente de ces soldes. Un compte ouvert sans aucun solde connu n'est pas compté et son libellé est rendu dans `sansReleve`.
  * null si aucun compte ouvert n'a de solde connu.
  */
 async function soldeDuFoyer(executant: Pick<typeof db, "execute">): Promise<ChiffresMois["solde"]> {
@@ -182,6 +195,7 @@ async function soldeDuFoyer(executant: Pick<typeof db, "execute">): Promise<Chif
     order by a.libelle, a.id
   `);
   let centimes = 0;
+  let du: number | null = null;
   let au: number | null = null;
   const sansReleve: string[] = [];
   for (const r of resultat.rows) {
@@ -190,11 +204,12 @@ async function soldeDuFoyer(executant: Pick<typeof db, "execute">): Promise<Chif
       continue;
     }
     centimes += Number(r.centimes);
-    au = au === null ? Number(r.au_ms) : Math.min(au, Number(r.au_ms));
+    du = du === null ? Number(r.au_ms) : Math.min(du, Number(r.au_ms));
+    au = au === null ? Number(r.au_ms) : Math.max(au, Number(r.au_ms));
   }
-  if (au === null) return null;
+  if (du === null || au === null) return null;
   if (!Number.isSafeInteger(centimes)) throw new Error("Solde du foyer hors des entiers sûrs.");
-  return { centimes, au: new Date(au), sansReleve };
+  return { centimes, du: new Date(du), au: new Date(au), sansReleve };
 }
 
 export type EcartAccepte = { compte: string; accepteLe: Date; ecartCentimes: number };
@@ -238,13 +253,16 @@ export async function chiffresDuMois(vue: Vue, annee: number, mois: number): Pro
           select
             coalesce(sum(montant_centimes) filter (where montant_centimes > 0), 0)::bigint as entrees,
             coalesce(-sum(montant_centimes) filter (where montant_centimes < 0), 0)::bigint as sorties,
-            (count(*) filter (where etat = 'a_classer'))::int as a_classer
+            (count(*) filter (where etat = 'a_classer'))::int as a_classer,
+            (select count(*) from operation where etat = 'a_classer' and montant_centimes <> 0)::int as a_classer_total
           from ops
         `)
       ).rows[0]!;
 
-      // Découpage d'une ligne de catégorie : somme des échéances du mois des crédits distincts qu'elle porte,
-      // seulement si chacun de ces crédits est validé et a une échéance ce mois-là.
+      // Découpage d'une ligne de catégorie de SORTIES : somme des échéances du mois des crédits distincts qu'elle
+      // porte, seulement si chacun de ces crédits est validé, a une échéance ce mois-là, et si cette échéance
+      // (capital + intérêts + assurance) égale le total des opérations de la ligne rattachées au crédit ET le total
+      // de toutes les opérations du crédit dans le mois (toutes vues et catégories confondues).
       const lignes = (
         await tx.execute<LigneSql>(sql`
           with ops as (${ops}),
@@ -264,15 +282,20 @@ export async function chiffresDuMois(vue: Vue, annee: number, mois: number): Pro
             group by 1, 2, 3, 4
           ),
           credits_lignes as (
-            select distinct sens, categorie_id, credit_id
+            select sens, categorie_id, credit_id, -sum(montant_centimes) as total_ligne
             from ops
-            where genre = 'categorie' and credit_id is not null
+            where genre = 'categorie' and credit_id is not null and sens = 'sortie'
+            group by sens, categorie_id, credit_id
           ),
           decoupages as (
             select
               cl.sens,
               cl.categorie_id,
-              bool_and(cr.etat = 'valide' and e.nombre > 0) as complet,
+              bool_and(
+                cr.etat = 'valide' and e.nombre > 0
+                and e.capital + e.interets + e.assurance = cl.total_ligne
+                and e.capital + e.interets + e.assurance = m.total_mois
+              ) as complet,
               sum(e.capital)::bigint as capital,
               sum(e.interets)::bigint as interets,
               sum(e.assurance)::bigint as assurance
@@ -289,6 +312,13 @@ export async function chiffresDuMois(vue: Vue, annee: number, mois: number): Pro
                 and ec.mois >= ${debut.toISOString()}::timestamptz
                 and ec.mois < ${fin.toISOString()}::timestamptz
             ) e
+            cross join lateral (
+              select coalesce(-sum(om.montant_centimes), 0) as total_mois
+              from operation om
+              where om.credit_id = cl.credit_id
+                and om.date_operation >= ${debut.toISOString()}::timestamptz
+                and om.date_operation < ${fin.toISOString()}::timestamptz
+            ) m
             group by cl.sens, cl.categorie_id
           )
           select
@@ -332,6 +362,7 @@ export async function chiffresDuMois(vue: Vue, annee: number, mois: number): Pro
     entrees: lignes.filter((l) => l.sens === "entree").map(versLigne),
     sorties: lignes.filter((l) => l.sens === "sortie").map(versLigne),
     aClasser: totaux.a_classer,
+    aClasserTotal: totaux.a_classer_total,
     solde,
     incomplet: await comptesNonCouverts(debut, fin),
   };
