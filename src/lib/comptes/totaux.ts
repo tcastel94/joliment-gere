@@ -200,8 +200,10 @@ async function soldeDuFoyer(executant: Pick<typeof db, "execute">): Promise<Chif
 export type EcartAccepte = { compte: string; accepteLe: Date; ecartCentimes: number };
 
 /**
- * Comptes dont le DERNIER relevé accepté (hors échecs, par date d'import) a été importé malgré un écart de solde
- * (spec §8.2 : « l'écart reste enregistré et affiché avec le compte »). Un relevé suivant contrôlé efface la ligne.
+ * Comptes OUVERTS dont le dernier relevé passé au contrôle des soldes (`ok` ou `ecart_accepte`, par date d'import) a
+ * été importé malgré un écart (spec §8.2 : « l'écart reste enregistré et affiché avec le compte »). Seul un relevé
+ * suivant qui PASSE son contrôle (`ok`) efface la ligne ; un relevé non contrôlé (solde disponible ou absent) ou en
+ * échec ne change rien.
  * `ecartCentimes` : solde annoncé − solde attendu. Triés par libellé de compte.
  */
 export async function ecartsAcceptes(): Promise<EcartAccepte[]> {
@@ -209,13 +211,14 @@ export async function ecartsAcceptes(): Promise<EcartAccepte[]> {
     with derniers as (
       select distinct on (i.compte_id) i.compte_id, i.controle, i.ecart_centimes, i.cree_at
       from import_fichier i
-      where i.compte_id is not null and i.controle <> 'echec'
+      where i.compte_id is not null and i.controle in ('ok', 'ecart_accepte')
       order by i.compte_id, i.cree_at desc
     )
     select c.libelle, floor(extract(epoch from d.cree_at) * 1000)::bigint as cree_ms, d.ecart_centimes as ecart
     from derniers d
     join compte_bancaire c on c.id = d.compte_id
     where d.controle = 'ecart_accepte' and d.ecart_centimes is not null
+      and (c.clos_at is null or c.clos_at > now())
     order by c.libelle, c.id
   `);
   return resultat.rows.map((r) => ({ compte: r.libelle, accepteLe: new Date(Number(r.cree_ms)), ecartCentimes: Number(r.ecart) }));

@@ -28,17 +28,18 @@ SQL
 - [ ] **Step 2 : déploiement** : image reconstruite, `jg systemctl --user status 'joliment-*'` montre trois unités
   actives ; l'entrée « Comptes » est dans le menu ; l'écran « Comptes » s'ouvre (« Ce qui entre et ce qui sort, mois
   par mois. »). Sauvegarde faite avant l'import (`jg systemctl --user start jg-sauvegarde.service`).
-- [ ] **Test de restauration** après l'import du classeur : `jg systemctl --user start jg-restauration-test.service`
-  finit par « Restauration OK : 2 utilisateurs, N tables » ; il vérifie désormais aussi les 8 tables du bloc 2a
-  (`compte_bancaire`, `bien`, `categorie`, `import_fichier`, `operation`, `regle_categorisation`, `credit`,
-  `echeance_credit`).
 
 ## Import du classeur
 
-- [ ] **Step 3 : import à blanc puis réel** (partie 2 de l'exploitation, `node dist/import-classeur.js` dans le
-  conteneur de l'appli, classeur et correspondance copiés dans son `/tmp`) : la dernière relance à blanc affiche « Aucune
-  décision en attente : relancez avec --appliquer pour importer. » ; `--appliquer` affiche « Import du classeur
-  terminé. ». Bilan obtenu : ___ nouvelles, ___ mises à jour, ___ supprimées, ___ conservées.
+- [ ] **Step 3 : import à blanc puis réel** (partie 2 de l'exploitation).
+  - [ ] **D'abord** : la commande fonctionne sur clawhost, `podman cp` du classeur vers `/tmp` du conteneur puis
+    `jg podman exec systemd-joliment-app node dist/import-classeur.js /tmp/classeur.xlsx` (l'image réelle n'a pas pu
+    être construite sur le poste de dev : seul un équivalent a été essayé). Un fichier du dépôt est refusé :
+    `jg podman exec systemd-joliment-app node dist/import-classeur.js /app/package.json` affiche « Refusé : le
+    classeur et le fichier de correspondance doivent rester hors du dépôt. » (code 2, rien d'écrit).
+  - [ ] La dernière relance à blanc affiche « Aucune décision en attente : relancez avec --appliquer pour
+    importer. » ; `--appliquer` affiche « Import du classeur terminé. ». Bilan obtenu : ___ nouvelles, ___ mises à
+    jour, ___ supprimées, ___ conservées.
 - [ ] **Critère 1 : totaux égaux au classeur, au centime, par année et par compte.** Requête « par année et par compte »
   de l'exploitation (partie 2.3) comparée au classeur (lignes « Passé » des comptes non exclus, jusqu'à décembre 2023) :
 
@@ -61,6 +62,10 @@ SQL
     ne liste que des comptes du foyer.
   - [ ] Rien de l'onglet « Divers » : aucune catégorie, aucun compte ni libellé d'opération n'en vient
     (`select nom, nature from categorie order by 1;` relu ; l'import ne lit que l'onglet « COMPTES »).
+- [ ] **Test de restauration** une fois le classeur importé : `jg systemctl --user start jg-restauration-test.service`
+  finit par « Restauration OK : 2 utilisateurs, N tables » ; il vérifie désormais aussi les 8 tables du bloc 2a
+  (`compte_bancaire`, `bien`, `categorie`, `import_fichier`, `operation`, `regle_categorisation`, `credit`,
+  `echeance_credit`).
 
 ## Relevés bancaires
 
@@ -168,24 +173,40 @@ SQL
 
   - [ ] Les six chiffres (trois vues × entrées, sorties) et ceux de chaque bien sont égaux à l'écran.
   - [ ] En vue « Tout le foyer », la ligne « Non réparti » regroupe les charges, travaux et achats sans bien.
-- [ ] **Solde des comptes** (mois en cours, vue « Tout le foyer » seulement) : la carte « Solde des comptes au JJ/MM »
-  apparaît, y compris pour la banque dont le relevé ne donne qu'un solde disponible ; son montant est égal à la somme,
-  sur les comptes ouverts, du solde de fin du dernier relevé de chaque compte :
-  `select c.libelle, d.solde_fin_centimes, d.type_solde from compte_bancaire c join lateral (select * from import_fichier i where i.compte_id = c.id and i.controle <> 'echec' and i.solde_fin_centimes is not null order by coalesce(i.solde_fin_at, i.fin_at) desc, i.cree_at desc limit 1) d on true where c.clos_at is null or c.clos_at > now() order by 1;`
-  Un compte ouvert encore sans relevé est nommé sous la carte (« Sans <comptes> : aucun relevé. ») et n'est pas compté.
-- [ ] **Écart accepté** : pour un compte dont le dernier relevé a été importé par « Importer quand même », l'écran
-  « Comptes » (vue « Tout le foyer ») affiche « <compte> : écart de solde accepté le JJ/MM/AAAA (<écart signé>). » ;
-  la ligne disparaît après un relevé suivant de ce compte qui passe son contrôle (s'il n'y en a pas eu en réel :
-  couvert par le test d'intégration « écarts de solde acceptés » et le test e2e « écart de solde »).
   - [ ] Un virement confirmé (« Oui ») dont les deux opérations sont dans le même mois : les « Entrées » et les
     « Sorties » de ce mois baissent chacune de son montant, le « Résultat du mois » ne change pas, et la paire
     n'apparaît plus dans aucune ligne.
+- [ ] **Solde des comptes** (mois en cours, vue « Tout le foyer » seulement) : la carte « Solde des comptes au JJ/MM »
+  apparaît, y compris pour la banque dont le relevé ne donne qu'un solde disponible ; son montant est égal à la somme,
+  sur les comptes ouverts, du solde de fin du dernier relevé de chaque compte qui en donne un :
+
+  ```sql
+  select c.libelle, d.solde_fin_centimes, d.type_solde
+  from compte_bancaire c
+  join lateral (
+    select * from import_fichier i
+    where i.compte_id = c.id and i.controle <> 'echec' and i.solde_fin_centimes is not null
+    order by coalesce(i.solde_fin_at, i.fin_at) desc, i.cree_at desc
+    limit 1
+  ) d on true
+  where c.clos_at is null or c.clos_at > now()
+  order by 1;
+  ```
+
+  Un compte ouvert sans solde connu (aucun relevé, ou des relevés sans solde) est nommé sous la carte (« Sans
+  <comptes> : pas de solde connu. ») et n'est pas compté.
+- [ ] **Écart accepté** : pour un compte ouvert dont le dernier relevé contrôlé a été importé par « Importer quand
+  même », l'écran « Comptes » (vue « Tout le foyer », quel que soit le mois) affiche « <compte> : écart de solde
+  accepté le JJ/MM/AAAA (<écart signé>). » ; la ligne ne disparaît qu'après un relevé suivant de ce compte qui passe
+  son contrôle (« Solde vérifié. »). S'il n'y en a pas eu en réel : couvert par le test d'intégration « écarts de
+  solde acceptés » et le test e2e « écart de solde ».
 - [ ] **Critère 7 : comparaison de 2019 à l'année en cours ; trous marqués avec le nom du compte.** Écran « Année par
   année » : une colonne par année de 2019 à l'année en cours (marquée « en cours ») ; chaque année trouée porte
   « incomplet » et la ligne « AAAA incomplet : il manque … » nomme les comptes ; l'« Écart avec l'année d'avant » vaut
   « — » dès qu'une des deux années est incomplète.
-- [ ] **Step 7 : mois incomplets attendus constatés à l'écran.** Règle (spec §7, « Règle du mois incomplet ») appliquée compte par
-  compte, puis vérifiée mois par mois sur l'écran « Comptes » (bandeau « Mois incomplet : il manque <comptes>. ») :
+- [ ] **Step 7 : mois incomplets attendus constatés à l'écran.** Règle (spec §7, « Règle du mois incomplet »)
+  appliquée compte par compte, puis vérifiée mois par mois sur l'écran « Comptes » (bandeau « Mois incomplet : il
+  manque <comptes>. ») :
   - de 2019 à décembre 2023 : **aucun** mois incomplet pour un compte venu du classeur (il est couvert de son premier
     mois dans le classeur à décembre 2023) ; un compte créé par « Nouveau compte » n'est suivi qu'à partir de sa
     première opération ;

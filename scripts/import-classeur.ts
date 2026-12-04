@@ -19,7 +19,11 @@ import { db, fermerDb } from "@/lib/db";
 import { bien } from "@/lib/db/schema";
 import { formaterEuros } from "@/lib/montants";
 
-const USAGE = "Usage : pnpm jg:import-classeur <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer]";
+// Deux formes : poste de dev (pnpm) et production (dans le conteneur de l'appli, script compilé par tsup).
+const USAGE = [
+  "Usage : pnpm jg:import-classeur <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer]",
+  "   ou : node dist/import-classeur.js <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer]",
+].join("\n");
 
 /** Refus attendu (usage, fichier dans le dépôt, illisible, correspondance invalide…) : code 2, message affiché tel quel. */
 class Refus extends Error {}

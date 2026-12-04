@@ -247,11 +247,17 @@ test("écart de solde : annuler n'importe rien, « Importer quand même » impor
   await expect(page.getByTestId("comptes-rendus")).toContainText("6 opérations ajoutées");
   await expect(page.getByTestId("comptes-rendus")).toContainText("Importé avec un écart de solde signalé.");
 
-  // L'écart accepté reste affiché avec le compte (vue foyer), avec sa date et son montant signé.
+  // L'écart accepté reste affiché avec le compte (vue foyer), avec sa date et son montant signé. La date est celle de
+  // l'import, lue juste avant et juste après l'affichage : le test reste juste si minuit (Paris) passe entre les deux.
+  const avant = formaterDateParis(new Date());
   await page.goto("/comptes");
-  await expect(page.getByTestId("ecarts-acceptes")).toContainText(
-    `Compte écart ${info.project.name} : écart de solde accepté le ${formaterDateParis(new Date())} (${montantSigne(-1234)}).`,
-  );
+  const ligne = page.getByTestId("ecarts-acceptes").getByText(`Compte écart ${info.project.name} : `);
+  await expect(ligne).toBeVisible();
+  const lue = await ligne.textContent();
+  const apres = formaterDateParis(new Date());
+  expect(
+    [avant, apres].map((jour) => `Compte écart ${info.project.name} : écart de solde accepté le ${jour} (${montantSigne(-1234)}).`),
+  ).toContain(lue?.trim());
   await page.getByRole("tab", { name: "La maison" }).click();
   await expect(page.getByTestId("ecarts-acceptes")).toHaveCount(0);
 });
@@ -267,8 +273,9 @@ test("solde des comptes : affiché pour le mois en cours, comptes sans relevé n
   await expect(page.getByTestId("comptes-rendus")).toContainText("1 opération ajoutée");
   await page.reload();
   await expect(page.getByTestId("chiffre-solde")).toBeVisible();
-  // Le « Livret Exemple » (preparation-globale.ts) n'a aucun relevé : il est nommé, non compté.
+  // Le « Livret Exemple » (preparation-globale.ts) n'a aucun relevé : il est nommé (« pas de solde connu »), non compté.
   await expect(page.getByTestId("solde-sans-releve")).toContainText("Livret Exemple");
+  await expect(page.getByTestId("solde-sans-releve")).toContainText(": pas de solde connu.");
 });
 
 test("mois en cours : chiffres provisoires, sans bandeau « Mois incomplet »", async ({ page }) => {

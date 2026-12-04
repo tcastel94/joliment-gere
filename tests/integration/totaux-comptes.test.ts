@@ -40,7 +40,7 @@ async function creerCompte(libelle: string, type: "courant" | "epargne" = "coura
   return c!.id;
 }
 
-type Solde = { centimes: number; jour: string; type?: "comptable" | "disponible"; controle?: "ok" | "echec" | "ecart_accepte"; ecart?: number };
+type Solde = { centimes: number; jour: string; type?: "comptable" | "disponible"; controle?: "ok" | "echec" | "ecart_accepte" | "non_controle"; ecart?: number };
 async function creerImport(compteId: string, solde?: Solde): Promise<string> {
   const [i] = await db
     .insert(importFichier)
@@ -361,6 +361,22 @@ describe("écarts de solde acceptés", () => {
     // Un relevé contrôlé plus récent du compte A efface sa ligne.
     await creerImport(compteA, { centimes: 170_000, jour: "2025-05-31" });
     expect((await ecartsAcceptes()).map((e) => e.compte)).toEqual(["Compte B"]);
+  });
+
+  test("un relevé suivant non contrôlé (solde disponible ou absent) ne l'efface pas", async () => {
+    // Compte B : écart accepté, puis deux relevés qui ne passent pas de contrôle (ni un échec).
+    await creerImport(compteB, { centimes: 1_000, jour: "2025-04-30", controle: "ecart_accepte", ecart: 500 });
+    await creerImport(compteB, { centimes: 2_000, jour: "2025-05-31", controle: "echec", ecart: 77 });
+    await creerImport(compteB, { centimes: 3_000, jour: "2025-06-30", type: "disponible", controle: "non_controle" });
+    const sansSolde = await creerImport(compteB, { centimes: 0, jour: "2025-07-31", controle: "non_controle" });
+    await db.update(importFichier).set({ soldeFinCentimes: null, soldeFinAt: null, typeSolde: null }).where(eq(importFichier.id, sansSolde));
+    expect(await ecartsAcceptes()).toEqual([{ compte: "Compte B", accepteLe: expect.any(Date), ecartCentimes: 500 }]);
+  });
+
+  test("un compte clos n'est pas signalé", async () => {
+    const ferme = await creerCompte("Compte fermé T9", "courant", instantDuJour("2024-06-01"));
+    await creerImport(ferme, { centimes: 1_000, jour: "2024-05-31", controle: "ecart_accepte", ecart: 42 });
+    expect((await ecartsAcceptes()).map((e) => e.compte)).not.toContain("Compte fermé T9");
   });
 });
 

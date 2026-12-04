@@ -5,9 +5,10 @@
 // Contenu : sélecteur de mois (précédent / suivant, jamais au-delà du mois en cours), onglets de vue, filtre par bien
 // en vue locatif ; cartes « Résultat du mois », « Entrées », « Sorties » et, en vue foyer pour le mois en cours
 // seulement, « Solde des comptes au JJ/MM » (solde de fin du dernier relevé de chaque compte ouvert, comptable ou à
-// défaut disponible ; les comptes encore sans relevé sont nommés à part, non comptés) ; en vue foyer, une ligne par
-// compte dont le dernier relevé a été importé malgré un écart de solde (« <compte> : écart de solde accepté le
-// JJ/MM/AAAA (<montant signé>). ») ; bandeau « Mois en cours : chiffres provisoires. » ou, pour un mois passé,
+// défaut disponible ; les comptes sans relevé portant un solde sont nommés à part, « Sans <comptes> : pas de solde
+// connu. », non comptés) ; en vue foyer, quel que soit le mois, une ligne par compte ouvert dont le dernier relevé
+// contrôlé a été importé malgré un écart de solde (« <compte> : écart de solde accepté le JJ/MM/AAAA
+// (<montant signé>). ») ; bandeau « Mois en cours : chiffres provisoires. » ou, pour un mois passé,
 // « Mois incomplet : il manque <comptes> » ; listes des entrées et des sorties par catégorie (chaque
 // ligne ouvre ses opérations, reclassables, crédit compris) ; liens « À classer (N) », « Année par année » et
 // « Crédits » ; bouton « Ajouter un relevé ». « Reste du mois », « À venir » et « À regarder » appartiennent à la livraison 2b : absents ici.
@@ -230,7 +231,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
           >
             {chiffres.solde.sansReleve.length > 0 ? (
               <span data-testid="solde-sans-releve" className="text-[13px] text-muted-foreground">
-                Sans {chiffres.solde.sansReleve.join(", ")} : aucun relevé.
+                Sans {chiffres.solde.sansReleve.join(", ")} : pas de solde connu.
               </span>
             ) : null}
           </Tuile>
