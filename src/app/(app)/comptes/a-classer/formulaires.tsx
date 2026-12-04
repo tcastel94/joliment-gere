@@ -3,7 +3,9 @@
 //   « Classer »). Le choix « Nouvelle catégorie… » ouvre sur place deux champs : le nom et le type, choisi dans une
 //   liste en français courant (les natures de catégorie, jamais leurs codes) ;
 // - FormulaireVirement : confirme une paire proposée comme virement entre vos comptes (bouton « Oui »), avec la case
-//   « Faire pareil à l'avenir pour ces deux comptes », décochée par défaut.
+//   « Faire pareil à l'avenir pour ces deux libellés », décochée par défaut ; son aide décrit la règle réellement posée :
+//   les prochaines sorties du compte de départ au libellé identique à celui-ci, et les prochaines entrées du compte
+//   d'arrivée au libellé identique à celui-là (pas tous les mouvements entre les deux comptes).
 // Les boutons se désactivent pendant l'envoi (pas de double envoi) ; un échec s'affiche en clair sous le formulaire.
 "use client";
 import { useActionState, useId, useState } from "react";
@@ -113,8 +115,30 @@ export function FormulaireGroupe({ libelle, sens, categories, biens }: { libelle
   );
 }
 
+/**
+ * Aide de la case « Faire pareil à l'avenir » : ce que la règle posée fera vraiment (libellé exact et sens, sur chacun
+ * des deux comptes ; un autre libellé n'est jamais concerné).
+ */
+export function aideVirement(compteSortie: string, compteEntree: string): string {
+  return (
+    `Les prochaines sorties de ${compteSortie} et les prochaines entrées sur ${compteEntree} portant exactement ces ` +
+    "mêmes libellés seront classées comme virements entre vos comptes. Les autres libellés ne sont pas concernés."
+  );
+}
+
 /** Confirmation d'une paire sortie / entrée comme virement entre vos comptes. */
-export function FormulaireVirement({ sortieId, entreeId }: { sortieId: string; entreeId: string }) {
+export function FormulaireVirement({
+  sortieId,
+  entreeId,
+  compteSortie,
+  compteEntree,
+}: {
+  sortieId: string;
+  entreeId: string;
+  /** Libellés des deux comptes (pas leurs numéros), pour décrire la règle posée. */
+  compteSortie: string;
+  compteEntree: string;
+}) {
   const [erreur, envoyer] = useActionState(confirmerVirementAction, null);
   const idAide = useId();
   return (
@@ -125,10 +149,10 @@ export function FormulaireVirement({ sortieId, entreeId }: { sortieId: string; e
         <div className="flex flex-col gap-0.5 text-[13px] text-muted-foreground">
           <label className="flex min-h-11 cursor-pointer items-center gap-2">
             <input type="checkbox" name="toujours" aria-describedby={idAide} className="size-[18px] accent-primary" />
-            Faire pareil à l&apos;avenir pour ces deux comptes
+            Faire pareil à l&apos;avenir pour ces deux libellés
           </label>
           <p id={idAide} className="pl-[26px]">
-            À cocher seulement si tous les mouvements entre ces deux comptes sont des virements entre vous.
+            {aideVirement(compteSortie, compteEntree)}
           </p>
         </div>
         <BoutonEnvoi libelle="Oui" enCours="Enregistrement…" />

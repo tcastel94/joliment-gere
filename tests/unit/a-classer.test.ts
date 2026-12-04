@@ -67,10 +67,25 @@ describe("ListeAClasser", () => {
       }),
     );
     expect(texte(html)).not.toContain("Tout est classé.");
-    expect(texte(html)).toContain("Faire pareil à l'avenir pour ces deux comptes");
+    // La case décrit la règle réellement posée : libellé exact et sens, sur chacun des deux comptes (revue finale C-1).
+    expect(texte(html)).toContain("Faire pareil à l'avenir pour ces deux libellés");
+    expect(texte(html)).toContain(
+      "Les prochaines sorties de Compte A et les prochaines entrées sur Compte B portant exactement ces mêmes libellés " +
+        "seront classées comme virements entre vos comptes. Les autres libellés ne sont pas concernés.",
+    );
+    expect(texte(html)).not.toContain("tous les mouvements entre ces deux comptes");
     const caseToujours = /<input[^>]*name="toujours"[^>]*>/.exec(html)?.[0];
     expect(caseToujours).toContain('type="checkbox"');
     expect(caseToujours).not.toContain("checked");
+  });
+
+  it("groupe au libellé vide : affiché « Sans libellé », classable comme les autres (mineur 5)", () => {
+    const html = renderToStaticMarkup(
+      createElement(ListeAClasser, { propositions: [], groupes: [{ ...groupe(1), libelleNormalise: "", exemple: "12345" }], categories: [], biens: [] }),
+    );
+    expect(texte(html)).toContain("Sans libellé");
+    expect(texte(html)).not.toContain("12345");
+    expect(html).toMatch(/<input[^>]*name="libelle"[^>]*value=""/);
   });
 
   it("au-delà de 50 groupes : les 50 premiers, puis une phrase pour les suivants", () => {

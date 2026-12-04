@@ -122,8 +122,9 @@ Noms indicatifs : le schéma détaillé est **[Builder]**.
 - `operation` : compte, date, **précision de la date** (`jour` ou `mois`), montant, libellé d'origine, libellé normalisé,
   catégorie (nullable), bien (nullable), **état de classement** (`sur`, `a_classer`), source (`classeur`, `fichier`, plus
   tard `synchro`), import d'origine, empreinte de dédoublonnage (§8.3).
-- `regle_categorisation` : condition (libellé normalisé contient, compte, sens, fourchette de montant), catégorie et bien
-  attribués, origine (import du classeur, correction d'un utilisateur), ordre d'application.
+- `regle_categorisation` : condition (libellé normalisé **égal** au motif, compte, sens, fourchette de montant ; voir
+  l'amendement du 04/12/2026 au §9.1), catégorie et bien attribués, origine (import du classeur, correction d'un
+  utilisateur), ordre d'application.
 - `import_fichier` : un enregistrement par fichier déposé ou importé : empreinte SHA-256 du fichier, type, compte,
   période couverte, lignes lues / importées / écartées par motif, résultat du contrôle par les soldes, auteur, date.
 - `credit` : bien (facultatif : un crédit peut ne concerner aucun bien), banque, capital emprunté, taux, durée, date de début, différé, assurance, **état** (`a_valider`,
@@ -263,6 +264,19 @@ Ensuite, pour chaque nouvelle opération : la règle la plus précise qui corres
 lieu, bien). Aucune règle, ou deux règles de même précision qui se contredisent : `a_classer`. Les opérations déjà
 classées `sur` ne sont jamais modifiées par une nouvelle règle. L'IA locale pour proposer une catégorie (§7.3 de la
 spec) viendra en 2b, une fois mesuré ce que les règles laissent de côté.
+
+**Correspondance par égalité et ordre des règles (amendement du 04/12/2026, revue finale du 2a)** : une règle
+correspond quand le libellé normalisé de l'opération est **égal** à son motif, et non plus quand il le **contient**.
+Raison : le groupe affiché est défini par l'égalité ; une règle « contient » posée sur un libellé court (« EAU »,
+« VIR SEPA ») classait en silence des opérations sans rapport, jusqu'à faire sortir un loyer des totaux comme
+« Transfert interne ». Classer un groupe classe donc exactement le groupe affiché. Le classement par longueur de motif
+disparaît. Pour un même libellé, l'ordre est explicite et total : règle au **montant exact** (mensualité d'un crédit),
+puis règle d'un **compte** (virement confirmé), puis règle **générale** ; deux règles de même rang qui se contredisent
+laissent l'opération `a_classer`. Une règle a une identité unique (motif, compte, sens, fourchette) et un motif jamais
+vide : les opérations sans libellé (faites de chiffres) forment un groupe « Sans libellé » par sens, classé sans règle.
+« Faire pareil pour les opérations semblables » corrige la règle qui gagne pour l'opération corrigée (ou en crée une,
+au montant exact si un crédit est choisi). Une règle « contient » reste possible plus tard, dans un éditeur de règles,
+avec une longueur minimale et des frontières de mots.
 
 ### 9.2 Virements internes
 Une opération de nature transfert interne n'entre ni dans les entrées ni dans les sorties, quelle que soit la vue.

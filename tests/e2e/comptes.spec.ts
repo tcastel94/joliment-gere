@@ -425,9 +425,11 @@ test.describe.serial("écran « À classer »", () => {
     await expect(v).toContainText(
       `${euros(confirme)} sortis de Compte joint Exemple le 3, entrés sur Livret Exemple le 4 ${projet === "pc" ? "juin" : "juillet"} 2025 : c'est un virement entre vos comptes ?`,
     );
-    const toujours = v.getByLabel("Faire pareil à l'avenir pour ces deux comptes");
+    const toujours = v.getByLabel("Faire pareil à l'avenir pour ces deux libellés");
     await expect(toujours).not.toBeChecked();
-    await expect(v).toContainText("À cocher seulement si tous les mouvements entre ces deux comptes sont des virements entre vous.");
+    await expect(v).toContainText(
+      "Les prochaines sorties de Compte joint Exemple et les prochaines entrées sur Livret Exemple portant exactement ces mêmes libellés",
+    );
     await v.getByRole("button", { name: "Oui" }).click();
     await expect(v).toHaveCount(0);
     await expect(groupe(page, `VIR Epargne ${m}`)).toHaveCount(0);

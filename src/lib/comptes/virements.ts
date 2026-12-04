@@ -97,8 +97,10 @@ export async function propositionsVirements(): Promise<PropositionVirement[]> {
 
 /**
  * Confirme un transfert interne : classe la sortie et l'entrée en « Transfert interne » (`sur`, classées à la main).
- * Avec `creerRegles`, pose une règle par côté (libellé normalisé + sens + compte) et l'applique aux opérations
- * `a_classer` semblables. La paire doit être valide (mêmes critères que la proposition) : sinon une erreur est levée
+ * Avec `creerRegles`, pose une règle par côté : la sortie de ce compte-ci au libellé normalisé EXACTEMENT égal à
+ * celui de la sortie confirmée, et l'entrée de l'autre compte au libellé exactement égal à celui de l'entrée confirmée
+ * (libellé + sens + compte ; aucun lien entre les deux règles, aucun autre libellé n'est touché), puis l'applique aux
+ * opérations `a_classer` semblables. La paire doit être valide (mêmes critères que la proposition) : sinon une erreur est levée
  * et rien n'est modifié. Une seule transaction.
  */
 export async function confirmerVirement(sortieId: string, entreeId: string, creerRegles: boolean, utilisateurId: string): Promise<void> {

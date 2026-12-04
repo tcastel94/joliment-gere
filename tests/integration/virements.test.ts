@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { instantDuJour, normaliserLibelle } from "@/lib/comptes/libelle";
+import { appliquerRegles, classerGroupe } from "@/lib/comptes/regles";
+import { chiffresDuMois } from "@/lib/comptes/totaux";
 import { confirmerVirement, propositionsVirements } from "@/lib/comptes/virements";
 import { db } from "@/lib/db";
 import { categorie, compteBancaire, importFichier, journalAudit, operation, regleCategorisation, utilisateur } from "@/lib/db/schema";
@@ -150,6 +152,28 @@ describe("confirmation", () => {
     expect((await lire(suivante)).etat).toBe("sur");
     const audit = await db.select().from(journalAudit).where(and(eq(journalAudit.action, "comptes.virement"), eq(journalAudit.utilisateurId, uid)));
     expect(audit[0]!.details).toEqual({ operations: 3, reglesCreees: 2 });
+  });
+
+  test("C-1 : la règle d'un virement « VIR SEPA » ne prend pas le loyer « VIR SEPA LOYER », qui se classe et reste compté", async () => {
+    const loyer = await ajouter({ compte: compteA, jour: "2024-03-05", montant: -65_000, libelle: "VIR SEPA LOYER EXEMPLE" });
+    const s = await ajouter({ compte: compteA, jour: "2024-03-10", montant: -20_000, libelle: "VIR SEPA" });
+    const e = await ajouter({ compte: compteB, jour: "2024-03-11", montant: 20_000, libelle: "VIR SEPA RECU" });
+    await confirmerVirement(s, e, true, uid);
+    // Le loyer déjà en base reste à classer : il n'est pas passé en « Transfert interne ».
+    expect(await lire(loyer)).toMatchObject({ etat: "a_classer", categorieId: null });
+
+    const [cat] = await db.insert(categorie).values({ nom: "Loyer virements test", nature: "vie_courante" }).returning({ id: categorie.id });
+    expect(await classerGroupe({ libelleNormalise: "VIR SEPA LOYER EXEMPLE", sens: "sortie" }, { categorieId: cat!.id, bienId: null }, uid)).toBe(1);
+    expect(await lire(loyer)).toMatchObject({ etat: "sur", categorieId: cat!.id });
+
+    // Le loyer du mois suivant arrive classé « Loyer », et il compte dans les sorties du mois.
+    const suivant = await ajouter({ compte: compteA, jour: "2024-04-05", montant: -65_000, libelle: "VIR SEPA LOYER EXEMPLE" });
+    expect(await appliquerRegles([suivant])).toBe(1);
+    expect(await lire(suivant)).toMatchObject({ etat: "sur", categorieId: cat!.id });
+    expect((await chiffresDuMois({ type: "foyer" }, 2024, 4)).sortiesCentimes).toBe(65_000);
+    await db.delete(operation);
+    await db.delete(regleCategorisation);
+    await db.delete(categorie).where(eq(categorie.id, cat!.id));
   });
 
   test("refus (rien de modifié) : paire invalide, opération déjà classée ou inconnue", async () => {

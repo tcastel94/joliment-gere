@@ -2,7 +2,8 @@
 // En tête, les virements entre comptes proposés (« 500,00 € sortis de A le 3, entrés sur B le 4 juin 2025 : c'est un
 // virement entre vos comptes ? », un seul bouton « Oui ») ; puis les groupes d'opérations de même libellé, du plus
 // fourni au moins fourni (les 50 premiers, une phrase annonce les suivants) : exemple de libellé, nombre d'opérations
-// et période (« 36 opérations, de janvier 2024 à novembre 2026 »), total, et le formulaire de classement.
+// et période (« 36 opérations, de janvier 2024 à novembre 2026 »), total, et le formulaire de classement. Les
+// opérations au libellé vide forment un groupe « Sans libellé » par sens (classé sans créer de règle).
 // Rien à classer ni à confirmer : « Tout est classé. ». Les mois s'écrivent en heure de Paris ; chaque chiffre vient
 // du SQL (groupes, propositions) et les montants s'écrivent avec `formaterEuros`.
 import { TZDate } from "@date-fns/tz";
@@ -16,6 +17,9 @@ import type { PropositionVirement } from "@/lib/comptes/virements";
 import { ZONE_PARIS } from "@/lib/dates";
 import { formaterEuros } from "@/lib/montants";
 import { FormulaireGroupe, FormulaireVirement, type Choix } from "./formulaires";
+
+/** Nom du groupe des opérations dont le libellé normalisé est vide (libellé fait de chiffres) ; classé sans règle. */
+const SANS_LIBELLE = "Sans libellé";
 
 /** Nombre de groupes montrés à la fois ; les suivants apparaissent quand les premiers sont classés. */
 export const GROUPES_AFFICHES = 50;
@@ -80,7 +84,7 @@ export function ListeAClasser({
             {propositions.map((p) => (
               <li key={`${p.sortieId}:${p.entreeId}`} data-testid="virement" className="flex flex-col gap-3 rounded-2xl bg-douce px-4 py-3.5">
                 <p className="text-[15px] font-bold break-words">{phraseVirement(p)}</p>
-                <FormulaireVirement sortieId={p.sortieId} entreeId={p.entreeId} />
+                <FormulaireVirement sortieId={p.sortieId} entreeId={p.entreeId} compteSortie={p.compteSortie} compteEntree={p.compteEntree} />
               </li>
             ))}
           </ul>
@@ -98,7 +102,7 @@ export function ListeAClasser({
                 <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span data-testid="libelle-groupe" className="text-[15px] font-bold break-words">
-                      {g.exemple}
+                      {g.libelleNormalise === "" ? SANS_LIBELLE : g.exemple}
                     </span>
                     <span className="text-[13px] text-muted-foreground">{textePeriode(g.nombre, g.premier, g.dernier)}</span>
                   </span>

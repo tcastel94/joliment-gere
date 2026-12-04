@@ -2,13 +2,16 @@
 // Montants en centimes entiers signés (négatif = sortie) ; toutes les dates en timestamptz.
 // Dépendance circulaire avec credits.ts (`operation.creditId`, `credit.bienId`) : la référence vers `credit`
 // est paresseuse (`(): AnyPgColumn => credit.id`), donc sans effet à l'import.
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   pgTable,
   text,
   timestamp,
+  unique,
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -122,20 +125,32 @@ export const operation = pgTable(
   ],
 );
 
-export const regleCategorisation = pgTable("regle_categorisation", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  /** Libellé normalisé recherché (règle « contient »). */
-  motif: text("motif").notNull(),
-  /** Conditions facultatives (null = toutes) : compte, sens, fourchette de montant (valeur absolue, bornes incluses). */
-  compteId: uuid("compte_id").references(() => compteBancaire.id),
-  sens: text("sens", { enum: SENS_REGLE }),
-  montantMinCentimes: integer("montant_min_centimes"),
-  montantMaxCentimes: integer("montant_max_centimes"),
-  categorieId: uuid("categorie_id")
-    .notNull()
-    .references(() => categorie.id),
-  bienId: uuid("bien_id").references(() => bien.id),
-  creditId: uuid("credit_id").references((): AnyPgColumn => credit.id),
-  origine: text("origine", { enum: ORIGINES_REGLE }).notNull(),
-  creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const regleCategorisation = pgTable(
+  "regle_categorisation",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Libellé normalisé de l'opération, jamais vide : la règle s'applique aux libellés normalisés ÉGAUX à ce motif. */
+    motif: text("motif").notNull(),
+    /** Conditions facultatives (null = toutes) : compte, sens, fourchette de montant (valeur absolue, bornes incluses). */
+    compteId: uuid("compte_id").references(() => compteBancaire.id),
+    sens: text("sens", { enum: SENS_REGLE }),
+    montantMinCentimes: integer("montant_min_centimes"),
+    montantMaxCentimes: integer("montant_max_centimes"),
+    categorieId: uuid("categorie_id")
+      .notNull()
+      .references(() => categorie.id),
+    bienId: uuid("bien_id").references(() => bien.id),
+    creditId: uuid("credit_id").references((): AnyPgColumn => credit.id),
+    origine: text("origine", { enum: ORIGINES_REGLE }).notNull(),
+    creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Identité d'une règle : une seule règle par (motif, compte, sens, fourchette), conditions absentes comprises
+    // (`NULLS NOT DISTINCT` : deux « tous les comptes » sont la même condition). Cible d'`ON CONFLICT` de `poserRegle`.
+    unique("regle_categorisation_identite")
+      .on(t.motif, t.compteId, t.sens, t.montantMinCentimes, t.montantMaxCentimes)
+      .nullsNotDistinct(),
+    // Un motif vide correspondrait à toutes les opérations sans libellé : jamais de règle sur un libellé vide.
+    check("regle_categorisation_motif_non_vide", sql`${t.motif} <> ''`),
+  ],
+);

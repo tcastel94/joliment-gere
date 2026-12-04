@@ -134,7 +134,7 @@ async function categorieDuNom(nom: string, nature: (typeof NATURES)[number]): Pr
 
 /**
  * Classe d'un geste un groupe de l'écran « À classer » (formulaire par `useActionState`) : champs `libelle` (libellé
- * normalisé du groupe), `sens` (`entree` | `sortie`), `bienId` (vide = aucun bien) et soit `categorieId`, soit
+ * normalisé du groupe ; vide pour le groupe « Sans libellé », classé sans règle), `sens` (`entree` | `sortie`), `bienId` (vide = aucun bien) et soit `categorieId`, soit
  * `categorieId=nouvelle` avec `nouvelleCategorie` (nom, 1 à 60 caractères ; un nom qui existe déjà, majuscules mises à
  * part, reprend la catégorie existante) et `nature`. Renvoie null si c'est enregistré (les écrans « À classer » et
  * « Comptes » sont alors revalidés), « Ce groupe était déjà classé. » si plus aucune de ses opérations n'était à
@@ -146,7 +146,8 @@ export async function classerGroupeAction(_precedent: string | null, formData: F
   const sens = texte(formData, "sens");
   const bienId = texte(formData, "bienId");
   let categorieId = texte(formData, "categorieId");
-  if (libelle === "" || libelle.length > LONGUEUR_MAX_LIBELLE || !(SENS_REGLE as readonly string[]).includes(sens)) return MSG_RECLASSEMENT;
+  // Libellé vide permis (groupe « Sans libellé », classé sans règle), mais le champ doit être présent.
+  if (!formData.has("libelle") || libelle.length > LONGUEUR_MAX_LIBELLE || !(SENS_REGLE as readonly string[]).includes(sens)) return MSG_RECLASSEMENT;
   if (bienId !== "" && !UUID.test(bienId)) return MSG_RECLASSEMENT;
   const nouvelle = categorieId === NOUVELLE_CATEGORIE;
   const nom = texte(formData, "nouvelleCategorie");
