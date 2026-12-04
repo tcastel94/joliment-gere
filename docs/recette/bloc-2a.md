@@ -303,6 +303,32 @@ hors du dépôt.
 - [ ] 9. Échéancier calculé contre les quatre tableaux PDF et les points de repère (prêts à différé ou à paliers).
 - [ ] 10. Durée du premier classement (nombre de groupes réels) et lisibilité pour Morgane, sur téléphone.
 
+## Points connus, reportés après la recette
+
+Relevés par les relectures du 2a et jugés sans effet sur les chiffres. À reprendre avec la livraison 2b, sauf si la
+recette en montre un plus gênant que prévu.
+
+- La chaîne de contrôle des soldes n'est pas réévaluée quand un fichier plus ancien est déposé après un plus récent ;
+  le « dernier » relevé d'un compte est pris par date de dépôt, pas par date de solde.
+- Banque au solde « disponible » : une opération dont la date change d'un export à l'autre serait comptée deux fois
+  sans signal. Le `FITID` est enregistré ; il pourrait servir d'alerte dans le compte rendu.
+- Les comptes du classeur sont retrouvés par banque et libellé, sans contrainte d'unicité en base.
+- Une opération du classeur corrigée à la main puis disparue du classeur est conservée ; la retirer demande du SQL.
+- Les règles sont appliquées après la validation d'un import, hors transaction : en cas d'arrêt entre les deux, les
+  opérations restent « à classer » (visible, sans danger) et la ligne d'audit manque.
+- Le journal d'audit est écrit après la transaction d'un classement : s'il échoue, l'écran annonce un échec alors que
+  le classement est fait.
+- Énumérations en `text` sans `CHECK` ; unicité du nom de catégorie sensible à la casse.
+- Lecteur OFX : entités numériques non décodées ; un solde sans date refuse tout le fichier.
+- Un fichier dont la période commence le jour du dépôt affiche une période inversée dans le compte rendu.
+- Chaque écriture validée de la correspondance crée sa catégorie, même si aucune ligne n'est importée pour elle.
+- Choisir « Aucun » crédit avec « pour les semblables » ne retire pas le crédit des opérations semblables encore à
+  classer qui en portaient un.
+- Crédits : « déjà payé » compte l'échéance du mois en cours ; si le bien d'une fiche change, la règle au montant
+  garde l'ancien bien.
+- Le serveur ne revérifie pas qu'un compte choisi à la question « À quel compte… ? » est ouvert (seule la liste
+  proposée est filtrée).
+
 ## Décision
 
 - [ ] **Step 10 : validation** : tout ce qui précède est coché, les tableaux sont remplis (hors du dépôt), les écarts
