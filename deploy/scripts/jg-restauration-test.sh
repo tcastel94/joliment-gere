@@ -16,8 +16,12 @@ JG_ATTENTE_NAS="${JG_ATTENTE_NAS:-600}"
 JG_ATTENTE_DB="${JG_ATTENTE_DB:-60}"
 JG_PAS="${JG_PAS:-1}"
 IMAGE="docker.io/pgvector/pgvector:0.8.7-pg16-trixie"
-# Socle (bloc 0) puis documents et assistant (bloc 1a).
-TABLES_ATTENDUES=(utilisateur session journal_audit secret execution_tache mail piece_jointe document televersement fragment question)
+# Socle (bloc 0), documents et assistant (bloc 1a), puis comptes (bloc 2a).
+TABLES_ATTENDUES=(
+  utilisateur session journal_audit secret execution_tache
+  mail piece_jointe document televersement fragment question
+  compte_bancaire bien categorie import_fichier operation regle_categorisation credit echeance_credit
+)
 
 journal() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 echec() { journal "ÉCHEC de la restauration : $1" >&2; exit 1; }

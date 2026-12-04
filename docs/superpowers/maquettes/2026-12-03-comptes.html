@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquette : Comptes (Joliment Géré)</title>
+<!--
+  Maquette jetable de l'écran « Comptes » du Bloc 2. Aucune donnée réelle : tous les montants,
+  libellés et dates sont inventés. Les couleurs reprennent les jetons de la direction A
+  (src/app/globals.css). Rien ici n'est du code de l'appli.
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --accent: #4a9eff; --accent-fg: #08182e;
+    --lien: light-dark(#1a63c4, #7cb8ff);
+    --fond: light-dark(#f4f6fa, #0e141d);
+    --texte: light-dark(#142033, #e8eef6);
+    --carte: light-dark(#ffffff, #161e2a);
+    --douce: light-dark(#eef3fa, #1e2938);
+    --attenue: light-dark(#5b6678, #9aa7b8);
+    --bord: light-dark(#dfe5ee, #263244);
+    --rouge: light-dark(#b42318, #ff8a80);
+    --vert: light-dark(#1f7a4d, #5fd39a);
+    --orange: light-dark(#8a5a00, #f5a524);
+    --vedette: linear-gradient(135deg, #1a5fc0, #2a74d6);
+    --ombre: 0 1px 2px rgba(20,32,51,.06), 0 8px 24px -12px rgba(20,32,51,.12);
+  }
+  :root.dark { color-scheme: dark; --ombre: 0 1px 0 rgba(255,255,255,.03); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fond); color: var(--texte);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .cadre { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav { border-right: 1px solid var(--bord); padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; }
+  nav .marque { font-weight: 800; font-size: 17px; padding: 6px 10px 18px; }
+  nav a { padding: 9px 12px; border-radius: 10px; color: var(--attenue); text-decoration: none; font-weight: 600; }
+  nav a.actif { background: var(--douce); color: var(--texte); }
+  nav .bas { margin-top: auto; }
+  main { padding: 26px clamp(16px, 4vw, 40px) 60px; max-width: 1080px; width: 100%; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.02em; }
+  .entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+  .mois { display: flex; align-items: center; gap: 6px; background: var(--carte); border: 1px solid var(--bord); border-radius: 999px; padding: 4px; }
+  .mois button { border: 0; background: none; width: 32px; height: 32px; border-radius: 999px; }
+  .mois button:hover { background: var(--douce); }
+  .mois span { font-weight: 700; padding: 0 8px; min-width: 130px; text-align: center; }
+  .carte { background: var(--carte); border: 1px solid var(--bord); border-radius: 16px; box-shadow: var(--ombre); padding: 18px; }
+  .titre-carte { font-size: 13px; font-weight: 700; color: var(--attenue); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 12px; }
+  .chiffres { display: grid; grid-template-columns: 1.25fr 1fr 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .chiffre { text-align: left; }
+  button.chiffre { border: 1px solid var(--bord); }
+  button.chiffre:hover { border-color: var(--accent); }
+  .chiffre .nom { font-size: 13px; color: var(--attenue); font-weight: 600; display: flex; justify-content: space-between; }
+  .chiffre .valeur { font-size: 27px; font-weight: 800; letter-spacing: -.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .chiffre .note { font-size: 12.5px; color: var(--attenue); margin-top: 2px; }
+  .vedette { background: var(--vedette); color: #fff; border: 0; }
+  .vedette .nom, .vedette .note { color: rgba(255,255,255,.86); }
+  .plus { color: var(--vert); } .moins { color: var(--rouge); }
+  .deux { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .ligne { display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 10px; width: 100%; border: 0; background: none; text-align: left; }
+  button.ligne:hover { background: var(--douce); }
+  .ligne + .ligne { border-top: 1px solid var(--bord); border-radius: 0; }
+  .ligne .libelle { flex: 1; min-width: 0; }
+  .ligne .libelle small { display: block; color: var(--attenue); font-size: 12.5px; }
+  .ligne .montant { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .date { font-size: 12.5px; color: var(--attenue); width: 44px; flex: none; font-variant-numeric: tabular-nums; }
+  .jauge { height: 6px; border-radius: 99px; background: var(--douce); margin-top: 6px; overflow: hidden; }
+  .jauge i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+  .pastille { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: var(--douce); color: var(--attenue); white-space: nowrap; }
+  .pastille.estime { color: var(--orange); }
+  .lien { color: var(--lien); font-weight: 700; background: none; border: 0; padding: 0; }
+  .alerte { display: flex; gap: 12px; align-items: center; padding: 12px 8px; }
+  .alerte + .alerte { border-top: 1px solid var(--bord); }
+  .puce { width: 10px; height: 10px; border-radius: 99px; flex: none; }
+  .alerte .texte { flex: 1; } .alerte .texte small { display: block; color: var(--attenue); }
+  .retour { color: var(--lien); font-weight: 700; background: none; border: 0; padding: 0; margin-bottom: 14px; }
+  .choix { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px 14px 64px; }
+  .choix button { border: 1px solid var(--bord); background: var(--carte); border-radius: 99px; padding: 5px 12px; font-size: 13px; font-weight: 600; }
+  .choix button.choisi { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .mention { font-size: 12.5px; color: var(--attenue); margin: 10px 8px 0; }
+  .bandeau { font-size: 12.5px; background: var(--douce); border-radius: 10px; padding: 8px 12px; margin-bottom: 18px; color: var(--attenue); }
+  .perimetre { display: inline-flex; background: var(--carte); border: 1px solid var(--bord); border-radius: 999px; padding: 4px; gap: 2px; margin-bottom: 16px; }
+  .perimetre button { border: 0; background: none; border-radius: 999px; padding: 7px 16px; font-weight: 700; color: var(--attenue); }
+  .perimetre button.choisi { background: var(--accent); color: var(--accent-fg); }
+  [hidden] { display: none !important; }
+  @media (max-width: 820px) {
+    .cadre { grid-template-columns: 1fr; }
+    nav { position: fixed; bottom: 0; left: 0; right: 0; flex-direction: row; justify-content: space-around; padding: 6px;
+          background: var(--carte); border: 0; border-top: 1px solid var(--bord); z-index: 5; }
+    nav .marque, nav .bas { display: none; }
+    nav a { font-size: 12.5px; padding: 8px 6px; }
+    .chiffres { grid-template-columns: 1fr 1fr; } .deux { grid-template-columns: 1fr; }
+    .chiffre .valeur { font-size: 22px; }
+    main { padding-bottom: 90px; } .choix { padding-left: 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="cadre">
+  <nav>
+    <div class="marque">Joliment Géré</div>
+    <a href="#">Accueil</a>
+    <a href="#" class="actif">Comptes</a>
+    <a href="#">Documents</a>
+    <a href="#">Mails</a>
+    <a href="#">Questions</a>
+    <div class="bas"><button class="lien" id="theme">Thème clair / sombre</button></div>
+  </nav>
+
+  <main>
+    <div class="bandeau">Maquette : tous les montants et libellés sont inventés. Essaie « Tout le foyer / La maison / Le locatif », puis clique sur « Entrées », « Sorties », une catégorie ou une opération.</div>
+
+    <!-- ===== Vue principale ===== -->
+    <section id="vue-principale">
+      <div class="entete">
+        <h1>Comptes</h1>
+        <div class="mois"><button aria-label="Mois précédent">‹</button><span>Décembre 2026</span><button aria-label="Mois suivant">›</button></div>
+      </div>
+
+      <div class="perimetre" id="perimetre">
+        <button data-perimetre="tout" class="choisi">Tout le foyer</button>
+        <button data-perimetre="maison">La maison</button>
+        <button data-perimetre="locatif">Le locatif</button>
+      </div>
+
+      <div class="chiffres" id="chiffres"></div>
+
+      <div class="deux">
+        <div class="carte">
+          <p class="titre-carte">Entrées par origine</p>
+          <div id="liste-entrees"></div>
+        </div>
+        <div class="carte">
+          <p class="titre-carte">Sorties par catégorie</p>
+          <div id="liste-sorties"></div>
+        </div>
+      </div>
+
+      <div class="deux">
+        <div class="carte" id="a-venir"></div>
+        <div class="carte">
+          <p class="titre-carte">À regarder</p>
+          <div class="alerte"><span class="puce" style="background:var(--rouge)"></span><span class="texte">2 prélèvements rejetés ce mois<small>Électricité, assurance emprunteur</small></span><button class="lien">Voir</button></div>
+          <div class="alerte"><span class="puce" style="background:#f5a524"></span><span class="texte">3 abonnements encore prélevés<small>Marqués « à arrêter » · 87 € par mois, 1 044 € par an</small></span><button class="lien">Voir</button></div>
+          <div class="alerte"><span class="puce" style="background:#f5a524"></span><span class="texte">Box internet : + 6 € depuis octobre<small>39 € puis 45 € par mois</small></span><button class="lien">Voir</button></div>
+          <div class="alerte"><span class="puce" style="background:var(--accent)"></span><span class="texte">2 opérations à classer<small>L'appli n'est pas sûre de leur catégorie</small></span><button class="lien" data-ouvrir="a-classer">Classer</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Vue détail ===== -->
+    <section id="vue-detail" hidden>
+      <button class="retour" id="retour">‹ Comptes</button>
+      <div class="entete">
+        <div><h1 id="detail-titre"></h1><div class="note" id="detail-sous" style="color:var(--attenue);margin-top:4px"></div></div>
+        <div class="chiffre"><div class="valeur" id="detail-total"></div></div>
+      </div>
+      <div class="carte" id="detail-liste"></div>
+      <p class="mention">Clique sur une opération pour voir son compte et changer sa catégorie. Une correction devient une règle : les prochaines opérations du même émetteur seront classées pareil.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+// Données inventées pour la maquette.
+const CATEGORIES = ["Crédits", "Énergie", "Abonnements", "Courses", "Assurances", "Impôts et taxes", "Loisirs", "Santé", "Autre"];
+const OPS = [
+  { d: "01/12", l: "Salaire Jeff", c: "Salaires", b: "Boursorama", m: 2450, p: "m", sens: "e" },
+  { d: "01/12", l: "Salaire Morgane", c: "Salaires", b: "Société Générale", m: 1850, p: "m", sens: "e" },
+  { d: "02/12", l: "Loyer Chessy", c: "Loyers", b: "Caisse d'Épargne", m: 980, p: "l", sens: "e" },
+  { d: "03/12", l: "Loyer Louvroil F1", c: "Loyers", b: "Caisse d'Épargne", m: 520, p: "l", sens: "e" },
+  { d: "03/12", l: "Loyer Tonnerre", c: "Loyers", b: "BNP", m: 900, p: "l", sens: "e" },
+  { d: "02/12", l: "Remboursement mutuelle", c: "Autres", b: "Boursorama", m: 220, p: "m", sens: "e" },
+  { d: "01/12", l: "Crédit Chessy", c: "Crédits", b: "Caisse d'Épargne", m: 1210, p: "l", sens: "s" },
+  { d: "02/12", l: "Crédit Tonnerre", c: "Crédits", b: "BNP", m: 890, p: "l", sens: "s" },
+  { d: "02/12", l: "Gaz", c: "Énergie", b: "Boursorama", m: 278, p: "m", sens: "s" },
+  { d: "03/12", l: "Eau", c: "Énergie", b: "Boursorama", m: 142, p: "m", sens: "s" },
+  { d: "01/12", l: "Logiciel d'automatisation", c: "Abonnements", b: "Boursorama", m: 29, p: "m", sens: "s", arreter: true },
+  { d: "01/12", l: "Formulaires en ligne", c: "Abonnements", b: "Boursorama", m: 34, p: "m", sens: "s", arreter: true },
+  { d: "02/12", l: "Base de données en ligne", c: "Abonnements", b: "Boursorama", m: 24, p: "m", sens: "s", arreter: true },
+  { d: "02/12", l: "Vidéo à la demande", c: "Abonnements", b: "Société Générale", m: 18, p: "m", sens: "s" },
+  { d: "03/12", l: "Téléphones mobiles", c: "Abonnements", b: "Boursorama", m: 205, p: "m", sens: "s" },
+  { d: "01/12", l: "Supermarché", c: "Courses", b: "Société Générale", m: 186, p: "m", sens: "s" },
+  { d: "02/12", l: "Supermarché", c: "Courses", b: "Société Générale", m: 241, p: "m", sens: "s" },
+  { d: "03/12", l: "Marché", c: "Courses", b: "Boursorama", m: 213, p: "m", sens: "s" },
+  { d: "02/12", l: "Assurance auto", c: "Assurances", b: "BNP", m: 96, p: "m", sens: "s" },
+  { d: "03/12", l: "Taxe foncière (mensualité)", c: "Impôts et taxes", b: "Caisse d'Épargne", m: 412, p: "l", sens: "s" },
+  { d: "03/12", l: "CB 4471 PAIEMENT 03/12", c: null, b: "Boursorama", m: 64, p: "m", sens: "s" },
+  { d: "03/12", l: "PRLV SEPA REF 88213", c: null, b: "BNP", m: 119, p: "m", sens: "s" },
+  { d: "02/12", l: "Restaurant", c: "Loisirs", b: "Société Générale", m: 86, p: "m", sens: "s" },
+  { d: "01/12", l: "Autres dépenses du mois", c: "Autre", b: "Plusieurs comptes", m: 1063, p: "m", sens: "s" },
+];
+const euros = (n) => n.toLocaleString("fr-FR") + " €";
+const signe = (o) => (o.sens === "e" ? "+ " : "− ") + euros(o.m);
+
+// Regroupe les opérations d'un sens par catégorie, du plus gros au plus petit.
+function parCategorie(sens) {
+  const t = {};
+  for (const o of OPS.filter((o) => o.sens === sens && dansPerimetre(o))) t[o.c ?? "À classer"] = (t[o.c ?? "À classer"] ?? 0) + o.m;
+  return Object.entries(t).sort((a, b) => b[1] - a[1]);
+}
+function dessinerListe(id, sens) {
+  const lignes = parCategorie(sens);
+  if (!lignes.length) return void (document.getElementById(id).innerHTML = '<p class="mention">Rien ce mois-ci.</p>');
+  const max = lignes[0][1];
+  document.getElementById(id).innerHTML = lignes.map(([nom, total]) =>
+    `<button class="ligne" data-categorie="${nom}" data-sens="${sens}">
+       <span class="libelle">${nom}<div class="jauge"><i style="width:${Math.round(total / max * 100)}%"></i></div></span>
+       <span class="montant">${euros(total)}</span><span>›</span></button>`).join("");
+}
+// Prélèvements attendus d'ici la fin du mois (inventés), avec leur périmètre.
+const A_VENIR = [
+  { d: "05/12", l: "Crédit maison", b: "Caisse d'Épargne", m: 890, p: "m" },
+  { d: "08/12", l: "Électricité", b: "Boursorama", m: 142, p: "m", estime: true },
+  { d: "12/12", l: "Box internet", b: "Boursorama", m: 45, p: "m" },
+  { d: "15/12", l: "Crédit Louvroil", b: "Caisse d'Épargne", m: 410, p: "l" },
+  { d: "20/12", l: "Assurance habitation", b: "BNP", m: 163, p: "m" },
+  { d: "22/12", l: "Assurance propriétaire Chessy", b: "BNP", m: 38, p: "l" },
+];
+const SOLDE = 12480;
+let perimetre = "tout";
+const dansPerimetre = (o) => perimetre === "tout" || o.p === (perimetre === "maison" ? "m" : "l");
+const somme = (liste) => liste.reduce((s, o) => s + o.m, 0);
+
+// Redessine tout l'écran principal pour le périmètre choisi.
+function dessiner() {
+  const entrees = somme(OPS.filter((o) => o.sens === "e" && dansPerimetre(o)));
+  const sorties = somme(OPS.filter((o) => o.sens === "s" && dansPerimetre(o)));
+  const aVenir = A_VENIR.filter(dansPerimetre), totalAVenir = somme(aVenir);
+  const resultat = entrees - sorties;
+  // Le solde et le « reste du mois » n'existent que pour tout le foyer : les comptes sont communs.
+  const premieres = perimetre === "tout"
+    ? `<div class="carte chiffre vedette"><div class="nom">Reste du mois</div><div class="valeur">${euros(SOLDE - totalAVenir)}</div>
+         <div class="note">Solde ${euros(SOLDE)} moins ${euros(totalAVenir)} à venir</div></div>
+       <div class="carte chiffre"><div class="nom">Solde des comptes</div><div class="valeur">${euros(SOLDE)}</div>
+         <div class="note">4 banques, à jour ce matin</div></div>`
+    : `<div class="carte chiffre vedette"><div class="nom">Résultat du mois</div>
+         <div class="valeur">${resultat >= 0 ? "+ " : "− "}${euros(Math.abs(resultat))}</div>
+         <div class="note">${perimetre === "locatif" ? "Loyers moins crédits, charges et taxes" : "Revenus moins dépenses de la maison"}</div></div>
+       <div class="carte chiffre"><div class="nom">Encore à venir</div><div class="valeur">− ${euros(totalAVenir)}</div>
+         <div class="note">${aVenir.length} prélèvements d'ici la fin du mois</div></div>`;
+  document.getElementById("chiffres").innerHTML = premieres +
+    `<button class="carte chiffre" data-ouvrir="entrees"><div class="nom"><span>Entrées</span><span>›</span></div>
+       <div class="valeur plus">+ ${euros(entrees)}</div><div class="note">ce mois-ci</div></button>
+     <button class="carte chiffre" data-ouvrir="sorties"><div class="nom"><span>Sorties</span><span>›</span></div>
+       <div class="valeur moins">− ${euros(sorties)}</div><div class="note">ce mois-ci</div></button>`;
+  dessinerListe("liste-entrees", "e");
+  dessinerListe("liste-sorties", "s");
+  document.getElementById("a-venir").innerHTML =
+    `<p class="titre-carte">À venir d'ici la fin du mois · − ${euros(totalAVenir)}</p>` +
+    aVenir.map((o) => `<div class="ligne"><span class="date">${o.d}</span><span class="libelle">${o.l}<small>${o.b} · tous les mois</small></span>
+      ${o.estime ? '<span class="pastille estime">estimé</span>' : ""}<span class="montant">− ${euros(o.m)}</span></div>`).join("") +
+    `<p class="mention">Prévu d'après les mois passés. « Estimé » : le montant varie d'un mois à l'autre. Un prélèvement nouveau n'apparaît pas ici.</p>`;
+}
+dessiner();
+
+// Ouvre la vue détail avec un titre et une liste d'opérations.
+function ouvrir(titre, ops) {
+  const total = ops.reduce((s, o) => s + (o.sens === "e" ? o.m : -o.m), 0);
+  document.getElementById("detail-titre").textContent = titre;
+  document.getElementById("detail-sous").textContent = ops.length + " opérations · décembre 2026";
+  const t = document.getElementById("detail-total");
+  t.textContent = (total >= 0 ? "+ " : "− ") + euros(Math.abs(total));
+  t.className = "valeur " + (total >= 0 ? "plus" : "moins");
+  document.getElementById("detail-liste").innerHTML = ops.map((o, i) =>
+    `<button class="ligne" data-op="${i}"><span class="date">${o.d}</span>
+       <span class="libelle">${o.l}<small>${o.b} · ${o.p === "l" ? "locatif" : "maison"}</small></span>
+       ${o.arreter ? '<span class="pastille estime">à arrêter</span>' : ""}
+       <span class="pastille">${o.c ?? "à classer"}</span>
+       <span class="montant ${o.sens === "e" ? "plus" : ""}">${signe(o)}</span></button>
+     <div class="choix" hidden>${CATEGORIES.map((c) => `<button class="${c === o.c ? "choisi" : ""}">${c}</button>`).join("")}</div>`).join("");
+  document.getElementById("vue-principale").hidden = true;
+  document.getElementById("vue-detail").hidden = false;
+  window.scrollTo(0, 0);
+}
+document.addEventListener("click", (e) => {
+  const cible = e.target.closest("[data-perimetre],[data-ouvrir],[data-categorie],[data-op],.choix button,#retour,#theme");
+  if (!cible) return;
+  if (cible.id === "theme") return document.documentElement.classList.toggle("dark");
+  if (cible.dataset.perimetre) {
+    perimetre = cible.dataset.perimetre;
+    for (const b of cible.parentElement.children) b.classList.toggle("choisi", b === cible);
+    return dessiner();
+  }
+  if (cible.id === "retour") {
+    document.getElementById("vue-detail").hidden = true;
+    document.getElementById("vue-principale").hidden = false;
+    return;
+  }
+  if (cible.dataset.ouvrir === "entrees") return ouvrir("Entrées", OPS.filter((o) => o.sens === "e" && dansPerimetre(o)));
+  if (cible.dataset.ouvrir === "sorties") return ouvrir("Sorties", OPS.filter((o) => o.sens === "s" && dansPerimetre(o)));
+  if (cible.dataset.ouvrir === "a-classer") return ouvrir("À classer", OPS.filter((o) => !o.c));
+  if (cible.dataset.categorie) {
+    const nom = cible.dataset.categorie;
+    return ouvrir(nom, OPS.filter((o) => o.sens === cible.dataset.sens && dansPerimetre(o) && (o.c ?? "À classer") === nom));
+  }
+  if (cible.dataset.op !== undefined) return void (cible.nextElementSibling.hidden = !cible.nextElementSibling.hidden);
+  // Choix d'une catégorie : simple retour visuel dans la maquette.
+  for (const b of cible.parentElement.children) b.classList.toggle("choisi", b === cible);
+  cible.parentElement.previousElementSibling.querySelector(".pastille:last-of-type").textContent = cible.textContent;
+});
+</script>
+</body>
+</html>

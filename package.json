@@ -20,6 +20,7 @@
     "jg:utilisateur": "tsx scripts/creer-utilisateur.ts",
     "jg:secret": "tsx scripts/definir-secret.ts",
     "jg:questions-reference": "tsx scripts/questions-reference.ts",
+    "jg:import-classeur": "tsx scripts/import-classeur.ts",
     "jg:reclasser-images": "tsx scripts/reclasser-images-mails.ts",
     "test:bats": "bats tests/bats"
   },
@@ -31,6 +32,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "drizzle-orm": "^0.45.4",
+    "exceljs": "^4.4.0",
     "imapflow": "^2.12.2",
     "lucide-react": "^1.82.0",
     "mailparser": "^3.15.0",
