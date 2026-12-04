@@ -114,9 +114,10 @@ Toutes les dates en `timestamptz`, les montants en centimes entiers signés (né
 Noms indicatifs : le schéma détaillé est **[Builder]**.
 
 - `compte_bancaire` : banque, libellé, titulaire (`commun`, `jeff`, `morgane`), type (courant, épargne), actif.
-- `bien` : nom, type (`residence_principale` ou `locatif`). Liste initiale tirée de la spec et du classeur : BCR
-  (résidence principale), Chessy, Chessy G1, Magny, Beaumont, Tonnerre, Louvroil F1, Louvroil F2, Rugny, Chevilly. Entité
-  minimale ici, enrichie au Bloc 5 (baux, locataires).
+- `bien` : nom, type (`residence_principale` ou `locatif`). Liste initiale **[corrigée par Jeff le 04/12/2026]** : BCR
+  (résidence principale), Chessy, Magny (vendu, gardé pour l'historique), Beaumont, Tonnerre, Louvroil F1, Louvroil F2,
+  Rugny. Chessy G1 et Chevilly, cités par la spec du 28/11/2026, n'appartiennent pas au foyer et ne sont plus gérés :
+  ils ne sont pas créés. Entité minimale ici, enrichie au Bloc 5 (baux, locataires, date de vente).
 - `categorie` : nom, **nature** (revenu, charge, travaux, acquisition, vie courante, confort, épargne, transfert interne,
   régularisation, divers) et **nature fiscale** facultative (§11).
 - `operation` : compte, date, **précision de la date** (`jour` ou `mois`), montant, libellé d'origine, libellé normalisé,

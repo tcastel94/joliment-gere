@@ -10,7 +10,7 @@ Légende : **[Décidé]** = choisi par Jeff/Morgane · **[Proposition]** = choix
 
 ## 1. Intention et pourquoi
 
-Le foyer JMNOLI (Jeff et Morgane) gère une maison (Brie-Comte-Robert), un parc locatif (Chessy, Louvroil F1/F2, Rugny, Beaumont-du-Gâtinais, Tonnerre, Chessy G1, Paris, Chevilly) et de nombreux comptes, crédits, contrats et fournisseurs.
+Le foyer JMNOLI (Jeff et Morgane) gère une maison (Brie-Comte-Robert), un parc locatif (Chessy, Louvroil F1/F2, Rugny, Beaumont-du-Gâtinais, Tonnerre ; Magny, vendu, pour l'historique ; liste corrigée par Jeff le 04/12/2026) et de nombreux comptes, crédits, contrats et fournisseurs.
 
 Le classeur `BUDGET JMNOLI.xlsx` (14 onglets, 2019 → 2026) prouve que la méthode est bonne, mais **la saisie manuelle a décroché** : grand livre arrêté en 2023, import des réservations arrêté mi-2026. Conséquences constatées le 28/11/2026 en lisant la boîte jmnolihome :
 

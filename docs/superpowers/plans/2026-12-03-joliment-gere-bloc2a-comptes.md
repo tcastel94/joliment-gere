@@ -123,8 +123,8 @@ docs/exploitation.md (partie « Bloc 2a ») · docs/recette/bloc-2a.md · CLAUDE
 - [ ] **Step 2 :** `pnpm test tests/integration/conventions-base.test.ts` → FAIL (table absente).
 - [ ] **Step 3 :** écrire les deux fichiers de schéma, `pnpm db:generate`, puis la migration manuelle : insertion
   `ON CONFLICT DO NOTHING` de la catégorie `Transfert interne` et des biens du §6 de la spec (`BCR` en résidence
-  principale ; `Chessy`, `Chessy G1`, `Magny`, `Beaumont`, `Tonnerre`, `Louvroil F1`, `Louvroil F2`, `Rugny`,
-  `Chevilly` en locatif).
+  principale ; `Chessy`, `Magny`, `Beaumont`, `Tonnerre`, `Louvroil F1`, `Louvroil F2`, `Rugny` en locatif ; liste
+  corrigée par Jeff le 04/12/2026, sans `Chessy G1` ni `Chevilly`).
 - [ ] **Step 4 :** même commande → PASS, y compris les tests existants sur `timestamptz` et l'absence de `numeric`.
 - [ ] **Step 5 :** commit `feat(comptes): schéma des comptes, opérations, règles et crédits`.
 
