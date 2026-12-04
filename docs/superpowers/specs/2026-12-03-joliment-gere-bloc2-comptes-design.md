@@ -199,7 +199,9 @@ ses jours** est couvert pour chaque compte suivi, depuis le début du suivi du c
 aujourd'hui. Un mois couvert **en partie** est donc incomplet, **y compris le mois du premier jour d'un export** :
 un export qui commence le 15 laisse les jours du 1er au 14 sans couverture, et le mois est marqué incomplet avec le nom
 du compte. Seule exception, le compte créé par son premier export : son suivi commence à sa première opération, et les
-jours d'avant ne lui manquent pas.
+jours d'avant ne lui manquent pas. **Amendement du 04/12/2026 (revue finale, I-5)** : le jour du dépôt n'est
+jamais compté couvert, même si l'export annonce ce jour pour fin (la journée n'est pas finie) : la couverture d'un
+import s'arrête au plus tard à la veille du dépôt, en heure de Paris.
 
 Dès maintenant, sans attendre l'appli : **refaire un export OFX par compte avant que la fenêtre de chaque banque ne
 glisse** (tous les trois mois pour la Société Générale), et conserver les fichiers hors dépôt. Un mois sorti de la
@@ -233,6 +235,10 @@ date B, au centime. Conséquences :
   (amendement du 03/12/2026) : une banque peut inscrire après coup une opération datée d'un jour déjà exporté ; sans
   cette sortie, le compte resterait bloqué pour toujours. L'écart n'est jamais accepté en silence. Cause la plus probable : un export qui ne recouvre pas le précédent (il manque des jours
   entre les deux), d'où la consigne d'exporter avec recouvrement.
+  **Amendement du 04/12/2026 (revue finale, I-6)** : une opération inscrite après l'export, mais datée d'un jour déjà
+  exporté (jusqu'au jour A du solde de référence), n'est pas dans le solde A. Le contrôle ajoute donc à l'attendu les
+  opérations **ajoutées par l'import en cours** dont le jour est dans la période du relevé de référence (de son premier
+  jour à A compris) : un ajout tardif ne fait plus d'écart, un vrai trou en fait toujours un.
 - Boursorama ne fournit qu'un solde « disponible », qui peut différer du solde comptable (opérations de carte en
   attente). **[Builder, à mesurer sur deux exports réels successifs]** : si l'écart n'est pas nul et stable, le
   contrôle est désactivé pour cette banque et le compte rendu l'indique ; il n'est jamais « ajusté » pour passer.

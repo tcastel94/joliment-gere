@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { importerOfx, TAILLE_MAX_RELEVE, type IssueImport, type NouveauCompte } from "@/lib/comptes/import-ofx";
-import { instantDuJour } from "@/lib/comptes/libelle";
+import { instantDuJour, jourDeParis } from "@/lib/comptes/libelle";
 import { db } from "@/lib/db";
 import { compteBancaire, importFichier, journalAudit, operation, utilisateur } from "@/lib/db/schema";
 
@@ -301,6 +301,53 @@ describe("contrôle par les soldes", () => {
     expect(JSON.stringify(audit)).not.toMatch(/1234|12,34|12\.34|45766/);
   });
 
+  test("I-6 : une opération inscrite après coup le jour du solde de référence ne crée plus d'écart", async () => {
+    // Premier export : du 1er au 10 mai, solde 1 000,00 € le 10 (pris à l'export, avant une sortie de 7,00 € inscrite
+    // plus tard ce jour-là).
+    const premier = Array.from({ length: 10 }, (_, i) => ({ jour: jour(2024, 5, i + 1), montant: "-10.00" }));
+    importe(await importerOfx(genererOfx({ ops: premier, solde: { montant: "1000.00", jour: "2024-05-10" } }), uid, { nouveauCompte: NOUVEAU }));
+    // Second export, du 10 au 20 : il montre la sortie tardive du 10 (-7,00), puis une sortie de 5,00 € par jour.
+    const second = [
+      { jour: "2024-05-10", montant: "-10.00" },
+      { jour: "2024-05-10", montant: "-7.00" },
+      ...Array.from({ length: 10 }, (_, i) => ({ jour: jour(2024, 5, i + 11), montant: "-5.00" })),
+    ];
+    // 1 000,00 − 7,00 − 50,00 = 943,00
+    const r = importe(await importerOfx(genererOfx({ ops: second, solde: { montant: "943.00", jour: "2024-05-20" } }), uid));
+    expect(r).toMatchObject({ ajoutees: 11, dejaConnues: 1, controle: "ok" });
+  });
+
+  test("I-6 : avec une opération tardive le jour A, un vrai trou après A reste un écart", async () => {
+    const premier = Array.from({ length: 10 }, (_, i) => ({ jour: jour(2024, 5, i + 1), montant: "-10.00" }));
+    importe(await importerOfx(genererOfx({ ops: premier, solde: { montant: "1000.00", jour: "2024-05-10" } }), uid, { nouveauCompte: NOUVEAU }));
+    // Le second export montre la sortie tardive du 10 mais commence ensuite au 15 : la sortie du 12 (-12,34) manque.
+    const second = [
+      { jour: "2024-05-10", montant: "-7.00" },
+      ...Array.from({ length: 6 }, (_, i) => ({ jour: jour(2024, 5, i + 15), montant: "-5.00" })),
+    ];
+    // Banque : 1 000,00 − 7,00 − 12,34 − 30,00 = 950,66 ; la base n'a pas les 12,34.
+    const r = await importerOfx(genererOfx({ ops: second, solde: { montant: "950.66", jour: "2024-05-20" } }), uid);
+    expect(r).toMatchObject({ etat: "ecart", ecartCentimes: -1234 });
+  });
+
+  test("I-6 : un export qui commence avant le précédent (passé comblé) ne crée pas d'écart", async () => {
+    // Premier export du 10 au 15 mai, solde le 15 ; le second, plus long, reprend aussi du 1er au 9 (absents de la base,
+    // mais déjà dans le solde du 15) : ils ne sont pas « inscrits après coup ».
+    const premier = Array.from({ length: 6 }, (_, i) => ({ jour: jour(2024, 5, i + 10), montant: "-10.00" }));
+    importe(
+      await importerOfx(genererOfx({ debut: "2024-05-10", fin: "2024-05-15", ops: premier, solde: { montant: "1000.00", jour: "2024-05-15" } }), uid, {
+        nouveauCompte: NOUVEAU,
+      }),
+    );
+    const second = [
+      ...Array.from({ length: 9 }, (_, i) => ({ jour: jour(2024, 5, i + 1), montant: "-3.00" })),
+      ...premier,
+      ...Array.from({ length: 5 }, (_, i) => ({ jour: jour(2024, 5, i + 16), montant: "-5.00" })),
+    ];
+    const r = importe(await importerOfx(genererOfx({ ops: second, solde: { montant: "975.00", jour: "2024-05-20" } }), uid));
+    expect(r).toMatchObject({ ajoutees: 14, dejaConnues: 6, controle: "ok" });
+  });
+
   test("solde annoncé plus haut que prévu → écart positif, « supérieur »", async () => {
     const premier = [{ jour: "2024-08-01", montant: "-10.00" }];
     importe(
@@ -317,6 +364,37 @@ describe("contrôle par les soldes", () => {
     const r = importe(await importerOfx(lire("xml-220.ofx"), uid, { nouveauCompte: NOUVEAU }));
     expect(r).toMatchObject({ ajoutees: 6, controle: "non_controle", typeSolde: "disponible" });
     expect((await compter()).operations).toBe(6);
+  });
+});
+
+describe("I-5 : couverture d'un relevé", () => {
+  test("le jour du dépôt n'est jamais compté couvert : fin = veille du dépôt (heure de Paris)", async () => {
+    const aujourdhui = jourDeParis(new Date());
+    const veille = jourDeParis(new Date(instantDuJour(aujourdhui).getTime() - 12 * 3600 * 1000));
+    const r = importe(
+      await importerOfx(
+        genererOfx({ debut: "2024-05-01", fin: aujourdhui, ops: [{ jour: "2024-05-02", montant: "-1.00" }, { jour: aujourdhui, montant: "-2.00" }] }),
+        uid,
+        { nouveauCompte: NOUVEAU },
+      ),
+    );
+    expect(r.fin).toBe(veille);
+    const [ligne] = await db.select().from(importFichier);
+    expect(ligne!.finAt).toEqual(instantDuJour(veille));
+    // L'opération du jour est bien importée : seule la couverture s'arrête à la veille.
+    expect((await compter()).operations).toBe(2);
+  });
+
+  test("sans date de fin dans le fichier, la dernière opération du jour ne couvre pas non plus le jour du dépôt", async () => {
+    const aujourdhui = jourDeParis(new Date());
+    const veille = jourDeParis(new Date(instantDuJour(aujourdhui).getTime() - 12 * 3600 * 1000));
+    const r = importe(await importerOfx(genererOfx({ ops: [{ jour: "2024-05-02", montant: "-1.00" }, { jour: aujourdhui, montant: "-2.00" }] }), uid, { nouveauCompte: NOUVEAU }));
+    expect(r.fin).toBe(veille);
+  });
+
+  test("une fin antérieure à la veille est gardée telle quelle", async () => {
+    const r = importe(await importerOfx(genererOfx({ debut: "2024-05-01", fin: "2024-05-31", ops: [{ jour: "2024-05-02", montant: "-1.00" }] }), uid, { nouveauCompte: NOUVEAU }));
+    expect(r).toMatchObject({ debut: "2024-05-01", fin: "2024-05-31" });
   });
 });
 

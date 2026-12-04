@@ -86,6 +86,12 @@ function jourSuivant(jour: string): string {
   return new Date(Date.UTC(a!, m! - 1, j! + 1)).toISOString().slice(0, 10);
 }
 
+/** "2024-02-01" → "2024-01-31". */
+function jourPrecedent(jour: string): string {
+  const [a, m, j] = jour.split("-").map(Number);
+  return new Date(Date.UTC(a!, m! - 1, j! - 1)).toISOString().slice(0, 10);
+}
+
 /** Plus petit et plus grand jour d'une liste d'opérations (les jours "AAAA-MM-JJ" se comparent comme des textes). */
 function bornes(ops: OperationOfx[]): { min: string; max: string } | null {
   if (ops.length === 0) return null;
@@ -241,15 +247,22 @@ async function dejaEnBase(tx: Tx, compteId: string, min: string, max: string): P
  * compte (toutes sources) des jours ]A, B] = solde B du fichier, au centime. Un import « écart accepté » sert de
  * référence comme les autres (son solde est celui de la banque). Renvoie le résultat, ou l'écart non nul, signé :
  * solde annoncé − solde attendu.
+ *
+ * Opérations inscrites après coup (revue finale I-6) : le solde A est pris au moment de l'export ; une opération
+ * inscrite plus tard, mais datée d'un jour déjà exporté, n'y figure pas et arrive dans le fichier suivant. Sont donc
+ * ajoutées à l'attendu les opérations INSÉRÉES PAR CET IMPORT (`importId`) dont le jour est dans la période du relevé
+ * de référence, de son premier jour à A compris. Celles d'avant cette période ne le sont pas : elles comblent un passé
+ * jamais exporté, que le solde A contenait déjà. Un vrai trou après A reste un écart.
  */
 async function controlerSoldes(
   tx: Tx,
   compteId: string,
   solde: ReleveOfx["solde"],
+  importId: string,
 ): Promise<"ok" | "premier_import" | "non_controle" | { ecart: number }> {
   if (!solde || solde.type === "disponible") return "non_controle";
   const [precedent] = await tx
-    .select({ centimes: importFichier.soldeFinCentimes, at: importFichier.soldeFinAt })
+    .select({ centimes: importFichier.soldeFinCentimes, at: importFichier.soldeFinAt, debut: importFichier.debutAt })
     .from(importFichier)
     .where(
       and(
@@ -263,6 +276,7 @@ async function controlerSoldes(
     .orderBy(desc(importFichier.soldeFinAt), desc(importFichier.creeAt))
     .limit(1);
   if (!precedent?.at || precedent.centimes === null) return "premier_import";
+  const lendemainDeA = instantDuJour(jourSuivant(jourDeParis(precedent.at)));
 
   const [{ somme } = { somme: "0" }] = await tx
     .select({ somme: sql<string>`coalesce(sum(${operation.montantCentimes}), 0)::bigint` })
@@ -270,11 +284,21 @@ async function controlerSoldes(
     .where(
       and(
         eq(operation.compteId, compteId),
-        gte(operation.dateOperation, instantDuJour(jourSuivant(jourDeParis(precedent.at)))),
+        gte(operation.dateOperation, lendemainDeA),
         lt(operation.dateOperation, instantDuJour(jourSuivant(solde.jour))),
       ),
     );
-  const sommeCentimes = Number(somme);
+  const [{ tardives } = { tardives: "0" }] = await tx
+    .select({ tardives: sql<string>`coalesce(sum(${operation.montantCentimes}), 0)::bigint` })
+    .from(operation)
+    .where(
+      and(
+        eq(operation.importId, importId),
+        gte(operation.dateOperation, precedent.debut),
+        lt(operation.dateOperation, lendemainDeA),
+      ),
+    );
+  const sommeCentimes = Number(somme) + Number(tardives);
   if (!Number.isSafeInteger(sommeCentimes)) throw new Error("Somme des opérations hors des entiers sûrs.");
   const ecart = solde.centimes - (precedent.centimes + sommeCentimes);
   return ecart === 0 ? "ok" : { ecart };
@@ -314,10 +338,14 @@ async function importerDansTransaction(
   const ecartees = releve.operations.length - gardees.length;
 
   // Période couverte : celle annoncée par le fichier, sinon celle de ses opérations, sinon le jour du solde.
-  // `finAt` est l'instant de minuit du dernier jour : ce jour est couvert en entier (borne incluse).
+  // `finAt` est l'instant de minuit du dernier jour : ce jour est couvert en entier (borne incluse). Le jour du dépôt
+  // n'est jamais compté couvert (revue finale I-5) : la journée n'est pas finie, une opération peut encore y être
+  // inscrite ; la fin est donc au plus la veille du dépôt, en heure de Paris.
   const b = bornes(releve.operations);
   const debut = releve.debut ?? b?.min ?? releve.solde!.jour;
-  const fin = releve.fin ?? b?.max ?? releve.solde!.jour;
+  const finAnnoncee = releve.fin ?? b?.max ?? releve.solde!.jour;
+  const veilleDuDepot = jourPrecedent(jourDeParis(new Date()));
+  const fin = finAnnoncee < veilleDuDepot ? finAnnoncee : veilleDuDepot;
 
   const ligne: LigneImport = {
     sha256,
@@ -382,7 +410,7 @@ async function importerDansTransaction(
   const ajoutees = operationIds.length;
   const dejaConnues = gardees.length - ajoutees;
 
-  const resultatControle = await controlerSoldes(tx, compte.id, releve.solde);
+  const resultatControle = await controlerSoldes(tx, compte.id, releve.solde, importId);
   let controle: Controle;
   let ecartCentimes: number | null = null;
   if (typeof resultatControle === "string") {
