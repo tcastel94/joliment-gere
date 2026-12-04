@@ -8,7 +8,7 @@
 // Rien n'est journalisé ni écrit dans les logs qui contienne un libellé, un montant, un nom de fichier ou un numéro
 // de compte : le journal d'audit ne reçoit que des compteurs.
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { journaliser } from "@/lib/audit";
 import { empreinteOperation } from "@/lib/comptes/empreinte";
 import { instantDuJour, jourDeParis, normaliserLibelle } from "@/lib/comptes/libelle";
@@ -40,7 +40,12 @@ export type IssueImport =
       /** Nature du solde de fin du fichier (null : le fichier n'en donne pas) ; un solde disponible n'est pas contrôlé. */
       typeSolde: "comptable" | "disponible" | null;
     }
-  | { etat: "compte_inconnu"; finNumero: string /* 4 derniers caractères */ }
+  | {
+      etat: "compte_inconnu";
+      finNumero: string /* 4 derniers caractères */;
+      /** Le fichier contient des opérations d'avant la bascule (01/01/2024) : risque de doublon avec le classeur. */
+      avantBascule: boolean;
+    }
   | { etat: "refuse"; message: string }
   /** Le solde ne raccorde pas : rien n'est importé, sauf nouvel appel avec `accepterEcart`. */
   | { etat: "ecart"; ecartCentimes: number /* signé : solde annoncé − solde attendu */; message: string };
@@ -217,7 +222,31 @@ async function resoudreCompte(
   }
 
   const numero = identifiant.slice(identifiant.indexOf(":") + 1);
-  return { issue: { etat: "compte_inconnu", finNumero: numero.slice(-4) } };
+  const avantBascule = releve.operations.some((o) => instantDuJour(o.jour) < BASCULE);
+  return { issue: { etat: "compte_inconnu", finNumero: numero.slice(-4), avantBascule } };
+}
+
+export type CompteARattacher = { id: string; libelle: string; banque: string; classeur: boolean };
+
+/**
+ * Comptes proposés à la question « À quel compte appartient ce relevé ? » : encore sans numéro et OUVERTS (sans
+ * clôture, ou clôture à venir ; mineur 6 : un compte fermé n'a plus de relevé), triés par libellé. `classeur` : le
+ * compte porte des opérations du classeur (l'écran prévient alors qu'un fichier d'avant 2024 associé à un « Nouveau
+ * compte » compterait ces mois deux fois).
+ */
+export async function comptesARattacher(): Promise<CompteARattacher[]> {
+  const lignes = await db
+    .select({
+      id: compteBancaire.id,
+      libelle: compteBancaire.libelle,
+      banque: compteBancaire.banque,
+      // Colonne qualifiée à la main : dans une sous-requête, Drizzle écrirait `"id"` seul (celui de `operation`).
+      classeur: sql<boolean>`exists (select 1 from operation o where o.compte_id = "compte_bancaire"."id" and o.source = 'classeur')`,
+    })
+    .from(compteBancaire)
+    .where(and(isNull(compteBancaire.identifiantOfx), or(isNull(compteBancaire.closAt), gt(compteBancaire.closAt, sql`now()`))))
+    .orderBy(asc(compteBancaire.libelle), asc(compteBancaire.id));
+  return lignes;
 }
 
 /** Nombre d'opérations de source `fichier` déjà en base pour ce compte, par clé "jour|montant", sur la période. */

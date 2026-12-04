@@ -1,6 +1,7 @@
 // Tests d'intégration de l'import du grand livre (spec Bloc 2 §7) : import à blanc sans écriture, refus tant qu'il
 // reste une décision, import complet (totaux par année et par compte au centime), idempotence, corrections manuelles
-// conservées (Review Focus 4), ligne retirée du classeur, opérations de source « fichier » intactes.
+// conservées (Review Focus 4), ligne retirée du classeur, opérations de source « fichier » intactes, refus tant que des
+// relevés d'avant 2024 sont en base (I-3), nature des catégories et type des biens corrigés à la relance (I-4).
 // Le classeur est fabriqué ici avec exceljs : comptes, catégories, libellés et montants inventés.
 import ExcelJS from "exceljs";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -177,7 +178,7 @@ describe("import à blanc", () => {
     expect(await nombreOperations()).toBe(0);
     const { application, ...reel } = await importerClasseur(octets, c, true);
     expect(reel).toEqual(blanc);
-    expect(application).toEqual({ nouvelles: attendues(lignes).length, misesAJour: 0, supprimees: 0, conservees: 0 });
+    expect(application).toEqual({ nouvelles: attendues(lignes).length, misesAJour: 0, supprimees: 0, conservees: 0, categoriesModifiees: 0, biensModifies: 0 });
   });
 
   test("appliquer avec une décision restante → lève, rien n'est écrit", async () => {
@@ -312,7 +313,7 @@ describe("relance après corrections (Review Focus 4)", () => {
     await db.delete(regleCategorisation);
 
     const r = await importerClasseur(octets, c, true);
-    expect(r.application).toEqual({ nouvelles: 0, misesAJour: 0, supprimees: 0, conservees: 0 });
+    expect(r.application).toEqual({ nouvelles: 0, misesAJour: 0, supprimees: 0, conservees: 0, categoriesModifiees: 0, biensModifies: 0 });
     const apres = await db.select().from(operation).where(eq(operation.libelleOrigine, "Sans catégorie"));
     expect(apres).toHaveLength(5);
     expect(apres.every((o) => o.etat === "sur" && o.categorieId === cat!.id)).toBe(true);
@@ -341,7 +342,7 @@ describe("relance après corrections (Review Focus 4)", () => {
     const modifiees = lignes.map((l) => (l.sous === "Loyer exemple" && l.annee === 2019 && l.mois === 1 ? { ...l, centimes: 65099 } : l));
     const octets2 = await fabriquer(modifiees);
     const r = await importerClasseur(octets2, await correspondancePour(modifiees, octets2), true);
-    expect(r.application).toEqual({ nouvelles: 1, misesAJour: 0, supprimees: 0, conservees: 1 });
+    expect(r.application).toEqual({ nouvelles: 1, misesAJour: 0, supprimees: 0, conservees: 1, categoriesModifiees: 0, biensModifies: 0 });
     expect(await db.select().from(operation).where(eq(operation.id, loyer!.id))).toHaveLength(1);
     const audit = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.import_classeur")).orderBy(asc(journalAudit.creeAt));
     expect(audit.at(-1)!.details).toMatchObject({ nouvelles: 1, supprimees: 0, conservees: 1, misesAJour: 0 });
@@ -384,5 +385,123 @@ describe("relance après corrections (Review Focus 4)", () => {
     expect(importIds).toEqual([{ id: dernier!.id }]);
     const audit = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.import_classeur")).orderBy(asc(journalAudit.creeAt));
     expect(audit.at(-1)!.details).toMatchObject({ supprimees: 1 });
+  });
+});
+
+/** Une opération de source « fichier » (relevé bancaire) datée du jour donné, sur un compte créé pour l'occasion. */
+async function operationDeReleve(jour: string, libelleCompte = "Compte relevé exemple"): Promise<void> {
+  const [compte] = await db
+    .insert(compteBancaire)
+    .values({ banque: "Banque Exemple", libelle: libelleCompte, titulaire: "commun", type: "courant", identifiantOfx: `20000:${libelleCompte}`, suiviDepuis: instantDuJour("2023-01-01") })
+    .returning({ id: compteBancaire.id });
+  const [ofx] = await db
+    .insert(importFichier)
+    .values({ sha256: `releve-${libelleCompte}-${jour}`, type: "ofx", compteId: compte!.id, debutAt: instantDuJour(jour), finAt: instantDuJour(jour), lues: 1, importees: 1, dejaConnues: 0, ecartees: 0, controle: "premier_import" })
+    .returning({ id: importFichier.id });
+  await db.insert(operation).values({
+    compteId: compte!.id,
+    dateOperation: instantDuJour(jour),
+    precisionDate: "jour",
+    montantCentimes: -4321,
+    libelleOrigine: "CB Commerce Exemple",
+    libelleNormalise: "CB COMMERCE EXEMPLE",
+    etat: "a_classer",
+    source: "fichier",
+    importId: ofx!.id,
+    empreinte: `releve-${libelleCompte}-${jour}`,
+  });
+}
+
+describe("I-3 : relevés d'avant 2024 déjà en base", () => {
+  test("appliquer refuse, en donnant le nombre d'opérations et de comptes (ni libellé ni montant) ; rien n'est écrit", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    await operationDeReleve("2023-06-15", "Relevé un");
+    await operationDeReleve("2023-11-02", "Relevé deux");
+    await operationDeReleve("2024-01-01", "Relevé trois"); // le jour de la bascule ne compte pas
+    const erreur = await importerClasseur(octets, c, true).catch((e: unknown) => e);
+    expect(erreur).toBeInstanceOf(ErreurClasseur);
+    expect((erreur as Error).message).toBe(
+      "Refusé : 2 opérations de relevés bancaires sont datées d'avant 2024, sur 2 comptes : le classeur compterait ces mois " +
+        "une seconde fois. Réparez d'abord le rattachement (docs/exploitation.md, « Réparer un rattachement de relevé »), " +
+        "ou, si ces comptes ne sont pas dans le classeur, relancez avec --malgre-releves-avant-2024.",
+    );
+    expect((erreur as Error).message).not.toMatch(/Relevé|43,21|4321|COMMERCE/);
+    expect(await db.select().from(operation).where(eq(operation.source, "classeur"))).toHaveLength(0);
+  });
+
+  test("à blanc : le même constat figure dans le compte rendu ; avec l'option explicite, l'import passe", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    await operationDeReleve("2023-06-15");
+    expect((await importerClasseur(octets, c, false)).relevesAvantBascule).toEqual({ operations: 1, comptes: 1 });
+    const r = await importerClasseur(octets, c, true, { malgreRelevesAvantBascule: true });
+    expect(r.application!.nouvelles).toBe(attendues(lignes).length);
+  });
+
+  test("aucun relevé d'avant 2024 : rien à signaler", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    await operationDeReleve("2024-03-01");
+    expect((await importerClasseur(octets, await correspondancePour(lignes, octets), false)).relevesAvantBascule).toEqual({ operations: 0, comptes: 0 });
+  });
+});
+
+describe("I-4 : la relance corrige la nature des catégories et le type des biens", () => {
+  test("nature corrigée dans la correspondance : la catégorie change de nature à la relance, compté", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    await importerClasseur(octets, c, true);
+    c.categories["XX - Bien Divers"] = { decision: "valide", categorie: "Divers exemple", nature: "vie_courante", bien: null };
+    const r = await importerClasseur(octets, c, true);
+    expect(r.application).toMatchObject({ categoriesModifiees: 1, biensModifies: 0 });
+    const [divers] = await db.select().from(categorie).where(eq(categorie.nom, "Divers exemple"));
+    expect(divers!.nature).toBe("vie_courante");
+    // Relancer sans changement ne modifie plus rien.
+    expect((await importerClasseur(octets, c, true)).application).toMatchObject({ categoriesModifiees: 0 });
+  });
+
+  test("une catégorie existante (créée dans l'appli) prend la nature donnée par la correspondance", async () => {
+    await db.insert(categorie).values({ nom: "Chessy charges", nature: "divers" });
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const r = await importerClasseur(octets, await correspondancePour(lignes, octets), true);
+    expect(r.application).toMatchObject({ categoriesModifiees: 1 });
+    expect((await db.select().from(categorie).where(eq(categorie.nom, "Chessy charges")))[0]!.nature).toBe("charge");
+  });
+
+  test("deux natures pour un même nom de catégorie : refusé, le message nomme la catégorie ; rien n'est écrit", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    c.categories["jm - chessy  charges"] = { decision: "valide", categorie: "Chessy charges", nature: "travaux", bien: "Chessy" };
+    await expect(importerClasseur(octets, c, false)).rejects.toThrow(
+      "La catégorie « Chessy charges » reçoit deux natures différentes dans le fichier de correspondance : une seule est permise.",
+    );
+    await expect(importerClasseur(octets, c, true)).rejects.toThrow(ErreurClasseur);
+    expect(await nombreOperations()).toBe(0);
+  });
+
+  test("la catégorie « Transfert interne » garde toujours sa nature : une autre nature est refusée", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    c.categories["Transfert interne"] = { decision: "valide", categorie: "Transfert interne", nature: "divers", bien: null };
+    await expect(importerClasseur(octets, c, true)).rejects.toThrow("La catégorie « Transfert interne » garde sa nature");
+  });
+
+  test("type d'un bien donné dans la section « biens » : posé à la création, corrigé à la relance, compté", async () => {
+    const lignes = grandLivre();
+    const octets = await fabriquer(lignes);
+    const c = await correspondancePour(lignes, octets);
+    await importerClasseur(octets, c, true);
+    expect((await db.select().from(bien).where(eq(bien.nom, "Chessy")))[0]!.type).toBe("locatif");
+    const r = await importerClasseur(octets, { ...c, biens: { Chessy: "residence_principale" } }, true);
+    expect(r.application).toMatchObject({ biensModifies: 1, categoriesModifiees: 0 });
+    expect((await db.select().from(bien).where(eq(bien.nom, "Chessy")))[0]!.type).toBe("residence_principale");
+    expect((await importerClasseur(octets, { ...c, biens: { Chessy: "residence_principale" } }, true)).application).toMatchObject({ biensModifies: 0 });
   });
 });

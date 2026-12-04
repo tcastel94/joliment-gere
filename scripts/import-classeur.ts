@@ -4,7 +4,8 @@
 // (refusé sinon, code 2). Correspondance par défaut : `<nom du classeur>.correspondance.json`, à côté du classeur.
 // Sans `--appliquer` (à blanc) : rien n'est écrit en base ; le fichier de correspondance est créé ou complété (une
 // entrée existante n'est jamais modifiée) et le compte rendu est affiché. Avec `--appliquer` : refus (code 2) s'il
-// reste une décision « a_decider », sinon import en une transaction.
+// reste une décision « a_decider », ou si des opérations de relevés bancaires d'avant 2024 sont déjà en base (elles
+// seraient comptées deux fois) sans `--malgre-releves-avant-2024` ; sinon import en une transaction.
 // L'affichage se limite aux compteurs et aux totaux par année : aucune ligne, aucun libellé, aucun nom de compte,
 // aucun nom de fichier. Codes de sortie : 0 succès, 2 usage ou refus, 1 erreur inattendue (message sans donnée).
 import "dotenv/config";
@@ -12,17 +13,17 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { estDansLeDepot } from "@/lib/assistant/notation";
+import { lignesCompteRendu, OPTION_MALGRE_RELEVES } from "@/lib/classeur/compte-rendu";
 import { ecrireCorrespondance, lireCorrespondance, proposerCorrespondance, type Correspondance } from "@/lib/classeur/correspondance";
 import { importerClasseur, type CompteRenduClasseur } from "@/lib/classeur/import";
 import { ErreurClasseur, lireGrandLivre } from "@/lib/classeur/lecture";
 import { db, fermerDb } from "@/lib/db";
 import { bien } from "@/lib/db/schema";
-import { formaterEuros } from "@/lib/montants";
 
 // Deux formes : poste de dev (pnpm) et production (dans le conteneur de l'appli, script compilé par tsup).
 const USAGE = [
-  "Usage : pnpm jg:import-classeur <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer]",
-  "   ou : node dist/import-classeur.js <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer]",
+  `Usage : pnpm jg:import-classeur <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer [${OPTION_MALGRE_RELEVES}]]`,
+  `   ou : node dist/import-classeur.js <fichier.xlsx> [--correspondance <fichier.json>] [--appliquer [${OPTION_MALGRE_RELEVES}]]`,
 ].join("\n");
 
 /** Refus attendu (usage, fichier dans le dépôt, illisible, correspondance invalide…) : code 2, message affiché tel quel. */
@@ -38,47 +39,9 @@ function correspondanceParDefaut(classeur: string): string {
   return join(dirname(classeur), `${basename(classeur, extname(classeur))}.correspondance.json`);
 }
 
-const LIBELLES_MOTIFS: Record<string, string> = {
-  previsionnel: "prévisionnel",
-  statut_divers: "statut divers",
-  total: "total",
-  sans_montant: "sans montant",
-  date_illisible: "date illisible",
-  compte_exclu: "compte exclu",
-  compte_a_decider: "compte à décider",
-  sans_compte: "sans compte",
-  apres_bascule: "après décembre 2023",
-};
-
-/** Compte rendu : une ligne par année, compteurs et totaux seulement. */
+/** Compte rendu : compteurs et totaux seulement (voir `lignesCompteRendu`). */
 function afficher(r: CompteRenduClasseur, appliquer: boolean): void {
-  console.log(appliquer ? "Import du classeur terminé." : "Import à blanc : rien n'a été écrit en base.");
-  for (const [annee, a] of Object.entries(r.parAnnee)) {
-    const ecartees = Object.entries(a.ecartees)
-      .map(([motif, n]) => `${LIBELLES_MOTIFS[motif] ?? motif} ${n}`)
-      .join(", ");
-    console.log(
-      `${annee === "0" ? "Année illisible" : annee} : ${a.lues} lues, ${a.importees} importées dont ${a.aClasser} à classer` +
-        ` ; écartées : ${ecartees || "aucune"} ; entrées ${formaterEuros(a.entreesCentimes)} ; sorties ${formaterEuros(a.sortiesCentimes)}`,
-    );
-  }
-  if (r.application) {
-    const { nouvelles, misesAJour, supprimees, conservees } = r.application;
-    console.log(`Opérations : ${nouvelles} nouvelles, ${misesAJour} mises à jour, ${supprimees} supprimées, ${conservees} conservées.`);
-    if (conservees > 0) {
-      console.log(
-        `Attention : ${conservees} opérations corrigées à la main ne correspondent plus à une ligne du classeur : ` +
-          "elles sont conservées et comptent en plus. À vérifier dans l'appli.",
-      );
-    }
-  }
-  if (!appliquer) {
-    console.log(
-      r.aDecider > 0
-        ? `Décisions à prendre : ${r.aDecider}. Complétez le fichier de correspondance (« a_decider »), puis relancez.`
-        : "Aucune décision en attente : relancez avec --appliquer pour importer.",
-    );
-  }
+  for (const ligne of lignesCompteRendu(r, appliquer)) console.log(ligne);
 }
 
 function lireOctets(chemin: string, message: string): Buffer {
@@ -90,10 +53,13 @@ function lireOctets(chemin: string, message: string): Buffer {
 }
 
 async function principal(): Promise<void> {
-  let valeurs: { correspondance?: string; appliquer?: boolean };
+  let valeurs: { correspondance?: string; appliquer?: boolean; "malgre-releves-avant-2024"?: boolean };
   let positionnels: string[];
   try {
-    const p = parseArgs({ allowPositionals: true, options: { correspondance: { type: "string" }, appliquer: { type: "boolean" } } });
+    const p = parseArgs({
+      allowPositionals: true,
+      options: { correspondance: { type: "string" }, appliquer: { type: "boolean" }, "malgre-releves-avant-2024": { type: "boolean" } },
+    });
     valeurs = p.values;
     positionnels = p.positionals;
   } catch {
@@ -103,6 +69,8 @@ async function principal(): Promise<void> {
   if (!chemin || positionnels.length > 1) throw new Refus(USAGE);
   const cheminCorrespondance = valeurs.correspondance ?? correspondanceParDefaut(chemin);
   const appliquer = valeurs.appliquer === true;
+  const malgreRelevesAvantBascule = valeurs["malgre-releves-avant-2024"] === true;
+  if (malgreRelevesAvantBascule && !appliquer) throw new Refus(USAGE);
 
   try {
     if (dansLeDepot(chemin) || dansLeDepot(cheminCorrespondance)) {
@@ -122,7 +90,7 @@ async function principal(): Promise<void> {
   }
 
   if (appliquer) {
-    afficher(await importerClasseur(octets, existante!, true), true);
+    afficher(await importerClasseur(octets, existante!, true, { malgreRelevesAvantBascule }), true);
     return;
   }
   const lecture = await lireGrandLivre(octets);

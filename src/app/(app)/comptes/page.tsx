@@ -16,7 +16,7 @@
 import { TZDate } from "@date-fns/tz";
 import { addMonths, format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { asc, isNull } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { Barre } from "@/components/jg/barre";
@@ -27,10 +27,10 @@ import { EtatVide } from "@/components/jg/etat-vide";
 import { Onglets } from "@/components/jg/onglets";
 import { exigerSession } from "@/lib/auth/cookie";
 import { lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
-import { TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
+import { comptesARattacher, TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
 import { chiffresDuMois, ecartsAcceptes, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
-import { bien, categorie, compteBancaire, credit } from "@/lib/db/schema";
+import { bien, categorie, credit } from "@/lib/db/schema";
 import { formaterDateParis, ZONE_PARIS } from "@/lib/dates";
 import { formaterEuros } from "@/lib/montants";
 import { cn } from "@/lib/utils";
@@ -98,11 +98,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
   const [biens, categories, comptesSansNumero, credits] = await Promise.all([
     db.select({ id: bien.id, nom: bien.nom, type: bien.type }).from(bien).orderBy(asc(bien.nom)),
     db.select({ id: categorie.id, nom: categorie.nom }).from(categorie).orderBy(asc(categorie.nom)),
-    db
-      .select({ id: compteBancaire.id, libelle: compteBancaire.libelle, banque: compteBancaire.banque })
-      .from(compteBancaire)
-      .where(isNull(compteBancaire.identifiantOfx))
-      .orderBy(asc(compteBancaire.libelle)),
+    comptesARattacher(),
     db.select({ id: credit.id, nom: credit.libelle }).from(credit).orderBy(asc(credit.libelle)),
   ]);
   const locatifs = biens.filter((b) => b.type === "locatif");

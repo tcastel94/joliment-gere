@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
-import { importerOfx, TAILLE_MAX_RELEVE, type IssueImport, type NouveauCompte } from "@/lib/comptes/import-ofx";
+import { comptesARattacher, importerOfx, TAILLE_MAX_RELEVE, type IssueImport, type NouveauCompte } from "@/lib/comptes/import-ofx";
 import { instantDuJour, jourDeParis } from "@/lib/comptes/libelle";
 import { db } from "@/lib/db";
 import { compteBancaire, importFichier, journalAudit, operation, utilisateur } from "@/lib/db/schema";
@@ -68,7 +68,7 @@ function importe(r: IssueImport) {
 describe("reconnaissance du compte", () => {
   test("compte inconnu → compte_inconnu sans rien écrire ; avec nouveauCompte → 6 opérations, premier import", async () => {
     const r1 = await importerOfx(lire("sgml-1252.ofx"), uid);
-    expect(r1).toEqual({ etat: "compte_inconnu", finNumero: "0001" });
+    expect(r1).toEqual({ etat: "compte_inconnu", finNumero: "0001", avantBascule: false });
     expect(await compter()).toEqual({ comptes: 0, operations: 0, imports: 0 });
 
     const r2 = importe(await importerOfx(lire("sgml-1252.ofx"), uid, { nouveauCompte: NOUVEAU }));
@@ -364,6 +364,58 @@ describe("contrôle par les soldes", () => {
     const r = importe(await importerOfx(lire("xml-220.ofx"), uid, { nouveauCompte: NOUVEAU }));
     expect(r).toMatchObject({ ajoutees: 6, controle: "non_controle", typeSolde: "disponible" });
     expect((await compter()).operations).toBe(6);
+  });
+});
+
+describe("I-3 et mineur 6 : question « À quel compte appartient ce relevé ? »", () => {
+  test("compte inconnu : l'issue dit si le fichier contient des opérations d'avant la bascule", async () => {
+    const avant = genererOfx({ ops: [{ jour: "2023-12-30", montant: "-1.00" }, { jour: "2024-01-02", montant: "-2.00" }] });
+    expect(await importerOfx(avant, uid)).toEqual({ etat: "compte_inconnu", finNumero: "0009", avantBascule: true });
+    const apres = genererOfx({ ops: [{ jour: "2024-01-02", montant: "-2.00" }] });
+    expect(await importerOfx(apres, uid)).toEqual({ etat: "compte_inconnu", finNumero: "0009", avantBascule: false });
+  });
+
+  test("comptes proposés : encore sans numéro et ouverts (un compte fermé n'est pas proposé), avec « vient du classeur »", async () => {
+    const valeurs = (libelle: string, extra: Partial<typeof compteBancaire.$inferInsert> = {}) => ({
+      banque: "Banque Exemple",
+      libelle,
+      titulaire: "commun" as const,
+      type: "courant" as const,
+      suiviDepuis: instantDuJour("2019-01-01"),
+      ...extra,
+    });
+    const crees = await db
+      .insert(compteBancaire)
+      .values([
+        valeurs("Compte du classeur"),
+        valeurs("Compte sans opération"),
+        valeurs("Compte fermé", { closAt: instantDuJour("2022-01-01") }),
+        valeurs("Compte fermé plus tard", { closAt: new Date(Date.now() + 86_400_000 * 30) }),
+        valeurs("Compte déjà rattaché", { identifiantOfx: "20000:00000000077" }),
+      ])
+      .returning({ id: compteBancaire.id, libelle: compteBancaire.libelle });
+    const id = (l: string) => crees.find((c) => c.libelle === l)!.id;
+    const [imp] = await db
+      .insert(importFichier)
+      .values({ sha256: "classeur-question", type: "classeur", debutAt: instantDuJour("2019-01-01"), finAt: instantDuJour("2023-12-31"), lues: 1, importees: 1, dejaConnues: 0, ecartees: 0, controle: "non_controle" })
+      .returning({ id: importFichier.id });
+    await db.insert(operation).values({
+      compteId: id("Compte du classeur"),
+      dateOperation: instantDuJour("2019-01-01"),
+      precisionDate: "mois",
+      montantCentimes: -100,
+      libelleOrigine: "Divers",
+      libelleNormalise: "DIVERS",
+      etat: "a_classer",
+      source: "classeur",
+      importId: imp!.id,
+      empreinte: "classeur:question",
+    });
+    expect(await comptesARattacher()).toEqual([
+      { id: id("Compte du classeur"), libelle: "Compte du classeur", banque: "Banque Exemple", classeur: true },
+      { id: id("Compte fermé plus tard"), libelle: "Compte fermé plus tard", banque: "Banque Exemple", classeur: false },
+      { id: id("Compte sans opération"), libelle: "Compte sans opération", banque: "Banque Exemple", classeur: false },
+    ]);
   });
 });
 

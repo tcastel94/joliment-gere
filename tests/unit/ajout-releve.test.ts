@@ -1,13 +1,15 @@
 // Compte rendu d'un relevé importé (bouton « Ajouter un relevé ») : compte auquel le fichier a été rattaché, période
 // couverte en dates de Paris (« du JJ/MM/AAAA au JJ/MM/AAAA »), compteurs, et phrase du contrôle des soldes, dont le
 // cas d'un solde seulement disponible, dit en mots simples. L'action serveur est remplacée par une fonction vide.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 import type { IssueImport } from "@/lib/comptes/import-ofx";
 
 vi.mock("@/app/(app)/comptes/actions", () => ({ importerReleveAction: async () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 
-const { texteImporte } = await import("@/app/(app)/comptes/ajout-releve");
+const { QuestionCompte, texteImporte } = await import("@/app/(app)/comptes/ajout-releve");
 
 type Importe = Extract<IssueImport, { etat: "importe" }>;
 const base: Importe = {
@@ -47,5 +49,29 @@ describe("compte rendu d'un relevé importé", () => {
 
   test("écart accepté", () => {
     expect(texteImporte({ ...base, controle: "ecart_accepte" })).toContain("Importé avec un écart de solde signalé.");
+  });
+});
+
+describe("question « À quel compte appartient ce relevé ? » (revue finale I-3)", () => {
+  const AVERTISSEMENT =
+    "Ce relevé contient des opérations d'avant 2024 : s'il s'agit d'un compte du classeur, choisissez-le ci-dessus, " +
+    "sinon ces mois seraient comptés deux fois.";
+  const question = (avantBascule: boolean, comptes: { id: string; libelle: string; banque: string; classeur: boolean }[]) =>
+    renderToStaticMarkup(
+      createElement(QuestionCompte, { finNumero: "1234", avantBascule, comptes, onSubmit: () => undefined, onAnnuler: () => undefined }),
+    ).replace(/&#x27;|&apos;/g, "'");
+  const classeur = { id: "c1", libelle: "Compte du classeur", banque: "Banque Exemple", classeur: true };
+  const autre = { id: "c2", libelle: "Autre compte", banque: "Banque Exemple", classeur: false };
+
+  test("fichier d'avant 2024 et compte du classeur encore sans numéro : une phrase d'avertissement avant « Nouveau compte »", () => {
+    const html = question(true, [classeur, autre]);
+    expect(html).toContain(AVERTISSEMENT);
+    expect(html.indexOf(AVERTISSEMENT)).toBeLessThan(html.indexOf("Nouveau compte"));
+    expect(html.indexOf("Compte du classeur")).toBeLessThan(html.indexOf(AVERTISSEMENT));
+  });
+
+  test("pas d'avertissement sans opération d'avant 2024, ni sans compte du classeur à rattacher", () => {
+    expect(question(false, [classeur])).not.toContain("avant 2024");
+    expect(question(true, [autre])).not.toContain("avant 2024");
   });
 });

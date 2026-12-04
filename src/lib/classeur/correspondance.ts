@@ -1,12 +1,13 @@
 // Tables de correspondance du classeur (spec Bloc 2 §7) : libellés de comptes du classeur → compte de l'appli ou
-// « exclu », écritures de catégories → catégorie, nature et bien, lignes de statut divers → importer ou ignorer.
+// « exclu », écritures de catégories → catégorie, nature et bien, lignes de statut divers → importer ou ignorer, et,
+// facultatif, type des biens (section `biens`, écrite à la main).
 // Le fichier JSON vit HORS du dépôt (il contient des noms réels) : l'import à blanc le crée ou le complète, Jeff le
 // valide à la main avec `vi`. Il est donc écrit avec une indentation de 2 espaces et des clés triées (diffs stables),
 // et validé strictement à la relecture (une clé inconnue est refusée : une faute de frappe ne passe jamais en silence).
 // Une proposition n'est jamais une décision : tout ce qui est proposé est `a_decider`, et une entrée déjà présente
 // dans le fichier n'est jamais modifiée.
 import { z } from "zod";
-import { NATURES, TITULAIRES_COMPTE, TYPES_COMPTE } from "@/lib/db/schema/comptes";
+import { NATURES, TITULAIRES_COMPTE, TYPES_BIEN, TYPES_COMPTE } from "@/lib/db/schema/comptes";
 import { ErreurClasseur, type LigneClasseur } from "@/lib/classeur/lecture";
 
 export type Nature = (typeof NATURES)[number];
@@ -40,6 +41,11 @@ export const Correspondance = z.strictObject({
   comptes: z.record(z.string(), EntreeCompte),
   categories: z.record(z.string(), EntreeCategorie),
   lignesDiverses: z.record(z.string().regex(/^\d+$/), z.enum(["a_decider", "importer", "ignorer"])),
+  /**
+   * Facultatif, écrit à la main : type de bien (`residence_principale` ou `locatif`) par nom de bien. Un bien nommé ici
+   * reçoit ce type à chaque import (création ou correction) ; un bien absent d'ici et inconnu est créé « locatif ».
+   */
+  biens: z.record(z.string().trim().min(1), z.enum(TYPES_BIEN)).optional(),
 });
 export type Correspondance = z.infer<typeof Correspondance>;
 export type EntreeCompte = z.infer<typeof EntreeCompte>;
@@ -171,6 +177,8 @@ export function proposerCorrespondance(lignes: LigneClasseur[], existante?: Corr
     comptes: { ...existante?.comptes },
     categories: { ...existante?.categories },
     lignesDiverses: { ...existante?.lignesDiverses },
+    // Section écrite à la main : jamais proposée, toujours gardée telle quelle.
+    ...(existante?.biens ? { biens: { ...existante.biens } } : {}),
   };
 
   const comptes = lignes.map((l) => l.compte).filter((c) => c !== "");

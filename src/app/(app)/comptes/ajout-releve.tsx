@@ -4,7 +4,9 @@
 // connues, 30 à classer. Solde vérifié. »).
 // Deux issues demandent une réponse avant de passer au fichier suivant :
 //  - compte inconnu : « À quel compte appartient ce relevé (numéro finissant par 1234) ? », avec les comptes encore sans
-//    numéro et « Nouveau compte » (banque, nom, titulaire, type) ; le même fichier repart avec la réponse ;
+//    numéro et ouverts, et « Nouveau compte » (banque, nom, titulaire, type) ; si le fichier contient des opérations
+//    d'avant 2024 et qu'il reste des comptes du classeur sans numéro, une phrase le signale avant « Nouveau compte »
+//    (sinon ces mois seraient comptés deux fois) ; le même fichier repart avec la réponse ;
 //  - écart de solde : le message du service, « Annuler » (rien n'est importé) ou « Importer quand même » (le même
 //    fichier repart avec `accepterEcart`).
 // Un fichier de plus de `tailleMax` octets est refusé ici sans être envoyé (l'action le refuse aussi). Les comptes
@@ -18,7 +20,8 @@ import type { IssueImport } from "@/lib/comptes/import-ofx";
 import { cn } from "@/lib/utils";
 import { importerReleveAction } from "./actions";
 
-export type CompteSansNumero = { id: string; libelle: string; banque: string };
+/** Compte encore sans numéro et ouvert ; `classeur` : il porte des opérations du classeur. */
+export type CompteSansNumero = { id: string; libelle: string; banque: string; classeur: boolean };
 
 /** Réponse à la question du compte : un compte existant, ou un nouveau compte décrit par ses champs. */
 type Reponse = { compteId: string } | { banque: string; libelle: string; titulaire: string; type: string };
@@ -28,7 +31,7 @@ type Attente = {
   fichiers: File[];
   indice: number;
   options: Options;
-  question: { type: "compte"; finNumero: string } | { type: "ecart"; message: string };
+  question: { type: "compte"; finNumero: string; avantBascule: boolean } | { type: "ecart"; message: string };
 };
 
 const MSG_GENERIQUE = "Le relevé n'a pas pu être importé. Réessayez dans quelques instants.";
@@ -92,7 +95,10 @@ export function AjoutReleve({ comptes, tailleMax }: { comptes: CompteSansNumero[
           fichiers,
           indice: i,
           options: opts,
-          question: issue.etat === "ecart" ? { type: "ecart", message: issue.message } : { type: "compte", finNumero: issue.finNumero },
+          question:
+            issue.etat === "ecart"
+              ? { type: "ecart", message: issue.message }
+              : { type: "compte", finNumero: issue.finNumero, avantBascule: issue.avantBascule },
         });
         setOccupe(false);
         return;
@@ -161,7 +167,13 @@ export function AjoutReleve({ comptes, tailleMax }: { comptes: CompteSansNumero[
               </div>
             </>
           ) : (
-            <QuestionCompte finNumero={attente.question.finNumero} comptes={comptes} onSubmit={repondreCompte} onAnnuler={annuler} />
+            <QuestionCompte
+              finNumero={attente.question.finNumero}
+              avantBascule={attente.question.avantBascule}
+              comptes={comptes}
+              onSubmit={repondreCompte}
+              onAnnuler={annuler}
+            />
           )}
         </div>
       ) : null}
@@ -183,14 +195,25 @@ export function AjoutReleve({ comptes, tailleMax }: { comptes: CompteSansNumero[
 
 const CLASSE_CHAMP = "min-h-11 w-full rounded-xl border border-input bg-card px-3 text-[15px] text-foreground outline-hidden focus-visible:ring-3 focus-visible:ring-ring/50";
 
-/** Question « À quel compte appartient ce relevé ? » : comptes encore sans numéro, ou nouveau compte. */
-function QuestionCompte({
+/** Avertissement affiché avant « Nouveau compte » (revue finale I-3). */
+const AVERTISSEMENT_CLASSEUR =
+  "Ce relevé contient des opérations d'avant 2024 : s'il s'agit d'un compte du classeur, choisissez-le ci-dessus, " +
+  "sinon ces mois seraient comptés deux fois.";
+
+/**
+ * Question « À quel compte appartient ce relevé ? » : comptes encore sans numéro (ouverts), ou nouveau compte. Quand
+ * le fichier contient des opérations d'avant 2024 et qu'il reste des comptes du classeur sans numéro, une phrase
+ * prévient, avant « Nouveau compte », que ce choix compterait ces mois deux fois.
+ */
+export function QuestionCompte({
   finNumero,
+  avantBascule,
   comptes,
   onSubmit,
   onAnnuler,
 }: {
   finNumero: string;
+  avantBascule: boolean;
   comptes: CompteSansNumero[];
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   onAnnuler: () => void;
@@ -208,6 +231,11 @@ function QuestionCompte({
             </span>
           </label>
         ))}
+        {avantBascule && comptes.some((c) => c.classeur) ? (
+          <p data-testid="avertissement-classeur" className="text-[13px] text-muted-foreground">
+            {AVERTISSEMENT_CLASSEUR}
+          </p>
+        ) : null}
         <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-[15px]">
           <input type="radio" name="choix" value={NOUVEAU} checked={choix === NOUVEAU} onChange={() => setChoix(NOUVEAU)} required className="size-[18px] accent-primary" />
           Nouveau compte

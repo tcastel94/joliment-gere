@@ -339,4 +339,12 @@ describe("fichier de correspondance", () => {
     expect(() => lireCorrespondance("{ pas du json")).toThrow(ErreurClasseur);
     expect(() => lireCorrespondance(JSON.stringify(invalides[2]))).toThrow(ErreurClasseur);
   });
+
+  test("section facultative « biens » (revue finale I-4) : type validé, relue, gardée telle quelle par la proposition", () => {
+    const avecBiens: TypeCorrespondance = { ...exemple, biens: { Chessy: "residence_principale" } };
+    expect(lireCorrespondance(ecrireCorrespondance(avecBiens))).toEqual(avecBiens);
+    expect(Correspondance.safeParse({ ...exemple, biens: { Chessy: "chateau" } }).success).toBe(false);
+    expect(proposerCorrespondance([], avecBiens).biens).toEqual({ Chessy: "residence_principale" });
+    expect(proposerCorrespondance([], exemple)).not.toHaveProperty("biens");
+  });
 });
