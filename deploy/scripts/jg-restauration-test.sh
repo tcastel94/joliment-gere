@@ -50,8 +50,9 @@ for v in JG_NAS_MONTAGE JG_AGE_IDENTITE POSTGRES_USER POSTGRES_DB; do charger_va
 
 conteneur=""
 tmp=""
+# -v : l'image PostgreSQL déclare un volume de données ; sans lui, chaque test laisserait un volume anonyme de la taille de la base.
 nettoyer() {
-  [ -z "$conteneur" ] || podman rm -f "$conteneur" >/dev/null 2>&1 || true
+  [ -z "$conteneur" ] || podman rm -f -v "$conteneur" >/dev/null 2>&1 || true
   [ -z "$tmp" ] || rm -rf -- "${tmp:?}"
 }
 trap nettoyer EXIT
