@@ -223,7 +223,7 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   ligne="$(grep '^podman run' "$JOURNAL_APPELS")"
   [[ "$ligne" == *"--rm"* ]] && [[ "$ligne" == *"--name jg-restauration-"* ]] && [[ "$ligne" == *"pgvector/pgvector:0.8.7-pg16-trixie"* ]]
   [[ "$ligne" != *" -p "* ]] && [[ "$ligne" != *"--publish"* ]]
-  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+  grep -q "^podman rm -f -v jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
@@ -232,7 +232,7 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   FAUX_TABLE_ABSENTE=journal_audit run "$RACINE/deploy/scripts/jg-restauration-test.sh"
   [ "$status" -ne 0 ]
   [[ "$output" == *"table de production absente : journal_audit"* ]]
-  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+  grep -q "^podman rm -f -v jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
@@ -241,7 +241,7 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   FAUX_TABLE_ABSENTE=fragment run "$RACINE/deploy/scripts/jg-restauration-test.sh"
   [ "$status" -ne 0 ]
   [[ "$output" == *"table de production absente : fragment"* ]]
-  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+  grep -q "^podman rm -f -v jg-restauration-" "$JOURNAL_APPELS"
 }
 
 @test "restauration : les tables du bloc 1a sont vérifiées" {
@@ -258,7 +258,7 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   FAUX_TABLE_ABSENTE=operation run "$RACINE/deploy/scripts/jg-restauration-test.sh"
   [ "$status" -ne 0 ]
   [[ "$output" == *"table de production absente : operation"* ]]
-  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+  grep -q "^podman rm -f -v jg-restauration-" "$JOURNAL_APPELS"
 }
 
 @test "restauration : les tables du bloc 2a sont vérifiées" {
@@ -282,6 +282,6 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   FAUX_PGRESTORE_CODE=1 run "$RACINE/deploy/scripts/jg-restauration-test.sh"
   [ "$status" -ne 0 ]
   [[ "$output" == *"pg_restore a échoué"* ]]
-  grep -q "^podman rm -f jg-restauration-" "$JOURNAL_APPELS"
+  grep -q "^podman rm -f -v jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
 }
