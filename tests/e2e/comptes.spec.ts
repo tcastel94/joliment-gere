@@ -18,6 +18,8 @@ import {
   COMPTE_ANNEE_ANCIENNE,
   compteDuProjet,
   marqueAClasser,
+  marqueIa,
+  moisIa,
   MOIS_COMPTES,
   moisAClasser,
   moisChoixCredit,
@@ -516,5 +518,53 @@ test.describe.serial("écran « À classer »", () => {
     for (const centimes of Object.values(virementsAClasser(projet))) await expect(virement(page, centimes)).toHaveCount(0);
     await page.goto(`/comptes?mois=${moisAClasser(projet)}`);
     await verifierAClasserDuMois(page, 0);
+  });
+});
+
+// Écran « Classé par l'IA » : chaque projet relit ses deux groupes (libellés marqués « IA <projet> »), en série.
+test.describe.serial("écran « Classé par l'IA »", () => {
+  const groupeIa = (page: Page, libelle: string) =>
+    page.getByTestId("groupe-ia").filter({ has: page.getByTestId("libelle-groupe-ia").filter({ hasText: libelle }) });
+
+  test("le lien de l'écran Comptes y mène ; le groupe peu sûr est corrigé, ses opérations suivent", async ({ page }, info) => {
+    const projet = info.project.name;
+    await page.goto(`/comptes?mois=${moisIa(projet)}`);
+    await expect(ligne(page, "sorties", "Divers")).toContainText(euros(3000));
+    await page.getByRole("link", { name: /^Classé par l'IA, à relire \(\d+\)$/ }).click();
+    await expect(page).toHaveURL(/\/comptes\/classe-par-ia$/);
+    await expect(page.getByRole("heading", { name: "Classé par l'IA", level: 1 })).toBeVisible();
+
+    const g = groupeIa(page, `VIR Mystere ${marqueIa(projet)}`);
+    await expect(g).toContainText("Peu sûr");
+    await expect(g).toContainText("1 opération");
+    await expect(g.getByRole("button", { name: "Valider" })).toBeVisible();
+    await g.getByLabel(/^Catégorie/).selectOption({ label: "Loisirs" });
+    await g.getByRole("button", { name: "Corriger" }).click();
+    await expect(g).toHaveCount(0);
+
+    await page.goto(`/comptes?mois=${moisIa(projet)}`);
+    await expect(ligne(page, "sorties", "Loisirs")).toContainText(euros(3000));
+    await expect(ligne(page, "sorties", "Divers")).toHaveCount(0);
+  });
+
+  test("le groupe sûr se valide tel quel et quitte la liste", async ({ page }, info) => {
+    const projet = info.project.name;
+    await page.goto("/comptes/classe-par-ia");
+    const g = groupeIa(page, `CB Boulangerie ${marqueIa(projet)}`);
+    await expect(g).toContainText("Sûr");
+    await expect(g).toContainText("2 opérations");
+    await expect(g).toContainText(montantSigne(-1000));
+    await g.getByRole("button", { name: "Valider" }).click();
+    await expect(g).toHaveCount(0);
+    await page.goto(`/comptes?mois=${moisIa(projet)}`);
+    await expect(ligne(page, "sorties", "Courses")).toContainText(euros(1000));
+  });
+
+  test("sans session, l'écran renvoie à la connexion", async ({ browser, baseURL }) => {
+    const contexte = await browser.newContext({ baseURL });
+    const page = await contexte.newPage();
+    await page.goto("/comptes/classe-par-ia");
+    await expect(page).toHaveURL(/\/connexion$/);
+    await contexte.close();
   });
 });

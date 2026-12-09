@@ -140,7 +140,7 @@ export async function donneesAccueil(utilisateurId: string, maintenant: Date = n
   // Connexions, toujours dans cet ordre. `depuis` = dernière réussite connue (sinon null) pour le texte de panne.
   type Brouillon = { nom: EtatConnexion["nom"]; branche: boolean; taches: Tache[]; panne: boolean; ok: string; absent: string };
   const lire = (noms: string[]) => noms.map(tache).filter((t): t is Tache => t !== undefined);
-  const ollama = lire(["tri-mails", "indexation"]);
+  const ollama = lire(["tri-mails", "indexation", "classement-ia"]);
   const brouillons: Brouillon[] = [
     { nom: "Gmail", branche: gmail, taches: lire(["releve-mails"]), panne: enPanne(tache("releve-mails")), ok: installation.etat === "en_cours" ? "En cours" : installation.etat === "pas_branchee" ? "En attente de la première relève" : "À jour", absent: "Non branché" },
     { nom: "Google Drive", branche: drive, taches: lire(["synchro-drive"]), panne: enPanne(tache("synchro-drive")), ok: "À jour", absent: "Non branché" },

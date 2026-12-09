@@ -44,7 +44,10 @@ export const PRECISIONS_DATE = ["jour", "mois"] as const;
 export const ETATS_OPERATION = ["sur", "a_classer"] as const;
 export const SOURCES_OPERATION = ["classeur", "fichier"] as const;
 export const SENS_REGLE = ["entree", "sortie"] as const;
-export const ORIGINES_REGLE = ["classement", "correction"] as const;
+/** `ia` : règle posée par le classement automatique (IA locale), tant qu'un utilisateur ne l'a ni validée ni corrigée. */
+export const ORIGINES_REGLE = ["classement", "correction", "ia"] as const;
+/** Certitude annoncée par l'IA pour un classement automatique. */
+export const CONFIANCES_IA = ["haute", "moyenne", "basse"] as const;
 
 export const compteBancaire = pgTable("compte_bancaire", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -110,6 +113,8 @@ export const operation = pgTable(
     creditId: uuid("credit_id").references((): AnyPgColumn => credit.id),
     etat: text("etat", { enum: ETATS_OPERATION }).notNull(),
     classeeManuellement: boolean("classee_manuellement").notNull().default(false),
+    /** Classée par une règle d'origine `ia`, pas encore relue ; remise à faux par une validation ou une correction. */
+    classeeParIa: boolean("classee_par_ia").notNull().default(false),
     source: text("source", { enum: SOURCES_OPERATION }).notNull(),
     importId: uuid("import_id")
       .notNull()
@@ -122,6 +127,8 @@ export const operation = pgTable(
   (t) => [
     index("operation_compte_date_idx").on(t.compteId, t.dateOperation),
     index("operation_etat_libelle_idx").on(t.etat, t.libelleNormalise),
+    // Écran « Classé par l'IA » : seules les opérations à relire sont indexées.
+    index("operation_classee_par_ia_idx").on(t.libelleNormalise).where(sql`${t.classeeParIa}`),
   ],
 );
 
@@ -142,6 +149,8 @@ export const regleCategorisation = pgTable(
     bienId: uuid("bien_id").references(() => bien.id),
     creditId: uuid("credit_id").references((): AnyPgColumn => credit.id),
     origine: text("origine", { enum: ORIGINES_REGLE }).notNull(),
+    /** Certitude de l'IA, seulement pour une règle d'origine `ia`. */
+    confiance: text("confiance", { enum: CONFIANCES_IA }),
     creeAt: timestamp("cree_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

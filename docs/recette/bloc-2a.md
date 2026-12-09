@@ -164,6 +164,30 @@ SQL
 - [ ] **« À classer (N) »** sur l'écran « Comptes » : N est le même quel que soit le mois ou la vue affichés, et égal
   au total des groupes de l'écran « À classer » : `select count(*) from operation where etat = 'a_classer' and montant_centimes <> 0;`.
 
+### Classement automatique par l'IA locale (amendement du 09/12/2026, conception §9.1 bis)
+
+Le critère 5 se lit désormais ainsi : rien d'incertain n'est affiché comme **validé** ; ce que l'IA a classé compte dans
+les totaux mais reste listé dans « Classé par l'IA » tant qu'il n'est pas relu.
+
+- [ ] **Après le dépôt des relevés**, attendre 5 à 10 minutes (NAS et Ollama allumés) : la liste « À classer » se vide,
+  sauf les virements entre comptes proposés et les groupes « Sans libellé ». Groupes restants ___.
+- [ ] **Écran « Comptes »** : le lien « Classé par l'IA, à relire (N) » apparaît ; N égale
+  `select count(*) from operation where classee_par_ia;`.
+- [ ] **Écran « Classé par l'IA »** : les groupes « Peu sûr » sont en tête ; chaque groupe montre une catégorie de la
+  liste (aucune catégorie inventée : `select count(*) from categorie;` n'a pas bougé pendant le passage de l'IA).
+  - [ ] « Valider » sur un groupe juste : il quitte la liste, ses opérations gardent leur catégorie.
+  - [ ] Changer la catégorie d'un groupe faux, « Corriger » : il quitte la liste, toutes ses opérations ont suivi
+    (vérifier la ligne de la nouvelle catégorie dans l'écran « Comptes »).
+  - [ ] « Valider les N groupes sûrs » : tous les groupes « Sûr » quittent la liste d'un geste.
+- [ ] **Qualité mesurée** (sur les données réelles, hors du dépôt) : groupes classés par l'IA ___ ; corrigés à la
+  relecture ___ ; dont marqués « Sûr » et pourtant faux ___ (attendu : très peu ; sinon, le dire avant de valider).
+- [ ] **Un bien n'est jamais deviné** : parmi les groupes relus, aucun bien affecté sans que le libellé le nomme ; les
+  versements de plateforme de location sont sur « Locations (non réparti) ».
+- [ ] **Ollama éteint** : arrêter Ollama (ou attendre un jour rouge), déposer un relevé : rien n'est classé, l'accueil
+  signale l'assistant local ; au retour d'Ollama, le classement reprend seul.
+- [ ] **Relevé suivant** : une opération dont le libellé a déjà été classé par l'IA arrive classée sans nouvel appel
+  (elle rejoint « à relire » si le groupe n'a pas encore été relu, sinon elle est classée sans marque).
+
 ## Écran Comptes et Année par année
 
 - [ ] **Critère 4 : les trois vues et le filtre par bien égaux au SQL ; un virement interne ne change rien.** Pour
