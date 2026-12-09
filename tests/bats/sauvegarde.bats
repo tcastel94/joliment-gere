@@ -56,7 +56,7 @@ case "$1" in
           (($(grep -c 'pg_isready' "$JOURNAL_APPELS") > FAUX_PGISREADY_APRES)) && exit 0 || exit 1
         fi
         exit "${FAUX_PGISREADY_CODE:-0}" ;;
-      *pg_restore*) cat >/dev/null; exit "${FAUX_PGRESTORE_CODE:-0}" ;;
+      *pg_restore*) exit "${FAUX_PGRESTORE_CODE:-0}" ;;
       *to_regclass*) if [[ "$*" == *"public.${FAUX_TABLE_ABSENTE:-aucune}'"* ]]; then echo f; else echo t; fi ;;
       *"from utilisateur"*) echo "${FAUX_NB_UTILISATEURS:-2}" ;;
       *information_schema*) echo 14 ;;
@@ -225,6 +225,18 @@ fichier() { echo "CHIFFRE-FACTICE" >"$NAS/sauvegardes/joliment-$1_0315.dump.age"
   [[ "$ligne" != *" -p "* ]] && [[ "$ligne" != *"--publish"* ]]
   grep -q "^podman rm -f -v jg-restauration-" "$JOURNAL_APPELS"
   [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "restauration : pg_restore lit le dump monté en lecture seule, jamais par l'entrée standard" {
+  fichier 2026-11-27
+  run "$RACINE/deploy/scripts/jg-restauration-test.sh"
+  [ "$status" -eq 0 ]
+  # Le dossier temporaire est monté dans le conteneur : pousser des Go par « exec -i » noie le journal (conmon).
+  ligne="$(grep '^podman run' "$JOURNAL_APPELS")"
+  [[ "$ligne" == *"-v $TMPDIR/jg-restauration."*":/restauration:ro"* ]]
+  ligne="$(grep 'pg_restore' "$JOURNAL_APPELS")"
+  [[ "$ligne" == *"/restauration/base.dump"* ]]
+  [[ "$ligne" != "podman exec -i "* ]]
 }
 
 @test "restauration : table de production absente -> échec, nettoyage fait" {

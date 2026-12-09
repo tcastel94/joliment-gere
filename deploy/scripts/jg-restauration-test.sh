@@ -8,7 +8,8 @@
 # Facultatives : JG_ATTENTE_NAS (600 s, attente du montage NAS, utile au rattrapage après un jour rouge),
 #   JG_ATTENTE_DB (60 s, attente du PostgreSQL temporaire), JG_PAS (1 s), TMPDIR.
 # Le conteneur temporaire n'a aucun port publié, un nom aléatoire et --rm ; conteneur et fichier déchiffré sont toujours
-# supprimés (trap). Codes de sortie : 0 OK, 1 échec (message explicite).
+# supprimés (trap). Le fichier déchiffré lui est monté en lecture seule (/restauration) : pg_restore le lit sur place.
+# Codes de sortie : 0 OK, 1 échec (message explicite).
 set -euo pipefail
 
 JG_ENV_FICHIER="${JG_ENV_FICHIER:-$HOME/.config/joliment/joliment.env}"
@@ -80,7 +81,10 @@ age -d -i "$JG_AGE_IDENTITE" -o "$tmp/base.dump" "$sauvegarde" || echec "déchif
 
 conteneur="jg-restauration-$$-${RANDOM}"
 journal "Démarrage du conteneur temporaire $conteneur…"
+# Le dump est monté, pas envoyé par « podman exec -i » : pousser plusieurs Go dans l'entrée standard fait écrire à conmon
+# des dizaines de milliers de « Failed to write container stdin », qui noient le journal (et le résultat de ce test).
 podman run -d --rm --name "$conteneur" \
+  -v "$tmp:/restauration:ro" \
   -e POSTGRES_USER="$POSTGRES_USER" -e POSTGRES_DB="$POSTGRES_DB" -e POSTGRES_PASSWORD="$(head -c 18 /dev/urandom | base64)" \
   "$IMAGE" >/dev/null || echec "impossible de démarrer le conteneur $IMAGE."
 
@@ -90,7 +94,7 @@ attendre "$JG_ATTENTE_DB" podman exec "$conteneur" pg_isready -h 127.0.0.1 ||
 sql() { podman exec "$conteneur" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$1"; }
 
 journal "Restauration (pg_restore)…"
-podman exec -i "$conteneur" pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error <"$tmp/base.dump" ||
+podman exec "$conteneur" pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error /restauration/base.dump ||
   echec "pg_restore a échoué."
 
 for table in "${TABLES_ATTENDUES[@]}"; do
