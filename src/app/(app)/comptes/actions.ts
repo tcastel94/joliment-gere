@@ -1,7 +1,8 @@
 "use server";
-// Actions serveur de l'écran « Comptes » : dépôt d'un relevé bancaire (OFX) et reclassement d'une opération ; et de
+// Actions serveur de l'écran « Comptes » : dépôt d'un relevé bancaire (OFX) et reclassement d'une opération ; de
 // l'écran « À classer » : classement d'un groupe (avec création d'une catégorie sur place) et confirmation d'un
-// virement entre comptes. Chacune commence par exigerSession(), valide ses champs (identifiants, valeurs permises) puis délègue aux services
+// virement entre comptes ; et de l'écran « Classé par l'IA » : relecture d'un groupe (validation ou correction) et
+// validation d'un geste de tous les groupes sûrs. Chacune commence par exigerSession(), valide ses champs (identifiants, valeurs permises) puis délègue aux services
 // (src/lib/comptes/import-ofx.ts, src/lib/comptes/regles.ts, src/lib/comptes/virements.ts). Une entrée invalide donne un court message en français ou
 // est ignorée, jamais une erreur 500. Aucune erreur brute n'est renvoyée ni écrite dans les logs : un `console.error`
 // ne contient qu'une phrase fixe (ni nom de fichier, ni libellé, ni montant, ni numéro de compte), et l'issue d'un
@@ -10,6 +11,7 @@ import { eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { exigerSession } from "@/lib/auth/cookie";
 import { importerOfx, TAILLE_MAX_RELEVE, type IssueImport, type NouveauCompte } from "@/lib/comptes/import-ofx";
+import { relireGroupeIa, validerGroupesSurs } from "@/lib/comptes/classement-ia";
 import { classerGroupe, reclasserOperation } from "@/lib/comptes/regles";
 import { confirmerVirement } from "@/lib/comptes/virements";
 import { db } from "@/lib/db";
@@ -23,6 +25,8 @@ const MSG_GENERIQUE = "Le relevé n'a pas pu être importé. Réessayez dans que
 const MSG_RECLASSEMENT = "Le classement n'a pas pu être enregistré.";
 const MSG_DEJA_CLASSE = "Ce groupe était déjà classé.";
 const MSG_VIREMENT = "Ce virement n'a pas pu être confirmé.";
+const MSG_RELECTURE = "La relecture n'a pas pu être enregistrée.";
+const MSG_DEJA_RELU = "Ce groupe était déjà relu.";
 /** Longueur maximale d'un libellé normalisé reçu (bien au-delà des libellés bancaires réels). */
 const LONGUEUR_MAX_LIBELLE = 500;
 /** Longueur maximale du nom d'une catégorie créée sur place. */
@@ -195,5 +199,50 @@ export async function confirmerVirementAction(_precedent: string | null, formDat
   }
   revalidatePath("/comptes/a-classer");
   revalidatePath("/comptes");
+  return null;
+}
+
+/** Revalide les trois écrans que touche une relecture. */
+function revaliderRelecture(): void {
+  revalidatePath("/comptes/classe-par-ia");
+  revalidatePath("/comptes/a-classer");
+  revalidatePath("/comptes");
+}
+
+/**
+ * Relit un groupe classé par l'IA (formulaire par `useActionState`) : champs `regleId`, `categorieId` et `bienId`
+ * (vide = aucun bien), préremplis avec le choix de l'IA. Inchangés, le groupe est validé ; modifiés, il est corrigé
+ * (la règle et toutes ses opérations suivent). Renvoie null si c'est enregistré, « Ce groupe était déjà relu. » si
+ * l'autre utilisateur l'a relu entre-temps, sinon un court message d'échec.
+ */
+export async function relireGroupeIaAction(_precedent: string | null, formData: FormData): Promise<string | null> {
+  const { utilisateur } = await exigerSession();
+  const regleId = texte(formData, "regleId");
+  const categorieId = texte(formData, "categorieId");
+  const bienId = texte(formData, "bienId");
+  if (!UUID.test(regleId) || (bienId !== "" && !UUID.test(bienId))) return MSG_RELECTURE;
+  if (!UUID.test(categorieId)) return "Choisissez une catégorie.";
+  let operations: number | null;
+  try {
+    operations = await relireGroupeIa(regleId, { categorieId, bienId: bienId === "" ? null : bienId }, utilisateur.id);
+  } catch {
+    console.error("[comptes] erreur inattendue pendant la relecture d'un groupe classé par l'IA");
+    return MSG_RELECTURE;
+  }
+  if (operations === null) return MSG_DEJA_RELU;
+  revaliderRelecture();
+  return null;
+}
+
+/** Valide d'un geste tous les groupes que l'IA a classés avec une certitude haute. Renvoie null, ou un court message. */
+export async function validerGroupesSursAction(): Promise<string | null> {
+  const { utilisateur } = await exigerSession();
+  try {
+    await validerGroupesSurs(utilisateur.id);
+  } catch {
+    console.error("[comptes] erreur inattendue pendant la validation des groupes sûrs");
+    return MSG_RELECTURE;
+  }
+  revaliderRelecture();
   return null;
 }

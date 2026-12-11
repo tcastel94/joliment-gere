@@ -20,6 +20,11 @@
 // garantit l'unicité (`regle_categorisation_identite`) et `poserRegle` écrit en `insert … on conflict do update`.
 // Crédit de la cible : absent (undefined) = garder (celui de l'opération, celui de la règle existante), `null` = retirer.
 //
+// Classement automatique (amendement du 09/12/2026) : une règle d'origine `ia` est une règle générale (motif + sens)
+// posée par la tâche « classement-ia », jamais par-dessus une règle existante. Les opérations qu'elle classe sont
+// marquées `classeeParIa` (à relire). Toute décision humaine sur le même motif reprend la main : la règle perd son
+// origine `ia` et sa certitude, et les opérations encore marquées prennent la cible choisie (`reprendreOperationsIa`).
+//
 // Performance : les règles sont chargées une fois et rangées par motif, la correspondance se fait en mémoire et les
 // mises à jour sont groupées par cible (une requête par cible et par paquet d'identifiants, jamais une par opération).
 // Aucun libellé ni montant n'est écrit dans les logs ni dans le journal d'audit (compteurs et identifiants seulement).
@@ -119,7 +124,8 @@ async function appliquerReglesTx(tx: Tx, operationIds: string[]): Promise<number
     for (const o of ops) {
       const gagnante = regleGagnante(parMotif.get(o.libelleNormalise) ?? [], o);
       if (!gagnante) continue;
-      const cle = cleCible(gagnante);
+      // Les opérations classées par une règle de l'IA sont marquées : la clé sépare donc aussi les deux origines.
+      const cle = `${cleCible(gagnante)}|${gagnante.origine === "ia" ? "ia" : ""}`;
       const entree = parCible.get(cle) ?? { cible: gagnante, ids: [] };
       entree.ids.push(o.id);
       parCible.set(cle, entree);
@@ -133,7 +139,13 @@ async function appliquerReglesTx(tx: Tx, operationIds: string[]): Promise<number
       // garde celui de l'opération (rattachée à un crédit alors qu'elle était encore à classer).
       const faites = await tx
         .update(operation)
-        .set({ categorieId: cible.categorieId, bienId: cible.bienId, creditId: cible.creditId ?? sql`${operation.creditId}`, etat: "sur" })
+        .set({
+          categorieId: cible.categorieId,
+          bienId: cible.bienId,
+          creditId: cible.creditId ?? sql`${operation.creditId}`,
+          etat: "sur",
+          classeeParIa: cible.origine === "ia",
+        })
         .where(and(inArray(operation.id, lot), eq(operation.etat, "a_classer")))
         .returning({ id: operation.id });
       classees += faites.length;
@@ -218,14 +230,59 @@ async function poserRegle(tx: Tx, r: RegleAPoser): Promise<IssueRegle> {
         categorieId: sql`excluded.categorie_id`,
         bienId: sql`excluded.bien_id`,
         ...(creditGarde ? {} : { creditId: sql`excluded.credit_id` }),
+        // Une règle de l'IA reprise par un utilisateur devient la sienne.
+        origine: sql`case when ${t.origine} = 'ia' then excluded.origine else ${t.origine} end`,
+        confiance: null,
       },
-      // Rien n'est écrit (et rien n'est renvoyé) si la cible est déjà celle-là.
-      setWhere: sql`(${t.categorieId}, ${t.bienId}${creditGarde ? sql`` : sql`, ${t.creditId}`}) is distinct from
+      // Rien n'est écrit (et rien n'est renvoyé) si la cible est déjà celle-là, sauf pour une règle de l'IA : même
+      // inchangée, elle vient d'être confirmée.
+      setWhere: sql`${t.origine} = 'ia' or (${t.categorieId}, ${t.bienId}${creditGarde ? sql`` : sql`, ${t.creditId}`}) is distinct from
         (excluded.categorie_id, excluded.bien_id${creditGarde ? sql`` : sql`, excluded.credit_id`})`,
     })
     .returning({ creee: sql<boolean>`xmax = 0` });
+  // Règle générale décidée par un utilisateur : les opérations que l'IA avait classées sous ce libellé la suivent.
+  if (r.compteId === null && montant === null && r.sens !== null) await reprendreOperationsIa(tx, r.motif, r.sens, r.cible);
   if (!ecrite) return "inchangee";
   return ecrite.creee ? "creee" : "mise_a_jour";
+}
+
+/**
+ * Décision humaine sur un libellé : les opérations que l'IA avait classées sous ce motif et ce sens (encore marquées
+ * `classeeParIa`) prennent la cible et perdent la marque. Crédit absent de la cible : chacune garde le sien. Renvoie
+ * le nombre d'opérations reprises.
+ */
+export async function reprendreOperationsIa(tx: Tx, motif: string, sens: Sens, cible: Cible): Promise<number> {
+  const reprises = await tx
+    .update(operation)
+    .set({
+      categorieId: cible.categorieId,
+      bienId: cible.bienId,
+      ...(cible.creditId === undefined ? {} : { creditId: cible.creditId }),
+      classeeParIa: false,
+    })
+    .where(and(eq(operation.classeeParIa, true), eq(operation.libelleNormalise, motif), conditionSens(sens)))
+    .returning({ id: operation.id });
+  return reprises.length;
+}
+
+/**
+ * Pose la règle générale décidée par l'IA pour un groupe (motif + sens) et l'applique aux opérations `a_classer` de ce
+ * groupe, qui sont marquées `classeeParIa`. `on conflict do nothing` : une règle existante de même identité n'est
+ * jamais écrasée (rien n'est alors classé, renvoie 0). Renvoie le nombre d'opérations classées.
+ */
+export async function poserRegleIa(
+  tx: Tx,
+  r: { motif: string; sens: Sens; categorieId: string; bienId: string | null; confiance: "haute" | "moyenne" | "basse" },
+): Promise<number> {
+  if (r.motif === "") throw new Error("Une règle de classement ne peut pas avoir un motif vide.");
+  const t = regleCategorisation;
+  const [posee] = await tx
+    .insert(t)
+    .values({ motif: r.motif, compteId: null, sens: r.sens, categorieId: r.categorieId, bienId: r.bienId, creditId: null, origine: "ia", confiance: r.confiance })
+    .onConflictDoNothing({ target: [t.motif, t.compteId, t.sens, t.montantMinCentimes, t.montantMaxCentimes] })
+    .returning({ id: t.id });
+  if (!posee) return 0;
+  return appliquerReglesTx(tx, await candidates(tx, null, r.sens, r.motif, null));
 }
 
 /** Opérations `a_classer` du motif (égalité du libellé normalisé), et du compte, du sens et du montant donnés s'ils le sont. */
@@ -334,10 +391,13 @@ async function corrigerReglesSemblables(
     // La règle qui gagne est corrigée en place (son identité et son origine ne changent pas), puis les règles sont
     // appliquées aux opérations à classer qu'elle peut toucher.
     const corrigee = { categorieId: cible.categorieId, bienId: cible.bienId, creditId: cible.creditId === undefined ? g.creditId : cible.creditId };
-    if (cleCible(corrigee) !== cleCible(g)) {
-      await tx.update(regleCategorisation).set(corrigee).where(eq(regleCategorisation.id, g.id));
+    if (cleCible(corrigee) !== cleCible(g) || g.origine === "ia") {
+      // Une règle de l'IA corrigée (ou confirmée telle quelle) par un utilisateur devient la sienne.
+      const reprise = g.origine === "ia" ? { origine: "correction" as const, confiance: null } : {};
+      await tx.update(regleCategorisation).set({ ...corrigee, ...reprise }).where(eq(regleCategorisation.id, g.id));
       regle = "mise_a_jour";
     }
+    if (g.origine === "ia" && g.sens !== null) classees += await reprendreOperationsIa(tx, g.motif, g.sens as Sens, cible);
     const exact = g.montantMinCentimes !== null && g.montantMinCentimes === g.montantMaxCentimes ? g.montantMinCentimes : null;
     classees += await appliquerReglesTx(tx, await candidates(tx, g.compteId, g.sens as Sens | null, g.motif, exact));
   }
@@ -368,6 +428,7 @@ export async function reclasserOperation(
         ...(cible.creditId === undefined ? {} : { creditId: cible.creditId }),
         etat: "sur",
         classeeManuellement: true,
+        classeeParIa: false,
       })
       .where(eq(operation.id, operationId))
       .returning({ compteId: operation.compteId, montantCentimes: operation.montantCentimes, libelleNormalise: operation.libelleNormalise });

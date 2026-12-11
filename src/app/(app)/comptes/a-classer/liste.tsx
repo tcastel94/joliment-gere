@@ -4,6 +4,7 @@
 // fourni au moins fourni (les 50 premiers, une phrase annonce les suivants) : exemple de libellé, nombre d'opérations
 // et période (« 36 opérations, de janvier 2024 à novembre 2026 »), total, et le formulaire de classement. Les
 // opérations au libellé vide forment un groupe « Sans libellé » par sens (classé sans créer de règle).
+// Une phrase rappelle que l'IA locale classe seule ce qui reste (amendement du 09/12/2026), sauf les virements proposés.
 // Rien à classer ni à confirmer : « Tout est classé. ». Les mois s'écrivent en heure de Paris ; chaque chiffre vient
 // du SQL (groupes, propositions) et les montants s'écrivent avec `formaterEuros`.
 import { TZDate } from "@date-fns/tz";
@@ -94,7 +95,8 @@ export function ListeAClasser({
       {affiches.length > 0 ? (
         <Carte titre="Opérations à classer, par libellé" delai={60} className="gap-3">
           <p className="text-sm text-muted-foreground">
-            Classer un groupe classe toutes ses opérations, et les prochaines du même libellé seront classées de la même façon.
+            Classer un groupe classe toutes ses opérations, et les prochaines du même libellé seront classées de la même façon. Ce que vous
+            ne classez pas, l&apos;appli le classe toute seule dans les minutes qui suivent, et vous le relisez dans « Classé par l&apos;IA ».
           </p>
           <ul className="flex flex-col gap-2.5">
             {affiches.map((g) => (

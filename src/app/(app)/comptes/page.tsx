@@ -11,7 +11,7 @@
 // (<montant signé>). ») ; bandeau « Mois en cours : chiffres provisoires. » ou, pour un mois passé,
 // « Mois incomplet : il manque <comptes> » ; listes des entrées et des sorties par catégorie (chaque
 // ligne ouvre ses opérations, reclassables, crédit compris) ; liens « À classer (N) » (N : toutes les opérations à classer, tous mois et vues confondus, comme
-// l'écran « À classer »), « Année par année » et
+// l'écran « À classer »), « Classé par l'IA, à relire (N) » (seulement s'il y en a ; N : opérations classées par l'IA et pas encore relues), « Année par année » et
 // « Crédits » ; bouton « Ajouter un relevé ». « Reste du mois », « À venir » et « À regarder » appartiennent à la livraison 2b : absents ici.
 // Chaque chiffre vient du SQL (`chiffresDuMois`, `operationsDe`) ; les montants s'écrivent avec `formaterEuros`.
 import { TZDate } from "@date-fns/tz";
@@ -28,6 +28,7 @@ import { EtatVide } from "@/components/jg/etat-vide";
 import { Onglets } from "@/components/jg/onglets";
 import { exigerSession } from "@/lib/auth/cookie";
 import { libelleSolde, lireVue, montantSigne, VUES, type TypeVue } from "@/lib/comptes/affichage";
+import { nombreARelire } from "@/lib/comptes/classement-ia";
 import { comptesARattacher, TAILLE_MAX_RELEVE } from "@/lib/comptes/import-ofx";
 import { chiffresDuMois, ecartsAcceptes, NOM_NON_REPARTI, operationsDe, type LigneCategorie, type Vue } from "@/lib/comptes/totaux";
 import { db } from "@/lib/db";
@@ -107,7 +108,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
   if (etat.bienId && !locatifs.some((b) => b.id === etat.bienId)) etat.bienId = null;
   const vue: Vue = etat.vue === "locatif" ? { type: "locatif", ...(etat.bienId ? { bienId: etat.bienId } : {}) } : { type: etat.vue };
 
-  const [chiffres, ecarts] = await Promise.all([chiffresDuMois(vue, annee, numeroMois), etat.vue === "foyer" ? ecartsAcceptes() : []]);
+  const [chiffres, ecarts, aRelire] = await Promise.all([chiffresDuMois(vue, annee, numeroMois), etat.vue === "foyer" ? ecartsAcceptes() : [], nombreARelire()]);
   const enCours = etat.mois === moisCourant;
   const avec = (changement: Partial<Etat>) => adresse({ ...etat, detail: null, ...changement });
 
@@ -303,6 +304,7 @@ export default async function PageComptes({ searchParams }: { searchParams: Prom
 
       <nav aria-label="Autres vues des comptes" className="flex flex-wrap gap-2.5">
         <LienSecondaire href="/comptes/a-classer">À classer ({chiffres.aClasserTotal.toLocaleString("fr-FR")})</LienSecondaire>
+        {aRelire > 0 ? <LienSecondaire href="/comptes/classe-par-ia">Classé par l&apos;IA, à relire ({aRelire.toLocaleString("fr-FR")})</LienSecondaire> : null}
         <LienSecondaire href={etat.vue === "foyer" ? "/comptes/annees" : `/comptes/annees?vue=${etat.vue}`}>Année par année</LienSecondaire>
         <LienSecondaire href="/credits">Crédits</LienSecondaire>
       </nav>

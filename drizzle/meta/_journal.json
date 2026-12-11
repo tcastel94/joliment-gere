@@ -141,6 +141,13 @@
       "when": 1796343944609,
       "tag": "0019_regles_identite",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796829734367,
+      "tag": "0020_classement_ia",
+      "breakpoints": true
     }
   ]
 }

@@ -285,6 +285,31 @@ vide : les opérations sans libellé (faites de chiffres) forment un groupe « S
 au montant exact si un crédit est choisi). Une règle « contient » reste possible plus tard, dans un éditeur de règles,
 avec une longueur minimale et des frontières de mots.
 
+### 9.1 bis Classement automatique par l'IA locale (amendement du 09/12/2026) **[Décidé par Jeff]**
+Demandé par Jeff pendant la recette du 2a, après l'abandon du classeur : sans règle de départ, le premier classement de
+plusieurs milliers d'opérations à la main est trop long. L'IA locale, prévue en 2b, est donc avancée.
+
+- **Quoi** : toutes les 5 minutes, le worker demande à Ollama de classer les **groupes** restés « à classer » (même
+  libellé normalisé, même sens), par lots de 15. Sa décision devient une règle générale d'origine `ia`, appliquée aux
+  opérations du groupe, qui sont marquées « classée par l'IA ». Les relevés suivants réutilisent la règle sans rappeler
+  l'IA.
+- **Tout est classé, le doute est signalé [Décidé]** : l'IA classe aussi ce dont elle n'est pas sûre (certitude haute,
+  moyenne ou basse) ; ces opérations comptent tout de suite dans les totaux. L'écran « Classé par l'IA » les liste, les
+  moins sûres d'abord, jusqu'à ce qu'un utilisateur valide ou corrige chaque groupe ; un bouton valide d'un geste tous
+  les groupes sûrs.
+- **Garde-fous [Choix du concepteur]** : l'IA choisit une catégorie dans la liste de la base (une liste type est créée
+  par la migration ; « Transfert interne » ne lui est jamais proposé) et n'en invente pas ; elle n'affecte un bien que si
+  le libellé le désigne, sinon aucun (un bien « non réparti » sert de pot commun aux revenus et charges de location sans
+  bien précis) ; elle ne reçoit que des libellés et un sens, jamais un montant, et n'en produit aucun ; une règle
+  existante n'est jamais écrasée ; un groupe touché par un virement proposé (9.2) est laissé à l'utilisateur ; réponse
+  inutilisable : catégorie « Divers », certitude basse.
+- **L'humain a toujours la main** : classer, corriger ou valider un libellé transforme la règle de l'IA en règle
+  ordinaire et corrige toutes les opérations qu'elle avait classées.
+- **Ollama éteint** (jour rouge, NAS arrêté) : rien n'est classé, les opérations attendent dans « À classer ».
+- **Approches écartées** : proposer sans classer (ne vide pas la liste, c'est le travail que Jeff veut éviter) ; classer
+  opération par opération (des milliers d'appels, et des opérations de même libellé classées différemment) ; une IA
+  dans le cloud (des libellés bancaires ne sortent pas du réseau local).
+
 ### 9.2 Virements internes
 Une opération de nature transfert interne n'entre ni dans les entrées ni dans les sorties, quelle que soit la vue.
 Détection des nouveaux virements **[Choix du concepteur]** : deux opérations de montants opposés, sur deux comptes du

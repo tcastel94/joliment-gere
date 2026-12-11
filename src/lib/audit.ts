@@ -25,6 +25,9 @@ export type ActionAudit =
   // Classement d'opérations par un utilisateur (groupe ou reclassement) : détails = compteurs (operations, regles) et
   // ids de catégorie ; jamais un libellé ni un montant.
   | "comptes.classement"
+  // Classement automatique par l'IA locale (tâche du worker, sans utilisateur) : détails = compteurs (groupes,
+  // operations). Ni libellé, ni montant, ni nom de catégorie.
+  | "comptes.classement_ia"
   // Confirmation d'un transfert interne : détails = nombre de règles créées. Ni libellé ni montant.
   | "comptes.virement"
   // Import du grand livre du classeur (ligne de commande, sans utilisateur) : détails = compteurs uniquement (lues,

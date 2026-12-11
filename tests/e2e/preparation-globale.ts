@@ -16,7 +16,9 @@ import {
   idMailAEcarter,
   libelleRattachement,
   marqueAClasser,
+  marqueIa,
   moisAClasser,
+  moisIa,
   moisChoixCredit,
   moisRattachement,
   moisReclassement,
@@ -239,6 +241,22 @@ async function fabriquerComptes(d: ReturnType<typeof drizzle>): Promise<void> {
   }
   for (const projet of ["pc", "telephone"]) {
     for (const o of operationsAClasser(projet, joint, livret)) await inserer({ ...o, categorie: null });
+  }
+  // Écran « Classé par l'IA » : pour chaque projet, deux règles d'origine `ia` et leurs opérations, marquées « à relire ».
+  for (const projet of ["pc", "telephone"]) {
+    const groupes = [
+      { libelle: `CB Boulangerie ${marqueIa(projet)}`, categorie: "Courses", confiance: "haute", montants: [-600, -400] },
+      { libelle: `VIR Mystere ${marqueIa(projet)}`, categorie: "Divers", confiance: "basse", montants: [-3000] },
+    ];
+    for (const g of groupes) {
+      await d.execute(sql`
+        insert into regle_categorisation (motif, compte_id, sens, categorie_id, origine, confiance)
+        values (${g.libelle.toUpperCase()}, null, 'sortie', ${await idCategorie(g.categorie)}, 'ia', ${g.confiance})`);
+      for (const [i, montant] of g.montants.entries()) {
+        await inserer({ date: `${moisIa(projet)}-${String(10 + i).padStart(2, "0")}T10:00:00Z`, montant, libelle: g.libelle, categorie: g.categorie });
+      }
+      await d.execute(sql`update operation set classee_par_ia = true where libelle_normalise = ${g.libelle.toUpperCase()}`);
+    }
   }
   for (const projet of ["pc", "telephone"]) {
     // Choix du crédit dans le formulaire de reclassement : mensualité sans crédit, échéance du « Prêt Exemple » ce mois-là.

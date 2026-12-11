@@ -119,3 +119,12 @@ export const moisChoixCredit = (projet: string): string => (projet === "pc" ? "2
  */
 export const moisRattachement = (projet: string): string => (projet === "pc" ? "2024-02" : "2024-04");
 export const libelleRattachement = (projet: string): string => `PRLV Pret Rattache ${projet}`;
+
+/**
+ * Écran « Classé par l'IA » : deux groupes par projet, fabriqués comme si l'IA locale les avait classés
+ * (preparation-globale.ts, `fabriquerClassesParIa`), dans un mois qu'aucun autre test n'utilise :
+ *   - « CB Boulangerie IA <projet> » : 2 opérations (6,00 et 4,00), « Courses », certitude haute ;
+ *   - « VIR Mystere IA <projet> » : 1 opération (30,00), « Divers », certitude basse.
+ */
+export const marqueIa = (projet: string): string => `IA ${projet}`;
+export const moisIa = (projet: string): string => (projet === "pc" ? "2025-11" : "2025-12");
