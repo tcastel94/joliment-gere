@@ -71,6 +71,7 @@ async function principal(): Promise<void> {
   console.log(`  groupes rejoués                   : ${bilan.groupes} (en ${secondes} s)`);
   console.log(`  même classement qu'en base        : ${bilan.inchanges}`);
   console.log(`  sans réponse lisible de l'IA      : ${bilan.replis}`);
+  console.log(`  avec une décision proche du foyer : ${bilan.avecProches}`);
   if (bilan.groupes === 0) {
     console.log("Aucun groupe classé par l'IA en attente de relecture : rien à rejouer.");
     return;
@@ -80,6 +81,11 @@ async function principal(): Promise<void> {
   for (const c of bilan.parCategorie) {
     const total = c.haute + c.moyenne + c.basse;
     console.log(`  ${c.categorie.padEnd(34)} ${String(c.haute).padStart(5)} ${String(c.moyenne).padStart(5)} ${String(c.basse).padStart(5)} ${String(total).padStart(5)}`);
+  }
+  if (bilan.diversParType.length > 0) {
+    console.log("\nGroupes rangés en « Divers » par l'essai, par type d'opération :");
+    console.log(`  ${"type".padEnd(14)} ${"avec décision proche".padStart(21)} ${"sans".padStart(6)}`);
+    for (const d of bilan.diversParType) console.log(`  ${d.type.padEnd(14)} ${String(d.avecProches).padStart(21)} ${String(d.sansProches).padStart(6)}`);
   }
   if (bilan.deplacements.length > 0) {
     console.log("\nGroupes qui changeraient de catégorie (en base → essai) :");

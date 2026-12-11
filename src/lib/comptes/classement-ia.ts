@@ -396,7 +396,25 @@ export type BilanEssaiIa = {
   parCategorie: { categorie: string; haute: number; moyenne: number; basse: number }[];
   /** Groupes qui changeraient de catégorie : de celle en base vers celle de l'essai. */
   deplacements: { de: string; vers: string; groupes: number }[];
+  /** Groupes pour lesquels au moins une décision du foyer proche a été donnée à l'IA. */
+  avecProches: number;
+  /**
+   * Groupes rangés en « Divers » par l'essai, par type d'opération (carte, prélèvement, virement…), selon qu'une
+   * décision proche du foyer était donnée ou non : dit si l'IA ignore des exemples, ou s'il n'y en avait aucun.
+   */
+  diversParType: { type: string; avecProches: number; sansProches: number }[];
 };
+
+/** Type d'opération d'après le premier mot du libellé : seulement pour les compteurs de l'essai à blanc. */
+export function typeOperation(libelle: string): string {
+  const premier = normaliserLibelle(libelle).split(" ")[0] ?? "";
+  if (["CARTE", "CB", "PAIEMENT", "ACHAT"].includes(premier)) return "carte";
+  if (["PRLV", "PRELEVEMENT", "PRELEVMT", "ECHEANCE"].includes(premier)) return "prélèvement";
+  if (["VIR", "VIREMENT", "VIRT", "VRT"].includes(premier)) return "virement";
+  if (["CHEQUE", "CHQ", "REMISE"].includes(premier)) return "chèque";
+  if (["RETRAIT", "DAB"].includes(premier)) return "retrait";
+  return "autre";
+}
 
 /**
  * Essai à blanc de la consigne : redemande à l'IA les groupes qu'elle a déjà classés et qui ne sont pas encore relus
@@ -423,7 +441,9 @@ export async function essayerClassementIa(
   const nom = new Map(ref.categories.map((c) => [c.id, c.nom]));
   const nomDe = (id: string | null) => (id ? (nom.get(id) ?? "(catégorie hors liste)") : "(sans catégorie)");
 
-  const bilan: BilanEssaiIa = { groupes: 0, inchanges: 0, replis: 0, parCategorie: [], deplacements: [] };
+  const bilan: BilanEssaiIa = { groupes: 0, inchanges: 0, replis: 0, parCategorie: [], deplacements: [], avecProches: 0, diversParType: [] };
+  const index = indexerExemples(ref.exemples ?? []);
+  const diversParType = new Map<string, { type: string; avecProches: number; sansProches: number }>();
   const parCategorie = new Map<string, { haute: number; moyenne: number; basse: number }>();
   const deplacements = new Map<string, { de: string; vers: string; groupes: number }>();
   for (let i = 0; i < lignes.length; i += tailleLot) {
@@ -436,6 +456,15 @@ export async function essayerClassementIa(
       const avant = lot[j]!;
       bilan.groupes += 1;
       if (d.repli) bilan.replis += 1;
+      const aDesProches = decisionsProches(d.exemple, ref.exemples ?? [], index).length > 0;
+      if (aDesProches) bilan.avecProches += 1;
+      if (d.categorieId === ref.diversId) {
+        const type = typeOperation(d.exemple);
+        const c = diversParType.get(type) ?? { type, avecProches: 0, sansProches: 0 };
+        if (aDesProches) c.avecProches += 1;
+        else c.sansProches += 1;
+        diversParType.set(type, c);
+      }
       const vers = nomDe(d.categorieId);
       const compteur = parCategorie.get(vers) ?? { haute: 0, moyenne: 0, basse: 0 };
       compteur[d.confiance] += 1;
@@ -453,6 +482,7 @@ export async function essayerClassementIa(
   }
   const total = (c: { haute: number; moyenne: number; basse: number }) => c.haute + c.moyenne + c.basse;
   bilan.parCategorie = [...parCategorie].map(([categorie, c]) => ({ categorie, ...c })).sort((a, b) => total(b) - total(a) || a.categorie.localeCompare(b.categorie));
+  bilan.diversParType = [...diversParType.values()].sort((a, b) => b.avecProches + b.sansProches - (a.avecProches + a.sansProches) || a.type.localeCompare(b.type));
   bilan.deplacements = [...deplacements.values()].sort((a, b) => b.groupes - a.groupes || a.de.localeCompare(b.de) || a.vers.localeCompare(b.vers));
   return bilan;
 }

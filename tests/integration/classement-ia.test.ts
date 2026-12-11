@@ -19,6 +19,7 @@ import {
   motsSignificatifs,
   nombreARelire,
   relireGroupeIa,
+  typeOperation,
   validerGroupesSurs,
   type GroupePourIa,
 } from "@/lib/comptes/classement-ia";
@@ -178,6 +179,17 @@ describe("décisions de l'IA", () => {
         "2. [sortie] CARTE Boulangerie Exemple",
         "3. [sortie] PRLV SEPA Autre",
       ].join("\n"),
+    ]);
+  });
+
+  test("type d'opération d'après le premier mot du libellé", () => {
+    expect(["CARTE 12/03 Boulangerie", "PRLV SEPA Exemple", "VIR INST Exemple", "CHQ 123", "RETRAIT DAB", "Exemple"].map(typeOperation)).toEqual([
+      "carte",
+      "prélèvement",
+      "virement",
+      "chèque",
+      "retrait",
+      "autre",
     ]);
   });
 
@@ -434,6 +446,9 @@ describe("essai à blanc", () => {
         { de: "Divers", vers: "Courses", groupes: 1 },
         { de: "Divers", vers: "Maison et équipement", groupes: 1 },
       ],
+      // Aucun exemple du foyer en base : aucune décision proche ; « PRLV Obscur » reste en « Divers ».
+      avecProches: 0,
+      diversParType: [{ type: "prélèvement", avecProches: 0, sansProches: 1 }],
     });
     // Rien n'a bougé en base.
     expect(await db.select().from(regleCategorisation).orderBy(regleCategorisation.motif)).toEqual(reglesAvant);
