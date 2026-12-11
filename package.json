@@ -21,6 +21,7 @@
     "jg:secret": "tsx scripts/definir-secret.ts",
     "jg:questions-reference": "tsx scripts/questions-reference.ts",
     "jg:import-classeur": "tsx scripts/import-classeur.ts",
+    "jg:classement-ia-essai": "tsx scripts/classement-ia-essai.ts",
     "jg:reclasser-images": "tsx scripts/reclasser-images-mails.ts",
     "test:bats": "bats tests/bats"
   },

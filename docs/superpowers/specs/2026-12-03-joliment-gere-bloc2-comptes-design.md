@@ -302,7 +302,12 @@ plusieurs milliers d'opérations à la main est trop long. L'IA locale, prévue 
   le libellé le désigne, sinon aucun (un bien « non réparti » sert de pot commun aux revenus et charges de location sans
   bien précis) ; elle ne reçoit que des libellés et un sens, jamais un montant, et n'en produit aucun ; une règle
   existante n'est jamais écrasée ; un groupe touché par un virement proposé (9.2) est laissé à l'utilisateur ; réponse
-  inutilisable : catégorie « Divers », certitude basse.
+  inutilisable : catégorie « Divers », certitude basse, comptée à part (« sans réponse lisible ») dans le journal et
+  l'audit. Un essai à blanc (`jg:classement-ia-essai`, aucune écriture) mesure l'effet d'une consigne, d'un modèle
+  ou de la réflexion du modèle avant de reclasser. Essais du 11/12/2026 avec `qwen3.5:9b` : ni une consigne
+  détaillant la forme des libellés, ni la réflexion (33 s par groupe au lieu de 1 s) n'ont donné de gain mesurable ;
+  la consigne d'origine est gardée et la tâche tourne sans réflexion. Les gros groupes de virements se classent à la
+  main, une fois, dans l'écran de relecture.
 - **L'humain a toujours la main** : classer, corriger ou valider un libellé transforme la règle de l'IA en règle
   ordinaire et corrige toutes les opérations qu'elle avait classées.
 - **Ollama éteint** (jour rouge, NAS arrêté) : rien n'est classé, les opérations attendent dans « À classer ».

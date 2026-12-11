@@ -1,16 +1,17 @@
 // Tests d'intégration du classement automatique par l'IA locale : choix des groupes proposés à l'IA, décisions (lot,
 // repli un par un, repli « Divers »), enregistrement (règle d'origine `ia`, marque `classeeParIa`, règle existante
 // jamais écrasée), relecture (validation, correction, « tous les sûrs »), reprise par une décision humaine, et tâche
-// du worker (panne d'Ollama, audit sans libellé ni montant).
+// du worker (panne d'Ollama, audit sans libellé ni montant, replis comptés), et essai à blanc (aucune écriture).
 // L'IA est un faux client piloté par le test. Données fabriquées : banque « Banque Exemple », libellés inventés.
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
   chargerReferentielIa,
   consigneIa,
   deciderLot,
   enregistrerDecisions,
+  essayerClassementIa,
   groupesClassesParIa,
   groupesPourIa,
   nombreARelire,
@@ -136,7 +137,8 @@ describe("décisions de l'IA", () => {
     expect(decisions).toMatchObject([
       { libelleNormalise: "CARTE SUPERMARCHE EXEMPLE", categorieId: await idCategorie("Courses"), bienId: null, confiance: "haute" },
       { libelleNormalise: "PRLV SYNDIC CHESSY", categorieId: await idCategorie("Copropriété et syndic"), bienId: await idBien("Chessy"), confiance: "moyenne" },
-      { libelleNormalise: "VIR INCONNU", categorieId: ref.diversId, bienId: null, confiance: "basse" },
+      // « Divers » choisi par l'IA elle-même : ce n'est pas un repli.
+      { libelleNormalise: "VIR INCONNU", categorieId: ref.diversId, bienId: null, confiance: "basse", repli: false },
     ]);
   });
 
@@ -156,8 +158,8 @@ describe("décisions de l'IA", () => {
     const decisions = await deciderLot(ia, [groupe("CARTE Supermarché Exemple"), groupe("PRLV Obscur")], ref);
     expect(appels).toBe(3);
     expect(decisions).toMatchObject([
-      { categorieId: await idCategorie("Courses"), confiance: "haute" },
-      { categorieId: ref.diversId, bienId: null, confiance: "basse" },
+      { categorieId: await idCategorie("Courses"), confiance: "haute", repli: false },
+      { categorieId: ref.diversId, bienId: null, confiance: "basse", repli: true },
     ]);
   });
 
@@ -184,8 +186,8 @@ describe("enregistrement", () => {
       { montant: 500, libelle: "CARTE Supermarché Exemple" }, // même libellé, autre sens : autre groupe
     ]);
     const courses = await idCategorie("Courses");
-    const r = await enregistrerDecisions([{ ...groupe("CARTE Supermarché Exemple"), categorieId: courses, bienId: null, confiance: "moyenne" }]);
-    expect(r).toEqual({ groupes: 1, operations: 2 });
+    const r = await enregistrerDecisions([{ ...groupe("CARTE Supermarché Exemple"), categorieId: courses, bienId: null, confiance: "moyenne", repli: false }]);
+    expect(r).toEqual({ groupes: 1, operations: 2, replis: 0 });
     expect(await db.select().from(regleCategorisation)).toMatchObject([{ motif: "CARTE SUPERMARCHE EXEMPLE", compteId: null, sens: "sortie", origine: "ia", confiance: "moyenne", categorieId: courses }]);
     expect(await lire(ids[0]!)).toMatchObject({ etat: "sur", categorieId: courses, classeeParIa: true, classeeManuellement: false });
     expect(await lire(ids[1]!)).toMatchObject({ etat: "sur", classeeParIa: true });
@@ -201,8 +203,8 @@ describe("enregistrement", () => {
     const [id] = await ajouter([{ montant: -1000, libelle: "CARTE Supermarché Exemple" }]);
     const sante = await idCategorie("Santé");
     await classerGroupe({ libelleNormalise: "CARTE SUPERMARCHE EXEMPLE", sens: "sortie" }, { categorieId: sante, bienId: null }, uid);
-    const r = await enregistrerDecisions([{ ...groupe("CARTE Supermarché Exemple"), categorieId: await idCategorie("Courses"), bienId: null, confiance: "haute" }]);
-    expect(r).toEqual({ groupes: 0, operations: 0 });
+    const r = await enregistrerDecisions([{ ...groupe("CARTE Supermarché Exemple"), categorieId: await idCategorie("Courses"), bienId: null, confiance: "haute", repli: false }]);
+    expect(r).toEqual({ groupes: 0, operations: 0, replis: 0 });
     expect(await db.select().from(regleCategorisation)).toMatchObject([{ origine: "classement", confiance: null, categorieId: sante }]);
     expect(await lire(id!)).toMatchObject({ categorieId: sante, classeeParIa: false });
   });
@@ -211,7 +213,7 @@ describe("enregistrement", () => {
 describe("relecture", () => {
   async function classerParIa(libelle: string, categorieNom: string, confiance: "haute" | "moyenne" | "basse", montants: number[]) {
     const ids = await ajouter(montants.map((montant) => ({ montant, libelle })));
-    await enregistrerDecisions([{ ...groupe(libelle, montants[0]! > 0 ? "entree" : "sortie"), categorieId: await idCategorie(categorieNom), bienId: null, confiance }]);
+    await enregistrerDecisions([{ ...groupe(libelle, montants[0]! > 0 ? "entree" : "sortie"), categorieId: await idCategorie(categorieNom), bienId: null, confiance, repli: false }]);
     const [regle] = await db.select().from(regleCategorisation).where(eq(regleCategorisation.motif, normaliserLibelle(libelle)));
     return { ids, regleId: regle!.id };
   }
@@ -295,10 +297,22 @@ describe("tâche du worker", () => {
     expect(restantes).toEqual([]);
     expect(await nombreARelire()).toBe(21);
     const [a] = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.classement_ia")).orderBy(journalAudit.creeAt);
-    expect(a).toMatchObject({ utilisateurId: null, details: { groupes: 20, operations: 21 } });
+    expect(a).toMatchObject({ utilisateurId: null, details: { groupes: 20, operations: 21, replis: 0 } });
     // Second passage : plus rien à faire, l'IA n'est pas appelée.
     await lancer(fauxClient({}, recus));
     expect(recus).toHaveLength(2);
+  });
+
+  test("un groupe sans réponse lisible est compté à part dans le journal d'audit", async () => {
+    await ajouter([{ montant: -1000, libelle: "CARTE Supermarché Exemple" }, { montant: -2000, libelle: "PRLV Obscur" }]);
+    const base = fauxClient({ Supermarché: { categorie: "Courses" } });
+    const ia: ClientIa = {
+      incorporer: base.incorporer,
+      discuterJson: (p) => (p.utilisateur.includes("Obscur") ? Promise.reject(new ErreurIaReponseInvalide()) : base.discuterJson(p)),
+    };
+    await lancer(ia);
+    const [a] = await db.select().from(journalAudit).where(eq(journalAudit.action, "comptes.classement_ia")).orderBy(desc(journalAudit.creeAt)).limit(1);
+    expect(a).toMatchObject({ details: { groupes: 2, operations: 2, replis: 1 } });
   });
 
   test("Ollama injoignable : échec au message fixe, rien n'est classé", async () => {
@@ -307,5 +321,64 @@ describe("tâche du worker", () => {
     await expect(lancer(ia)).rejects.toThrow(MESSAGE_CLASSEMENT_IA_INJOIGNABLE);
     expect(await lire(id!)).toMatchObject({ etat: "a_classer", classeeParIa: false });
     expect(await db.select().from(regleCategorisation)).toEqual([]);
+  });
+});
+
+describe("essai à blanc", () => {
+  test("rejoue les groupes classés par l'IA, compare avec la base et n'écrit rien", async () => {
+    await ajouter([
+      { montant: -1000, libelle: "CARTE Supermarché Exemple" },
+      { montant: -1100, libelle: "CARTE Supermarché Exemple" },
+      { montant: -2000, libelle: "CARTE Bricolage Exemple" },
+      { montant: -3000, libelle: "PRLV Obscur" },
+      { montant: -4000, libelle: "CARTE Déjà Relu" },
+    ]);
+    // Premier passage : tout en « Divers ». Un groupe est ensuite validé : il ne doit plus être rejoué.
+    await creerTacheClassementIa({ ia: () => fauxClient({}) }).executer({ signal: new AbortController().signal });
+    const relu = (await groupesClassesParIa()).find((g) => g.exemple === "CARTE Déjà Relu")!;
+    await relireGroupeIa(relu.regleId, null, uid);
+    const reglesAvant = await db.select().from(regleCategorisation).orderBy(regleCategorisation.motif);
+    const opsAvant = await db.select().from(operation).orderBy(operation.id);
+    const auditsAvant = (await db.select().from(journalAudit)).length;
+
+    // Nouvelle « consigne » : le supermarché et le bricolage sont reconnus, « Obscur » reste illisible.
+    const base = fauxClient({ Supermarché: { categorie: "Courses" }, Bricolage: { categorie: "Maison et équipement", confiance: "moyenne" } });
+    let attentes = 0;
+    const ia: ClientIa = {
+      incorporer: base.incorporer,
+      discuterJson: (p) => (p.utilisateur.includes("Obscur") ? Promise.reject(new ErreurIaReponseInvalide()) : base.discuterJson(p)),
+    };
+    const bilan = await essayerClassementIa(ia, { avantAppel: async () => void (attentes += 1) });
+    expect(attentes).toBe(1);
+    expect(bilan).toEqual({
+      groupes: 3,
+      inchanges: 1, // « Obscur » : « Divers » en base, « Divers » par repli à l'essai
+      replis: 1,
+      parCategorie: [
+        { categorie: "Courses", haute: 1, moyenne: 0, basse: 0 },
+        { categorie: "Divers", haute: 0, moyenne: 0, basse: 1 },
+        { categorie: "Maison et équipement", haute: 0, moyenne: 1, basse: 0 },
+      ],
+      deplacements: [
+        { de: "Divers", vers: "Courses", groupes: 1 },
+        { de: "Divers", vers: "Maison et équipement", groupes: 1 },
+      ],
+    });
+    // Rien n'a bougé en base.
+    expect(await db.select().from(regleCategorisation).orderBy(regleCategorisation.motif)).toEqual(reglesAvant);
+    expect(await db.select().from(operation).orderBy(operation.id)).toEqual(opsAvant);
+    expect((await db.select().from(journalAudit)).length).toBe(auditsAvant);
+    // Réglages d'essai : un groupe par appel, réflexion demandée à chaque appel.
+    const reflexions: (boolean | undefined)[] = [];
+    const espion: ClientIa = { incorporer: base.incorporer, discuterJson: (p) => (reflexions.push(p.reflexion), base.discuterJson(p)) };
+    await essayerClassementIa(espion, { tailleLot: 1, reflexion: true });
+    expect(reflexions).toEqual([true, true, true]);
+    // Par défaut (tâche du worker) : pas de réflexion.
+    reflexions.length = 0;
+    await deciderLot(espion, [groupe("CARTE Supermarché Exemple")], await chargerReferentielIa());
+    expect(reflexions).toEqual([false]);
+    // `limite` : les groupes les plus fournis d'abord.
+    const court = await essayerClassementIa(base, { limite: 1 });
+    expect(court).toMatchObject({ groupes: 1, parCategorie: [{ categorie: "Courses", haute: 1 }] });
   });
 });

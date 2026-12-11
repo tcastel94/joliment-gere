@@ -15,6 +15,7 @@
 //   l'utilisateur (le classer ferait disparaître la proposition) ;
 // - réponse illisible pour un lot : chaque groupe est redemandé seul ; encore illisible : catégorie « Divers »,
 //   certitude basse (le choix du 09/12/2026 est de tout classer et de signaler le doute, pas de laisser en attente) ;
+//   ces replis sont comptés (`repli`), pour distinguer un « Divers » choisi par l'IA d'une réponse illisible ;
 // - Ollama indisponible (`ErreurIaIndisponible`) : l'erreur remonte, rien n'est écrit pour le lot en cours.
 // Aucun libellé ni montant n'est écrit dans les logs ni dans le journal d'audit (compteurs et identifiants seulement).
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
@@ -33,7 +34,13 @@ export type Confiance = (typeof CONFIANCES_IA)[number];
 export type GroupePourIa = { libelleNormalise: string; sens: Sens; exemple: string };
 
 /** Décision de l'IA pour un groupe, déjà traduite en identifiants de la base. */
-export type DecisionIa = GroupePourIa & { categorieId: string; bienId: string | null; confiance: Confiance };
+export type DecisionIa = GroupePourIa & {
+  categorieId: string;
+  bienId: string | null;
+  confiance: Confiance;
+  /** Vrai si l'IA n'a donné aucune réponse lisible pour ce groupe : « Divers » a été posé par le code, pas choisi par elle. */
+  repli: boolean;
+};
 
 /** Listes dans lesquelles l'IA choisit. */
 export type ReferentielIa = {
@@ -49,6 +56,11 @@ export const TAILLE_LOT_IA = 15;
 export const CATEGORIE_REPLI = "Divers";
 const AUCUN_BIEN = "aucun";
 const DELAI_IA_MS = 120_000;
+/** Délai d'un appel quand le modèle réfléchit avant de répondre (essai à blanc seulement, pour l'instant). */
+const DELAI_IA_REFLEXION_MS = 600_000;
+
+/** Réglages d'un appel à l'IA : la tâche du worker garde les valeurs par défaut, l'essai à blanc peut les changer. */
+export type ReglagesIa = { reflexion?: boolean };
 /** Longueur maximale d'un libellé envoyé à l'IA (les libellés bancaires réels sont bien plus courts). */
 const LONGUEUR_MAX_LIBELLE = 200;
 
@@ -142,7 +154,7 @@ const ligne = (g: GroupePourIa, n: number) =>
   `${n}. [${g.sens === "entree" ? "entrée" : "sortie"}] ${g.exemple.replace(/\s+/g, " ").trim().slice(0, LONGUEUR_MAX_LIBELLE)}`;
 
 /** Demande à l'IA le classement d'un lot ; lève `ErreurIaReponseInvalide` si la réponse ne couvre pas tout le lot. */
-async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, signal?: AbortSignal): Promise<DecisionIa[]> {
+async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, signal?: AbortSignal, reglages: ReglagesIa = {}): Promise<DecisionIa[]> {
   const nomsCategories = ref.categories.map((c) => c.nom) as [string, ...string[]];
   const nomsBiens = [AUCUN_BIEN, ...ref.biens.map((b) => b.nom)] as [string, ...string[]];
   const schema = z.object({
@@ -155,7 +167,8 @@ async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, s
     utilisateur: `Opérations à classer :\n${lot.map((g, i) => ligne(g, i + 1)).join("\n")}`,
     schema,
     signal,
-    delaiMs: DELAI_IA_MS,
+    delaiMs: reglages.reflexion ? DELAI_IA_REFLEXION_MS : DELAI_IA_MS,
+    reflexion: reglages.reflexion === true,
   });
   const parNumero = new Map(reponse.classements.map((c) => [c.n, c]));
   return lot.map((g, i) => {
@@ -163,7 +176,7 @@ async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, s
     const cat = c ? ref.categories.find((x) => x.nom === c.categorie) : undefined;
     if (!c || !cat) throw new ErreurIaReponseInvalide("La réponse de l'IA ne couvre pas tout le lot.");
     const b = c.bien === AUCUN_BIEN ? null : (ref.biens.find((x) => x.nom === c.bien) ?? null);
-    return { ...g, categorieId: cat.id, bienId: b?.id ?? null, confiance: c.confiance };
+    return { ...g, categorieId: cat.id, bienId: b?.id ?? null, confiance: c.confiance, repli: false };
   });
 }
 
@@ -171,10 +184,10 @@ async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, s
  * Décisions de l'IA pour un lot de groupes (`TAILLE_LOT_IA` au plus). Réponse illisible pour le lot : chaque groupe
  * est redemandé seul ; encore illisible : repli sur « Divers », certitude basse. `ErreurIaIndisponible` remonte.
  */
-export async function deciderLot(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, signal?: AbortSignal): Promise<DecisionIa[]> {
+export async function deciderLot(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, signal?: AbortSignal, reglages: ReglagesIa = {}): Promise<DecisionIa[]> {
   if (lot.length === 0) return [];
   try {
-    return await demander(ia, lot, ref, signal);
+    return await demander(ia, lot, ref, signal, reglages);
   } catch (e) {
     if (!(e instanceof ErreurIaReponseInvalide)) throw e;
   }
@@ -182,10 +195,10 @@ export async function deciderLot(ia: ClientIa, lot: GroupePourIa[], ref: Referen
   for (const g of lot) {
     signal?.throwIfAborted();
     try {
-      decisions.push(...(await demander(ia, [g], ref, signal)));
+      decisions.push(...(await demander(ia, [g], ref, signal, reglages)));
     } catch (e) {
       if (!(e instanceof ErreurIaReponseInvalide)) throw e;
-      decisions.push({ ...g, categorieId: ref.diversId, bienId: null, confiance: "basse" });
+      decisions.push({ ...g, categorieId: ref.diversId, bienId: null, confiance: "basse", repli: true });
     }
   }
   return decisions;
@@ -196,16 +209,20 @@ export async function deciderLot(ia: ClientIa, lot: GroupePourIa[], ref: Referen
  * encore `a_classer`. Un groupe classé entre-temps par un utilisateur n'est pas touché. Renvoie le nombre de groupes
  * réellement classés et le nombre d'opérations classées.
  */
-export async function enregistrerDecisions(decisions: DecisionIa[]): Promise<{ groupes: number; operations: number }> {
+export async function enregistrerDecisions(decisions: DecisionIa[]): Promise<{ groupes: number; operations: number; replis: number }> {
   return db.transaction(async (tx) => {
     let groupes = 0;
     let operations = 0;
+    let replis = 0;
     for (const d of decisions) {
       const classees = await poserRegleIa(tx, { motif: d.libelleNormalise, sens: d.sens, categorieId: d.categorieId, bienId: d.bienId, confiance: d.confiance });
-      if (classees > 0) groupes += 1;
+      if (classees > 0) {
+        groupes += 1;
+        if (d.repli) replis += 1;
+      }
       operations += classees;
     }
-    return { groupes, operations };
+    return { groupes, operations, replis };
   });
 }
 
@@ -231,6 +248,79 @@ const releveDeLaRegle = and(
   eq(operation.libelleNormalise, regleCategorisation.motif),
   sql`${regleCategorisation.sens} = ${sensOperation}`,
 );
+
+/** Bilan d'un essai à blanc : des compteurs et des noms de catégories seulement (jamais un libellé ni un montant). */
+export type BilanEssaiIa = {
+  /** Groupes rejoués. */
+  groupes: number;
+  /** Groupes pour lesquels l'IA redonne la même catégorie et le même bien qu'en base. */
+  inchanges: number;
+  /** Groupes sans réponse lisible de l'IA (« Divers » posé par le code). */
+  replis: number;
+  /** Ce que l'IA répond aujourd'hui, par catégorie. */
+  parCategorie: { categorie: string; haute: number; moyenne: number; basse: number }[];
+  /** Groupes qui changeraient de catégorie : de celle en base vers celle de l'essai. */
+  deplacements: { de: string; vers: string; groupes: number }[];
+};
+
+/**
+ * Essai à blanc de la consigne : redemande à l'IA les groupes qu'elle a déjà classés et qui ne sont pas encore relus
+ * (règles d'origine `ia`, les plus fournis d'abord, `limite` au plus), compare avec ce qui est en base et N'ÉCRIT
+ * RIEN. Sert à mesurer l'effet d'un changement de consigne ou de modèle avant de reclasser pour de bon.
+ * `avantAppel` est appelé avant chaque lot (le script y attend que l'assistant soit libre). `tailleLot` et `reflexion`
+ * servent à comparer d'autres réglages que ceux de la tâche (lots de 15, sans réflexion).
+ */
+export async function essayerClassementIa(
+  ia: ClientIa,
+  opts: { limite?: number; signal?: AbortSignal; avantAppel?: () => Promise<void>; tailleLot?: number; reflexion?: boolean } = {},
+): Promise<BilanEssaiIa> {
+  const tailleLot = opts.tailleLot ?? TAILLE_LOT_IA;
+  const r = regleCategorisation;
+  const lignes = await db
+    .select({ libelleNormalise: r.motif, sens: r.sens, categorieId: r.categorieId, bienId: r.bienId, exemple: sql<string>`min(${operation.libelleOrigine})` })
+    .from(r)
+    .innerJoin(operation, releveDeLaRegle)
+    .where(eq(r.origine, "ia"))
+    .groupBy(r.id)
+    .orderBy(sql`count(*) desc`, r.motif, r.sens)
+    .limit(opts.limite ?? 100_000);
+  const ref = await chargerReferentielIa();
+  const nom = new Map(ref.categories.map((c) => [c.id, c.nom]));
+  const nomDe = (id: string | null) => (id ? (nom.get(id) ?? "(catégorie hors liste)") : "(sans catégorie)");
+
+  const bilan: BilanEssaiIa = { groupes: 0, inchanges: 0, replis: 0, parCategorie: [], deplacements: [] };
+  const parCategorie = new Map<string, { haute: number; moyenne: number; basse: number }>();
+  const deplacements = new Map<string, { de: string; vers: string; groupes: number }>();
+  for (let i = 0; i < lignes.length; i += tailleLot) {
+    opts.signal?.throwIfAborted();
+    const lot = lignes.slice(i, i + tailleLot);
+    await opts.avantAppel?.();
+    const groupes = lot.map((l) => ({ libelleNormalise: l.libelleNormalise, sens: l.sens as Sens, exemple: l.exemple }));
+    const decisions = await deciderLot(ia, groupes, ref, opts.signal, { reflexion: opts.reflexion });
+    decisions.forEach((d, j) => {
+      const avant = lot[j]!;
+      bilan.groupes += 1;
+      if (d.repli) bilan.replis += 1;
+      const vers = nomDe(d.categorieId);
+      const compteur = parCategorie.get(vers) ?? { haute: 0, moyenne: 0, basse: 0 };
+      compteur[d.confiance] += 1;
+      parCategorie.set(vers, compteur);
+      if (avant.categorieId === d.categorieId) {
+        if (avant.bienId === d.bienId) bilan.inchanges += 1;
+        return;
+      }
+      const de = nomDe(avant.categorieId);
+      const cle = `${de}\u0000${vers}`;
+      const dep = deplacements.get(cle) ?? { de, vers, groupes: 0 };
+      dep.groupes += 1;
+      deplacements.set(cle, dep);
+    });
+  }
+  const total = (c: { haute: number; moyenne: number; basse: number }) => c.haute + c.moyenne + c.basse;
+  bilan.parCategorie = [...parCategorie].map(([categorie, c]) => ({ categorie, ...c })).sort((a, b) => total(b) - total(a) || a.categorie.localeCompare(b.categorie));
+  bilan.deplacements = [...deplacements.values()].sort((a, b) => b.groupes - a.groupes || a.de.localeCompare(b.de) || a.vers.localeCompare(b.vers));
+  return bilan;
+}
 
 /** Groupes classés par l'IA à relire : les moins sûrs d'abord, puis les plus fournis. */
 export async function groupesClassesParIa(): Promise<GroupeClasseParIa[]> {
