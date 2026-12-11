@@ -1,7 +1,8 @@
 // Tests d'intégration du classement automatique par l'IA locale : choix des groupes proposés à l'IA, décisions (lot,
 // repli un par un, repli « Divers »), enregistrement (règle d'origine `ia`, marque `classeeParIa`, règle existante
 // jamais écrasée), relecture (validation, correction, « tous les sûrs »), reprise par une décision humaine, et tâche
-// du worker (panne d'Ollama, audit sans libellé ni montant, replis comptés), et essai à blanc (aucune écriture).
+// du worker (panne d'Ollama, audit sans libellé ni montant, replis comptés), essai à blanc (aucune écriture) et
+// exemples du foyer donnés à l'IA (classeur, règles humaines, décisions proches).
 // L'IA est un faux client piloté par le test. Données fabriquées : banque « Banque Exemple », libellés inventés.
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -9,11 +10,13 @@ import { beforeEach, describe, expect, test } from "vitest";
 import {
   chargerReferentielIa,
   consigneIa,
+  decisionsProches,
   deciderLot,
   enregistrerDecisions,
   essayerClassementIa,
   groupesClassesParIa,
   groupesPourIa,
+  motsSignificatifs,
   nombreARelire,
   relireGroupeIa,
   validerGroupesSurs,
@@ -128,6 +131,66 @@ describe("décisions de l'IA", () => {
     const recus: string[] = [];
     await deciderLot(fauxClient({}, recus), [groupe("CARTE Supermarché Exemple")], ref);
     expect(recus).toEqual(["Opérations à classer :\n1. [sortie] CARTE Supermarché Exemple"]);
+  });
+
+  test("le foyer sert d'exemple : classeur et règles humaines cités, jamais les règles de l'IA ni les transferts", async () => {
+    await db.insert(categorie).values({ nom: "LCD", nature: "revenu" }).onConflictDoNothing({ target: categorie.nom });
+    const lcd = await idCategorie("LCD");
+    const chessy = await idBien("Chessy");
+    const [transfert] = await db.select().from(categorie).where(eq(categorie.nature, "transfert_interne")).limit(1);
+    // Classeur : la sous-catégorie est le libellé.
+    const classeur = (libelle: string, categorieId: string, bienId: string | null = null) => ({
+      compteId: compteA,
+      dateOperation: instantDuJour("2022-05-01"),
+      precisionDate: "mois" as const,
+      montantCentimes: -1000,
+      libelleOrigine: libelle,
+      libelleNormalise: normaliserLibelle(libelle),
+      categorieId,
+      bienId,
+      etat: "sur" as const,
+      source: "classeur" as const,
+      importId,
+      empreinte: randomUUID(),
+    });
+    await db.insert(operation).values([classeur("Booking", lcd, chessy), classeur("Booking", lcd, chessy), ...(transfert ? [classeur("Epargne Livret", transfert.id)] : [])]);
+    await db.insert(regleCategorisation).values([
+      { motif: "PRLV SEPA FOURNISSEUR ENERGIE", compteId: null, sens: "sortie", categorieId: await idCategorie("Énergie et eau"), origine: "classement" },
+      { motif: "CARTE DEVINETTE", compteId: null, sens: "sortie", categorieId: await idCategorie("Loisirs et vacances"), origine: "ia", confiance: "basse" },
+    ]);
+
+    const ref = await chargerReferentielIa();
+    const consigne = consigneIa(ref);
+    expect(consigne).toContain("- LCD (revenu) ; ce foyer y range par exemple : Booking");
+    expect(consigne).toContain("- Énergie et eau (vie courante du foyer) ; ce foyer y range par exemple : PRLV SEPA FOURNISSEUR ENERGIE");
+    expect(consigne).not.toContain("DEVINETTE");
+    expect(consigne).not.toContain("Epargne Livret");
+
+    // Sous chaque ligne : les décisions du foyer qui partagent un mot significatif (« BOOKING »), avec leur bien.
+    const recus: string[] = [];
+    await deciderLot(fauxClient({}, recus), [groupe("PRLV SEPA Booking.com B.V."), groupe("CARTE Boulangerie Exemple"), groupe("PRLV SEPA Autre")], ref);
+    expect(recus).toEqual([
+      [
+        "Opérations à classer :",
+        "1. [sortie] PRLV SEPA Booking.com B.V.",
+        "   décisions du foyer pour des libellés proches : « Booking » → LCD, bien Chessy",
+        // « CARTE », « PRLV » et « SEPA » ne rapprochent jamais deux libellés.
+        "2. [sortie] CARTE Boulangerie Exemple",
+        "3. [sortie] PRLV SEPA Autre",
+      ].join("\n"),
+    ]);
+  });
+
+  test("décisions proches : mots vides ignorés, mot trop courant ignoré, une décision par catégorie et bien", () => {
+    expect(motsSignificatifs("PRLV SEPA Booking.com B.V. 12/03")).toEqual(["BOOKING"]);
+    const e = (libelle: string, categorie: string, poids = 1) => ({ libelle, categorie, bien: null, poids });
+    const exemples = [e("Booking", "LCD", 5), e("Booking frais", "LCD", 1), e("Hotel Booking", "Loisirs", 2), ...Array.from({ length: 30 }, (_, i) => e(`Courant ${i}`, "Divers"))];
+    expect(decisionsProches("PRLV Booking", exemples).map((x) => [x.libelle, x.categorie])).toEqual([
+      ["Booking", "LCD"],
+      ["Hotel Booking", "Loisirs"],
+    ]);
+    // « COURANT » est dans 30 exemples : trop courant pour rapprocher quoi que ce soit.
+    expect(decisionsProches("VIR Courant", exemples)).toEqual([]);
   });
 
   test("un lot : catégorie, bien et certitude traduits en identifiants", async () => {

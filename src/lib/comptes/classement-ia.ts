@@ -11,6 +11,9 @@
 // - l'IA choisit une catégorie DANS LA LISTE de la base (jamais « Transfert interne », réservé aux virements
 //   confirmés) et un bien dans la liste ou « aucun » ; la sortie est contrainte par un schéma JSON, puis revérifiée ;
 // - elle ne voit que des libellés et un sens : aucun montant ne lui est envoyé, et elle n'en produit aucun ;
+// - elle apprend du foyer (amendement du 11/12/2026) : la consigne cite, pour chaque catégorie, des libellés que le
+//   foyer y a rangés (sous-catégories du classeur, règles posées à la main), et chaque ligne à classer est suivie des
+//   décisions du foyer pour des libellés qui partagent un mot significatif avec elle ; tout reste sur le réseau local ;
 // - une règle existante n'est jamais écrasée ; un groupe concerné par un virement entre comptes proposé est laissé à
 //   l'utilisateur (le classer ferait disparaître la proposition) ;
 // - réponse illisible pour un lot : chaque groupe est redemandé seul ; encore illisible : catégorie « Divers »,
@@ -22,6 +25,7 @@ import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { journaliser } from "@/lib/audit";
 import { poserRegleIa, reprendreOperationsIa, type Cible } from "@/lib/comptes/regles";
+import { normaliserLibelle } from "@/lib/comptes/libelle";
 import { propositionsVirements } from "@/lib/comptes/virements";
 import { db } from "@/lib/db";
 import { bien, categorie, CONFIANCES_IA, operation, regleCategorisation } from "@/lib/db/schema";
@@ -42,10 +46,19 @@ export type DecisionIa = GroupePourIa & {
   repli: boolean;
 };
 
+/**
+ * Une décision déjà prise par le foyer : une ligne du classeur (son libellé est la sous-catégorie saisie à la main,
+ * « Booking », « EDF »…) ou une règle posée par un utilisateur (son libellé est le motif normalisé). Sert d'exemple à
+ * l'IA : c'est la façon dont CE foyer classe, plus parlante qu'un nom de catégorie seul.
+ */
+export type ExempleFoyer = { libelle: string; categorie: string; bien: string | null; poids: number };
+
 /** Listes dans lesquelles l'IA choisit. */
 export type ReferentielIa = {
   categories: { id: string; nom: string; nature: string }[];
   biens: { id: string; nom: string; type: string }[];
+  /** Décisions du foyer (classeur et règles humaines), les plus fréquentes d'abord ; vide sur une base neuve. */
+  exemples?: ExempleFoyer[];
   /** Catégorie de repli quand la réponse de l'IA est inutilisable. */
   diversId: string;
 };
@@ -129,12 +142,122 @@ export async function chargerReferentielIa(): Promise<ReferentielIa> {
   const biens = await db.select({ id: bien.id, nom: bien.nom, type: bien.type }).from(bien).orderBy(bien.nom);
   const divers = categories.find((c) => c.nom === CATEGORIE_REPLI);
   if (!divers) throw new Error("Catégorie de repli introuvable.");
-  return { categories, biens, diversId: divers.id };
+  return { categories, biens, exemples: await chargerExemplesFoyer(), diversId: divers.id };
+}
+
+/** Nombre maximal d'exemples du foyer chargés (les plus fréquents) : borne la taille de la consigne. */
+const EXEMPLES_MAX = 3_000;
+
+/**
+ * Décisions du foyer qui servent d'exemples à l'IA : lignes classées du classeur (regroupées par sous-catégorie,
+ * catégorie et bien, pondérées par leur nombre) et règles posées par un utilisateur (jamais celles de l'IA : elle
+ * n'apprend pas de ses propres devinettes). Les transferts internes en sont exclus, comme de la liste des catégories.
+ */
+export async function chargerExemplesFoyer(): Promise<ExempleFoyer[]> {
+  const historique = await db
+    .select({ libelle: sql<string>`min(${operation.libelleOrigine})`, categorie: categorie.nom, bien: bien.nom, poids: sql<number>`count(*)::int` })
+    .from(operation)
+    .innerJoin(categorie, eq(categorie.id, operation.categorieId))
+    .leftJoin(bien, eq(bien.id, operation.bienId))
+    .where(and(eq(operation.source, "classeur"), eq(operation.etat, "sur"), ne(operation.libelleNormalise, ""), ne(categorie.nature, "transfert_interne")))
+    .groupBy(operation.libelleNormalise, categorie.nom, bien.nom)
+    .orderBy(sql`count(*) desc`, operation.libelleNormalise)
+    .limit(EXEMPLES_MAX);
+  const r = regleCategorisation;
+  const decisions = await db
+    .select({ libelle: r.motif, categorie: categorie.nom, bien: bien.nom })
+    .from(r)
+    .innerJoin(categorie, eq(categorie.id, r.categorieId))
+    .leftJoin(bien, eq(bien.id, r.bienId))
+    .where(and(ne(r.origine, "ia"), ne(r.motif, ""), ne(categorie.nature, "transfert_interne")))
+    .orderBy(r.motif)
+    .limit(EXEMPLES_MAX);
+  // Une règle humaine est une décision explicite et récente : elle pèse autant que dix lignes du classeur.
+  return [...decisions.map((d) => ({ ...d, poids: 10 })), ...historique].sort((a, b) => b.poids - a.poids || a.libelle.localeCompare(b.libelle));
+}
+
+/**
+ * Mots qui ne désignent pas un commerçant ou un organisme : type d'opération, formes juridiques, mots de liaison.
+ * Ils ne servent jamais à rapprocher deux libellés.
+ */
+const MOTS_VIDES = new Set(
+  (
+    "CARTE CB PAIEMENT ACHAT PRLV PRELEVEMENT PRELEVMT SEPA VIR VIREMENT VIRT INST INSTANTANE RECU EMIS EMIT DE DU DES LA LE LES " +
+    "ET EN AU AUX POUR PAR SUR AVEC REF REFERENCE MOTIF DATE ECHEANCE FACTURE NUM NO NUMERO ICS RUM MANDAT CLIENT " +
+    "SAS SARL SA SASU EURL SCI SNC GMBH LTD BV INC COM WWW HTTP HTTPS FR EU EUR EUROS FRANCE PARIS RETRAIT DAB REMISE CHEQUE CHQ " +
+    "AVOIR REMBOURSEMENT REMB FRAIS DIVERS AUTRE AUTRES MONSIEUR MADAME MME MR M"
+  ).split(" "),
+);
+
+/** Mots significatifs d'un libellé (normalisé : majuscules, sans accent ni chiffre), 3 lettres au moins. */
+export function motsSignificatifs(libelle: string): string[] {
+  return [...new Set(normaliserLibelle(libelle).split(" ").filter((m) => m.length >= 3 && !MOTS_VIDES.has(m)))];
+}
+
+/** Exemples du foyer montrés au plus par catégorie dans la consigne, et longueur maximale de chacun. */
+const EXEMPLES_PAR_CATEGORIE = 8;
+const LONGUEUR_MAX_EXEMPLE = 40;
+/** Décisions proches montrées au plus sous chaque ligne à classer. */
+const PROCHES_PAR_LIGNE = 3;
+/** Un mot présent dans plus d'exemples que cela est trop courant pour rapprocher deux libellés (ville, banque…). */
+const FREQUENCE_MAX_MOT = 25;
+
+const court = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, LONGUEUR_MAX_EXEMPLE);
+
+/**
+ * Décisions du foyer proches d'un libellé : celles qui partagent avec lui un mot significatif et assez rare
+ * (« BOOKING » rapproche « PRLV SEPA Booking.com B.V. » de la sous-catégorie « Booking » du classeur). Les plus
+ * proches d'abord (le plus de mots communs, puis le plus de poids), `PROCHES_PAR_LIGNE` au plus, une par catégorie
+ * et bien. Ce n'est qu'une indication donnée à l'IA : aucune décision n'est prise sur cette seule base.
+ */
+export function decisionsProches(libelle: string, exemples: ExempleFoyer[], index = indexerExemples(exemples)): ExempleFoyer[] {
+  const scores = new Map<ExempleFoyer, number>();
+  for (const mot of motsSignificatifs(libelle)) {
+    const avecCeMot = index.get(mot);
+    if (!avecCeMot || avecCeMot.length > FREQUENCE_MAX_MOT) continue;
+    for (const e of avecCeMot) scores.set(e, (scores.get(e) ?? 0) + 1);
+  }
+  const vus = new Set<string>();
+  const proches: ExempleFoyer[] = [];
+  for (const [e] of [...scores].sort((a, b) => b[1] - a[1] || b[0].poids - a[0].poids || a[0].libelle.localeCompare(b[0].libelle))) {
+    const cle = `${e.categorie}|${e.bien ?? ""}`;
+    if (vus.has(cle)) continue;
+    vus.add(cle);
+    proches.push(e);
+    if (proches.length === PROCHES_PAR_LIGNE) break;
+  }
+  return proches;
+}
+
+/** Index mot significatif → exemples qui le contiennent (construit une fois par lot). */
+export function indexerExemples(exemples: ExempleFoyer[]): Map<string, ExempleFoyer[]> {
+  const index = new Map<string, ExempleFoyer[]>();
+  for (const e of exemples) {
+    for (const mot of motsSignificatifs(e.libelle)) {
+      const liste = index.get(mot) ?? [];
+      liste.push(e);
+      index.set(mot, liste);
+    }
+  }
+  return index;
 }
 
 /** Consigne donnée à l'IA : le foyer, les listes permises et la façon de répondre. */
 export function consigneIa(ref: ReferentielIa): string {
-  const categories = ref.categories.map((c) => `- ${c.nom} (${NATURES_EN_CLAIR[c.nature] ?? "autre"})`).join("\n");
+  // Pour chaque catégorie, les libellés que le foyer y a lui-même rangés (les plus fréquents d'abord).
+  const exemplesDe = new Map<string, string[]>();
+  for (const e of ref.exemples ?? []) {
+    const liste = exemplesDe.get(e.categorie) ?? [];
+    const texte = court(e.libelle);
+    if (liste.length < EXEMPLES_PAR_CATEGORIE && texte !== "" && !liste.includes(texte)) liste.push(texte);
+    exemplesDe.set(e.categorie, liste);
+  }
+  const categories = ref.categories
+    .map((c) => {
+      const exemples = exemplesDe.get(c.nom);
+      return `- ${c.nom} (${NATURES_EN_CLAIR[c.nature] ?? "autre"})${exemples?.length ? ` ; ce foyer y range par exemple : ${exemples.join(", ")}` : ""}`;
+    })
+    .join("\n");
   const biens = ref.biens.map((b) => `- ${b.nom} (${b.type === "residence_principale" ? "résidence principale du foyer" : "bien loué"})`).join("\n");
   return `Tu classes les opérations bancaires d'un foyer français (un couple avec enfant) qui possède sa résidence principale et plusieurs biens loués.
 Pour chaque ligne numérotée, on te donne le sens (« sortie » = dépense, « entrée » = recette) et le libellé bancaire. Réponds uniquement par un objet JSON : {"classements": [{"n": numéro de la ligne, "categorie": ..., "bien": ..., "confiance": ...}]}, avec exactement un classement par ligne.
@@ -146,6 +269,8 @@ ${categories}
 ${biens}
 Ne choisis un bien que si le libellé le désigne clairement (son nom ou sa ville y figure). Dans le doute, réponds "${AUCUN_BIEN}" : ne répartis jamais au hasard. Exception : si un bien de la liste porte « non réparti » dans son nom, utilise-le pour un revenu ou une charge de location (plateforme de réservation, agence, syndic) dont le libellé ne désigne aucun bien précis.
 
+Les exemples cités après une catégorie, et les « décisions du foyer pour des libellés proches » données sous une ligne, viennent de ce foyer lui-même : ce sont les meilleures indications. Si un libellé désigne le même commerçant ou organisme qu'une décision du foyer, reprends sa catégorie et son bien, confiance "haute". Entre deux catégories voisines, préfère celle où le foyer range déjà ce genre d'opération.
+
 "confiance" : "haute" si le libellé ne laisse aucun doute (enseigne ou organisme connu), "moyenne" si c'est probable, "basse" si tu devines (libellé obscur, nom de personne, virement sans motif).
 Un virement sans motif clair, un chèque ou un libellé incompréhensible : catégorie "${CATEGORIE_REPLI}", confiance "basse".`;
 }
@@ -153,9 +278,19 @@ Un virement sans motif clair, un chèque ou un libellé incompréhensible : cat�
 const ligne = (g: GroupePourIa, n: number) =>
   `${n}. [${g.sens === "entree" ? "entrée" : "sortie"}] ${g.exemple.replace(/\s+/g, " ").trim().slice(0, LONGUEUR_MAX_LIBELLE)}`;
 
+/** Ligne à classer, suivie (en retrait) des décisions du foyer pour des libellés proches, s'il y en a. */
+function ligneAvecProches(g: GroupePourIa, n: number, exemples: ExempleFoyer[], index: Map<string, ExempleFoyer[]>): string {
+  const proches = decisionsProches(g.exemple, exemples, index);
+  if (proches.length === 0) return ligne(g, n);
+  const decisions = proches.map((e) => `« ${court(e.libelle)} » → ${e.categorie}${e.bien ? `, bien ${e.bien}` : ""}`).join(" ; ");
+  return `${ligne(g, n)}\n   décisions du foyer pour des libellés proches : ${decisions}`;
+}
+
 /** Demande à l'IA le classement d'un lot ; lève `ErreurIaReponseInvalide` si la réponse ne couvre pas tout le lot. */
 async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, signal?: AbortSignal, reglages: ReglagesIa = {}): Promise<DecisionIa[]> {
   const nomsCategories = ref.categories.map((c) => c.nom) as [string, ...string[]];
+  const exemples = ref.exemples ?? [];
+  const index = indexerExemples(exemples);
   const nomsBiens = [AUCUN_BIEN, ...ref.biens.map((b) => b.nom)] as [string, ...string[]];
   const schema = z.object({
     classements: z.array(
@@ -164,7 +299,7 @@ async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, s
   });
   const reponse = await ia.discuterJson({
     systeme: consigneIa(ref),
-    utilisateur: `Opérations à classer :\n${lot.map((g, i) => ligne(g, i + 1)).join("\n")}`,
+    utilisateur: `Opérations à classer :\n${lot.map((g, i) => ligneAvecProches(g, i + 1, exemples, index)).join("\n")}`,
     schema,
     signal,
     delaiMs: reglages.reflexion ? DELAI_IA_REFLEXION_MS : DELAI_IA_MS,
