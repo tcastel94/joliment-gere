@@ -228,6 +228,14 @@ describe("relecture", () => {
       ["PRLV Énergie Exemple", "moyenne", 2, -8100],
       ["CARTE Supermarché Exemple", "haute", 3, -6000],
     ]);
+    // Tri par volume : les plus fournis d'abord, toutes certitudes confondues ; à nombre égal, les moins sûrs d'abord.
+    await classerParIa("VIR Autre Inconnu", "Divers", "basse", [-600, -700]);
+    expect((await groupesClassesParIa("volume")).map((g) => [g.exemple, g.confiance, g.nombre])).toEqual([
+      ["CARTE Supermarché Exemple", "haute", 3],
+      ["VIR Autre Inconnu", "basse", 2],
+      ["PRLV Énergie Exemple", "moyenne", 2],
+      ["VIR Inconnu", "basse", 1],
+    ]);
   });
 
   test("valider : la règle devient celle de l'utilisateur, les opérations ne sont plus à relire", async () => {

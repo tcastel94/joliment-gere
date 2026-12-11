@@ -322,8 +322,18 @@ export async function essayerClassementIa(
   return bilan;
 }
 
-/** Groupes classés par l'IA à relire : les moins sûrs d'abord, puis les plus fournis. */
-export async function groupesClassesParIa(): Promise<GroupeClasseParIa[]> {
+/** Ordre de la liste de relecture : par certitude (les moins sûrs d'abord), ou par nombre d'opérations. */
+export const TRIS_GROUPES_IA = ["certitude", "volume"] as const;
+export type TriGroupesIa = (typeof TRIS_GROUPES_IA)[number];
+
+/**
+ * Groupes classés par l'IA à relire. `certitude` (défaut) : les moins sûrs d'abord, puis les plus fournis.
+ * `volume` : les plus fournis d'abord, toutes certitudes confondues (à nombre égal, les moins sûrs d'abord), pour
+ * relire en premier ce qui pèse le plus dans les totaux.
+ */
+export async function groupesClassesParIa(tri: TriGroupesIa = "certitude"): Promise<GroupeClasseParIa[]> {
+  const parCertitude = sql`case ${regleCategorisation.confiance} when 'basse' then 0 when 'moyenne' then 1 else 2 end`;
+  const parVolume = sql`count(*) desc`;
   const r = regleCategorisation;
   const lignes = await db
     .select({
@@ -342,7 +352,7 @@ export async function groupesClassesParIa(): Promise<GroupeClasseParIa[]> {
     .innerJoin(operation, releveDeLaRegle)
     .where(eq(r.origine, "ia"))
     .groupBy(r.id)
-    .orderBy(sql`case ${r.confiance} when 'basse' then 0 when 'moyenne' then 1 else 2 end`, sql`count(*) desc`, r.motif);
+    .orderBy(...(tri === "volume" ? [parVolume, parCertitude] : [parCertitude, parVolume]), r.motif, r.sens);
   return lignes.map((l) => {
     const totalCentimes = Number(l.totalCentimes);
     if (!Number.isSafeInteger(totalCentimes)) throw new Error("Total d'un groupe hors des entiers sûrs.");

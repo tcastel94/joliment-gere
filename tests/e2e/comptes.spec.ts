@@ -547,6 +547,23 @@ test.describe.serial("écran « Classé par l'IA »", () => {
     await expect(ligne(page, "sorties", "Divers")).toHaveCount(0);
   });
 
+  test("le tri « les plus fournis d'abord » se choisit par un lien, une valeur inconnue retombe sur le tri par défaut", async ({ page }, info) => {
+    const projet = info.project.name;
+    await page.goto("/comptes/classe-par-ia");
+    await expect(page.getByText("Groupes à relire, les moins sûrs d'abord")).toBeVisible();
+    await page.getByRole("link", { name: "Les plus fournis d'abord" }).click();
+    await expect(page).toHaveURL(/\/comptes\/classe-par-ia\?tri=volume$/);
+    await expect(page.getByText("Groupes à relire, les plus fournis d'abord")).toBeVisible();
+    // Le groupe de deux opérations de ce projet est bien dans la liste triée par volume.
+    await expect(groupeIa(page, `CB Boulangerie ${marqueIa(projet)}`)).toContainText("2 opérations");
+    // Une valeur inconnue retombe sur le tri par défaut.
+    await page.goto("/comptes/classe-par-ia?tri=nimporte");
+    await expect(page.getByText("Groupes à relire, les moins sûrs d'abord")).toBeVisible();
+    await page.getByRole("link", { name: "Les plus fournis d'abord" }).click();
+    await page.getByRole("link", { name: "Les moins sûrs d'abord" }).click();
+    await expect(page).toHaveURL(/\/comptes\/classe-par-ia$/);
+  });
+
   test("le groupe sûr se valide tel quel et quitte la liste", async ({ page }, info) => {
     const projet = info.project.name;
     await page.goto("/comptes/classe-par-ia");
