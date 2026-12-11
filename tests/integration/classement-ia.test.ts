@@ -124,8 +124,6 @@ describe("décisions de l'IA", () => {
     expect(consigne).toContain("- Courses (vie courante du foyer)");
     expect(consigne).toContain("- BCR (résidence principale du foyer)");
     expect(consigne).not.toContain("Transfert interne");
-    // Forme des libellés bancaires : un paiement par carte ne va jamais dans la catégorie de repli.
-    expect(consigne).toContain("Un paiement par carte n'est jamais \"Divers\"");
 
     const recus: string[] = [];
     await deciderLot(fauxClient({}, recus), [groupe("CARTE Supermarché Exemple")], ref);

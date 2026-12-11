@@ -146,14 +146,8 @@ ${categories}
 ${biens}
 Ne choisis un bien que si le libellé le désigne clairement (son nom ou sa ville y figure). Dans le doute, réponds "${AUCUN_BIEN}" : ne répartis jamais au hasard. Exception : si un bien de la liste porte « non réparti » dans son nom, utilise-le pour un revenu ou une charge de location (plateforme de réservation, agence, syndic) dont le libellé ne désigne aucun bien précis.
 
-Comment lire un libellé bancaire français (ignore les dates, les heures, les numéros de carte et les références) :
-- « CARTE », « CB », « PAIEMENT CB », « ACHAT CB » : un paiement par carte. Le nom qui suit est le commerçant, parfois suivi d'une ville : classe d'après son activité (supermarché, station-service, restaurant, pharmacie, magasin de bricolage, site marchand…). Un paiement par carte n'est jamais "${CATEGORIE_REPLI}" : si tu ne reconnais pas le commerçant, choisis la catégorie d'achats la plus générale de la liste, confiance "basse".
-- « PRLV », « PRELEVEMENT », « PRLV SEPA » : un prélèvement. Le nom qui suit est l'organisme payé (fournisseur d'énergie, opérateur, assureur, impôts, banque, syndic, salle de sport…) : classe d'après son activité.
-- « VIR », « VIREMENT », « VIR SEPA », « VIR INST » : un virement. Lis le nom et le motif qui suivent : un employeur en entrée est un salaire, un organisme social (CAF, CPAM, mutuelle) une aide ou un remboursement, une plateforme de réservation ou une agence un revenu de location.
-- « RETRAIT », « DAB » : un retrait d'espèces. « COTISATION », « COMMISSION », « FRAIS » de la banque : des frais bancaires. « ECHEANCE PRET », « REMBOURSEMENT DE PRET » : une mensualité de crédit.
-
-"confiance" : "haute" si le libellé ne laisse aucun doute (enseigne ou organisme connu), "moyenne" si c'est probable, "basse" si tu devines (libellé obscur, commerçant inconnu, nom de personne, virement sans motif).
-Un virement sans motif clair (seulement un nom de personne), un chèque ou un libellé incompréhensible : catégorie "${CATEGORIE_REPLI}", confiance "basse".`;
+"confiance" : "haute" si le libellé ne laisse aucun doute (enseigne ou organisme connu), "moyenne" si c'est probable, "basse" si tu devines (libellé obscur, nom de personne, virement sans motif).
+Un virement sans motif clair, un chèque ou un libellé incompréhensible : catégorie "${CATEGORIE_REPLI}", confiance "basse".`;
 }
 
 const ligne = (g: GroupePourIa, n: number) =>
