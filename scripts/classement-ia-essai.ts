@@ -1,40 +1,50 @@
-// Essai à blanc du classement par l'IA locale : pnpm jg:classement-ia-essai [--limite N] [--modele nom]
+// Essai à blanc du classement par l'IA locale : pnpm jg:classement-ia-essai [--limite N] [--modele nom] [--reflexion] [--lot N]
 // (en production : node dist/classement-ia-essai.js … dans le conteneur de l'appli ou du worker).
 // Redemande à Ollama les groupes qu'il a déjà classés et qui ne sont pas encore relus, compare avec ce qui est en
 // base, et affiche un bilan. N'ÉCRIT RIEN : ni règle, ni opération, ni journal d'audit. Sert à mesurer l'effet d'une
 // nouvelle consigne (après une mise à jour) ou d'un autre modèle (`--modele`, qui doit déjà être chargé dans Ollama)
 // avant de reclasser pour de bon (voir docs/exploitation.md, « Refaire passer l'IA »).
+// `--reflexion` laisse le modèle réfléchir avant de répondre (bien plus lent ; jusqu'à 10 min par appel) et `--lot N`
+// change le nombre de groupes par appel (15 par défaut) : deux réglages que la tâche du worker n'utilise pas encore.
 // Sortie : des compteurs et des noms de catégories seulement, jamais un libellé ni un montant.
 // Codes de sortie : 0 = bilan affiché ; 1 = erreur (Ollama injoignable, base inaccessible) ; 2 = mauvais usage.
 import "dotenv/config";
 import { parseArgs } from "node:util";
-import { essayerClassementIa } from "@/lib/comptes/classement-ia";
+import { essayerClassementIa, TAILLE_LOT_IA } from "@/lib/comptes/classement-ia";
 import { configOllama } from "@/lib/connecteurs/config";
 import { fermerDb } from "@/lib/db";
 import { creerClientOllama, obtenirClientIa } from "@/lib/ia/ollama";
 import { attendreIaLibre } from "@/lib/ia/priorite";
 import { resumerErreur } from "@/lib/resume-erreur";
 
-const USAGE = "Usage : pnpm jg:classement-ia-essai [--limite N] [--modele nom]";
+const USAGE = "Usage : pnpm jg:classement-ia-essai [--limite N] [--modele nom] [--reflexion] [--lot N]";
+
+/** Lit une option entière strictement positive ; `null` si elle est mal formée. */
+function entierPositif(valeur: string | undefined): number | undefined | null {
+  if (valeur === undefined) return undefined;
+  const n = Number(valeur);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
 
 async function principal(): Promise<void> {
-  let values: { limite?: string; modele?: string };
+  let values: { limite?: string; modele?: string; lot?: string; reflexion?: boolean };
   try {
-    ({ values } = parseArgs({ options: { limite: { type: "string" }, modele: { type: "string" } } }));
+    ({ values } = parseArgs({
+      options: { limite: { type: "string" }, modele: { type: "string" }, lot: { type: "string" }, reflexion: { type: "boolean", default: false } },
+    }));
   } catch {
     console.error(USAGE);
     process.exitCode = 2;
     return;
   }
-  let limite: number | undefined;
-  if (values.limite !== undefined) {
-    limite = Number(values.limite);
-    if (!Number.isSafeInteger(limite) || limite <= 0) {
-      console.error(`--limite attend un entier positif.\n${USAGE}`);
-      process.exitCode = 2;
-      return;
-    }
+  const limite = entierPositif(values.limite);
+  const tailleLot = entierPositif(values.lot);
+  if (limite === null || tailleLot === null) {
+    console.error(`--limite et --lot attendent un entier positif.\n${USAGE}`);
+    process.exitCode = 2;
+    return;
   }
+  const reflexion = values.reflexion === true;
   const modele = values.modele?.trim();
   // Sans --modele : le client habituel (celui du worker). Avec : même Ollama, autre modèle, pour comparer.
   const ia = modele ? creerClientOllama({ ...configOllama(), modele }) : obtenirClientIa();
@@ -44,11 +54,12 @@ async function principal(): Promise<void> {
   process.once("SIGINT", () => arret.abort());
 
   const debut = Date.now();
-  const bilan = await essayerClassementIa(ia, { limite, signal: arret.signal, avantAppel: () => attendreIaLibre(arret.signal) });
+  const bilan = await essayerClassementIa(ia, { limite, tailleLot, reflexion, signal: arret.signal, avantAppel: () => attendreIaLibre(arret.signal) });
   const secondes = Math.round((Date.now() - debut) / 1000);
 
   console.log("ESSAI À BLANC : rien n'a été modifié.");
   console.log(`  modèle                            : ${modele ?? configOllama().modele}`);
+  console.log(`  réflexion / groupes par appel     : ${reflexion ? "oui" : "non"} / ${tailleLot ?? TAILLE_LOT_IA}`);
   console.log(`  groupes rejoués                   : ${bilan.groupes} (en ${secondes} s)`);
   console.log(`  même classement qu'en base        : ${bilan.inchanges}`);
   console.log(`  sans réponse lisible de l'IA      : ${bilan.replis}`);

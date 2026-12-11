@@ -33,7 +33,7 @@ pnpm test:bats                             # scripts deploy/ (bats npm + stubs P
 pnpm jg:utilisateur --email <e> --nom <n>  # créer/mettre à jour un compte (max 2 ; ferme les sessions au changement de mdp)
 pnpm jg:secret <nom>                       # enregistrer un secret chiffré (valeur sur stdin) : paperless.jeton, imap.mot_de_passe_application, drive.compte_service, anthropic.cle_api
 pnpm jg:questions-reference <fichier.json> # rejeu des questions de référence, Ollama seul ; le fichier doit être HORS du dépôt (code 2 sinon)
-pnpm jg:classement-ia-essai [--limite N] [--modele nom]  # essai à blanc du classement par l'IA : rejoue les groupes non relus, n'écrit rien, affiche des compteurs ; en prod : `node dist/classement-ia-essai.js` dans le conteneur du worker
+pnpm jg:classement-ia-essai [--limite N] [--modele nom] [--reflexion] [--lot N]  # essai à blanc du classement par l'IA : rejoue les groupes non relus, n'écrit rien, affiche des compteurs ; en prod : `node dist/classement-ia-essai.js` dans le conteneur du worker
 pnpm jg:import-classeur <fichier.xlsx> [--correspondance <f.json>] [--appliquer]  # classeur historique, à blanc par défaut ; fichiers HORS du dépôt (code 2 sinon) ; en prod : `node dist/import-classeur.js` dans le conteneur de l'appli, fichiers dans son `/tmp` (voir exploitation)
 ```
 

@@ -370,6 +370,15 @@ describe("essai à blanc", () => {
     expect(await db.select().from(regleCategorisation).orderBy(regleCategorisation.motif)).toEqual(reglesAvant);
     expect(await db.select().from(operation).orderBy(operation.id)).toEqual(opsAvant);
     expect((await db.select().from(journalAudit)).length).toBe(auditsAvant);
+    // Réglages d'essai : un groupe par appel, réflexion demandée à chaque appel.
+    const reflexions: (boolean | undefined)[] = [];
+    const espion: ClientIa = { incorporer: base.incorporer, discuterJson: (p) => (reflexions.push(p.reflexion), base.discuterJson(p)) };
+    await essayerClassementIa(espion, { tailleLot: 1, reflexion: true });
+    expect(reflexions).toEqual([true, true, true]);
+    // Par défaut (tâche du worker) : pas de réflexion.
+    reflexions.length = 0;
+    await deciderLot(espion, [groupe("CARTE Supermarché Exemple")], await chargerReferentielIa());
+    expect(reflexions).toEqual([false]);
     // `limite` : les groupes les plus fournis d'abord.
     const court = await essayerClassementIa(base, { limite: 1 });
     expect(court).toMatchObject({ groupes: 1, parCategorie: [{ categorie: "Courses", haute: 1 }] });

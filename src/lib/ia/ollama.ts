@@ -39,6 +39,8 @@ export type ClientIa = {
     schema: z.ZodType<T>;
     signal?: AbortSignal;
     delaiMs?: number;
+    /** Laisser le modèle réfléchir avant de répondre (bien plus lent : à réserver aux tâches de fond). Défaut : non. */
+    reflexion?: boolean;
   }): Promise<T>;
 };
 
@@ -99,7 +101,7 @@ export function creerClientOllama(c: { url: string; modele: string; modeleEmbed:
       return v as number[][];
     },
 
-    async discuterJson({ systeme, utilisateur, schema, signal, delaiMs }) {
+    async discuterJson({ systeme, utilisateur, schema, signal, delaiMs, reflexion }) {
       const brut = (await poster(
         "/api/chat",
         {
@@ -109,9 +111,11 @@ export function creerClientOllama(c: { url: string; modele: string; modeleEmbed:
             { role: "user", content: utilisateur },
           ],
           stream: false,
-          // Pas de réflexion préalable : avec un modèle « qui réfléchit » (qwen3.5:9b), elle porte un classement de
-          // 0,8 s à 60-100 s et fait expirer les appels ; la sortie reste contrainte par le schéma JSON.
-          think: false,
+          // Pas de réflexion préalable par défaut : avec un modèle « qui réfléchit » (qwen3.5:9b), elle porte un
+          // classement de 0,8 s à 60-100 s et fait expirer les appels. L'appelant peut la demander (`reflexion`) en
+          // prévoyant un délai en conséquence ; la réflexion arrive dans `message.thinking`, jamais lu ni journalisé,
+          // et la sortie (`message.content`) reste contrainte par le schéma JSON.
+          think: reflexion === true,
           format: z.toJSONSchema(schema),
           // Contexte élargi : Ollama charge le modèle avec 8 192 jetons par défaut, trop juste pour 15 passages plus la réponse
           // (prompt tronqué par le début, JSON coupé). 16 384 tient dans les 12 Go de la carte avec qwen3.5:9b.
