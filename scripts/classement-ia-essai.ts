@@ -13,11 +13,19 @@ import { parseArgs } from "node:util";
 import { essayerClassementIa, TAILLE_LOT_IA } from "@/lib/comptes/classement-ia";
 import { configOllama } from "@/lib/connecteurs/config";
 import { fermerDb } from "@/lib/db";
-import { creerClientOllama, obtenirClientIa } from "@/lib/ia/ollama";
+import { creerClientOllama, ErreurIaIndisponible, obtenirClientIa } from "@/lib/ia/ollama";
 import { attendreIaLibre } from "@/lib/ia/priorite";
 import { resumerErreur } from "@/lib/resume-erreur";
 
 const USAGE = "Usage : pnpm jg:classement-ia-essai [--limite N] [--modele nom] [--reflexion] [--lot N]";
+
+const RAISONS: Record<ErreurIaIndisponible["raison"], string> = {
+  delai: "délai de l'appel dépassé (le modèle met trop de temps : réduire --lot)",
+  reseau: "connexion impossible ou coupée (NAS éteint, Ollama arrêté, appel interrompu)",
+  serveur: "Ollama a répondu par une erreur (voir ses journaux sur le NAS)",
+  configuration: "modèle absent d'Ollama ou accès refusé",
+  inconnue: "non précisée",
+};
 
 /** Lit une option entière strictement positive ; `null` si elle est mal formée. */
 function entierPositif(valeur: string | undefined): number | undefined | null {
@@ -81,6 +89,8 @@ async function principal(): Promise<void> {
 
 principal()
   .catch((e: unknown) => {
+    // Pour une panne d'Ollama, la raison (mots fixes, aucune donnée) évite de chercher au hasard.
+    if (e instanceof ErreurIaIndisponible) console.error(`Ollama n'a pas répondu, raison : ${RAISONS[e.raison]}`);
     console.error(`Erreur : ${resumerErreur(e)}\n${USAGE}`);
     process.exitCode = 1;
   })

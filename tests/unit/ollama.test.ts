@@ -76,6 +76,31 @@ test("discuterJson envoie /api/chat (stream false, format schéma, température 
   expect((c.format as { type: string }).type).toBe("object");
 });
 
+test("discuterJson avec réflexion : appel en flux, morceaux mis bout à bout, réflexion ignorée", async () => {
+  const lignes = [
+    { message: { content: "", thinking: "je réfléchis" }, done: false },
+    { message: { content: '{"statut":"o' }, done: false },
+    { message: { content: 'k","n":3}' }, done: false },
+    { message: { content: "" }, done: true },
+  ];
+  reponse = { statut: 200, corps: lignes.map((l) => JSON.stringify(l)).join("\n") + "\n" };
+  const r = await client().discuterJson({ systeme: "S", utilisateur: "U", schema, reflexion: true });
+  expect(r).toEqual({ statut: "ok", n: 3 });
+  expect(requetes[0]!.corps).toMatchObject({ stream: true, think: true });
+});
+
+test("flux tronqué (pas de ligne finale) ou erreur annoncée dans le flux : ErreurIaIndisponible, avec sa raison", async () => {
+  reponse = { statut: 200, corps: JSON.stringify({ message: { content: '{"statut":"ok","n":3}' }, done: false }) + "\n" };
+  await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema, reflexion: true })).rejects.toMatchObject({ name: "ErreurIaIndisponible", raison: "reseau" });
+  reponse = { statut: 200, corps: JSON.stringify({ error: "panne" }) + "\n" };
+  await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema, reflexion: true })).rejects.toMatchObject({ name: "ErreurIaIndisponible", raison: "serveur" });
+  // Raisons des pannes sans flux : délai, 5xx.
+  reponse = { statut: 200, corps: { message: { content: "{}" } }, attenteMs: 500 };
+  await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema, delaiMs: 50 })).rejects.toMatchObject({ raison: "delai", delai: true });
+  reponse = { statut: 503, corps: {} };
+  await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema })).rejects.toMatchObject({ raison: "serveur", delai: false });
+});
+
 test("discuterJson : JSON illisible ou hors schéma donne ErreurIaReponseInvalide", async () => {
   reponse = { statut: 200, corps: { message: { content: "pas du json" } } };
   await expect(client().discuterJson({ systeme: "S", utilisateur: "U", schema })).rejects.toBeInstanceOf(ErreurIaReponseInvalide);
