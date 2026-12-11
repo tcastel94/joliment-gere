@@ -302,7 +302,9 @@ plusieurs milliers d'opérations à la main est trop long. L'IA locale, prévue 
   le libellé le désigne, sinon aucun (un bien « non réparti » sert de pot commun aux revenus et charges de location sans
   bien précis) ; elle ne reçoit que des libellés et un sens, jamais un montant, et n'en produit aucun ; une règle
   existante n'est jamais écrasée ; un groupe touché par un virement proposé (9.2) est laissé à l'utilisateur ; réponse
-  inutilisable : catégorie « Divers », certitude basse.
+  inutilisable : catégorie « Divers », certitude basse, comptée à part (« sans réponse lisible ») dans le journal et
+  l'audit. La consigne décrit la forme des libellés bancaires (carte, prélèvement, virement) ; un essai à blanc
+  (`jg:classement-ia-essai`, aucune écriture) mesure l'effet d'une consigne ou d'un modèle avant de reclasser.
 - **L'humain a toujours la main** : classer, corriger ou valider un libellé transforme la règle de l'IA en règle
   ordinaire et corrige toutes les opérations qu'elle avait classées.
 - **Ollama éteint** (jour rouge, NAS arrêté) : rien n'est classé, les opérations attendent dans « À classer ».

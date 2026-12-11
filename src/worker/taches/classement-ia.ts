@@ -7,7 +7,8 @@
 // plus proposé). Idempotente : une règle existante n'est jamais écrasée.
 // Ollama indisponible (NAS éteint, jour rouge) : la tâche échoue avec un message fixe, rien n'est classé, et les
 // opérations restent dans « À classer » jusqu'au prochain passage réussi.
-// Journal : compteurs seulement (jamais un libellé ni un montant) ; audit `comptes.classement_ia` par passage utile.
+// Journal : compteurs seulement (jamais un libellé ni un montant), dont le nombre de groupes rangés en « Divers » faute
+// de réponse lisible de l'IA ; audit `comptes.classement_ia` par passage utile.
 import { journaliser } from "@/lib/audit";
 import { chargerReferentielIa, deciderLot, enregistrerDecisions, groupesPourIa, TAILLE_LOT_IA } from "@/lib/comptes/classement-ia";
 import { ErreurIaIndisponible, obtenirClientIa, type ClientIa } from "@/lib/ia/ollama";
@@ -33,6 +34,7 @@ export function creerTacheClassementIa(opts: { ia?: () => ClientIa } = {}): Defi
       const ia = (opts.ia ?? obtenirClientIa)();
       let groupesClasses = 0;
       let operations = 0;
+      let replis = 0;
       let injoignable = false;
       for (let i = 0; i < groupes.length; i += TAILLE_LOT_IA) {
         if (signal.aborted) return;
@@ -43,6 +45,7 @@ export function creerTacheClassementIa(opts: { ia?: () => ClientIa } = {}): Defi
           const r = await enregistrerDecisions(decisions);
           groupesClasses += r.groupes;
           operations += r.operations;
+          replis += r.replis;
         } catch (e) {
           if (signal.aborted) return;
           if (!(e instanceof ErreurIaIndisponible)) throw e;
@@ -51,8 +54,9 @@ export function creerTacheClassementIa(opts: { ia?: () => ClientIa } = {}): Defi
         }
       }
       if (operations > 0) {
-        await journaliser({ utilisateurId: null, action: "comptes.classement_ia", details: { groupes: groupesClasses, operations } });
-        console.log(`[classement-ia] ${groupesClasses} groupe(s), ${operations} opération(s) classée(s)`);
+        await journaliser({ utilisateurId: null, action: "comptes.classement_ia", details: { groupes: groupesClasses, operations, replis } });
+        // « sans réponse lisible » : groupes rangés en « Divers » par le code, faute de réponse exploitable de l'IA.
+        console.log(`[classement-ia] ${groupesClasses} groupe(s), ${operations} opération(s) classée(s), dont ${replis} groupe(s) sans réponse lisible de l'IA`);
       }
       if (injoignable) throw new Error(MESSAGE_CLASSEMENT_IA_INJOIGNABLE);
     },
