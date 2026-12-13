@@ -313,7 +313,13 @@ plusieurs milliers d'opérations à la main est trop long. L'IA locale, prévue 
 - **Ollama éteint** (jour rouge, NAS arrêté) : rien n'est classé, les opérations attendent dans « À classer ».
 - **Approches écartées** : proposer sans classer (ne vide pas la liste, c'est le travail que Jeff veut éviter) ; classer
   opération par opération (des milliers d'appels, et des opérations de même libellé classées différemment) ; une IA
-  dans le cloud (des libellés bancaires ne sortent pas du réseau local).
+  dans le cloud pour **tous** les libellés (les virements et les chèques portent des noms de personnes : ils ne
+  sortent pas du réseau local).
+- **Amendement du 13/12/2026 [Décidé par Jeff]** : la règle « des libellés bancaires ne sortent pas du réseau local »
+  est levée pour les **paiements par carte et les prélèvements** seulement, qui peuvent être classés par Claude
+  (liste blanche sur le début du libellé, libellé normalisé sans chiffres, jamais un montant ; éteint par défaut,
+  `JG_CLASSEMENT_CLAUDE=1` ; même plafond mensuel que l'assistant ; tout lot que Claude ne classe pas repart chez
+  Ollama). Conception : `2026-12-13-joliment-gere-classement-claude-design.md`.
 
 ### 9.2 Virements internes
 Une opération de nature transfert interne n'entre ni dans les entrées ni dans les sorties, quelle que soit la vue.
