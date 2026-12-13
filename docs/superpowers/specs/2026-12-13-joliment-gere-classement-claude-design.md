@@ -4,6 +4,8 @@ Conception courte, amendement au Bloc 2 (§9.1 bis de `2026-12-03-joliment-gere-
 Statut : **approuvée par Jeff le 14/12/2026**. Plan : `docs/superpowers/plans/2026-12-14-joliment-gere-classement-claude.md`.
 Écart avec le texte ci-dessous, relevé à l'implémentation : l'essai à blanc `--claude` ne regarde pas
 `JG_CLASSEMENT_CLAUDE` (le drapeau de la commande est l'intention), pour pouvoir mesurer avant d'activer.
+Ajouts de la relecture du code : un groupe qui contient une ligne du classeur historique (libellé saisi à la main) ne
+part jamais chez Claude ; un lot facturé sans résultat n'est pas renvoyé à Claude avant le redémarrage du worker.
 
 Légende : **[Décidé]** = décidé par Jeff · **[Proposition]** = à valider avec Jeff · **[Builder]** = libre à
 l'implémenteur.

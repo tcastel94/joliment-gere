@@ -58,4 +58,8 @@ test("classement par Claude : éteint par défaut, « 0 » ou « 1 » seulement,
   });
   expect(chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "0" }).JG_CLASSEMENT_CLAUDE).toBe("0");
   expect(() => chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "oui" })).toThrow(/JG_CLASSEMENT_CLAUDE/);
+  // Ligne du modèle décommentée sans valeur : lue comme absente, l'appli démarre.
+  const vide = chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "", JG_CLAUDE_MODELE_CLASSEMENT: "" });
+  expect(vide.JG_CLASSEMENT_CLAUDE).toBeUndefined();
+  expect(vide.JG_CLAUDE_MODELE_CLASSEMENT).toBeUndefined();
 });

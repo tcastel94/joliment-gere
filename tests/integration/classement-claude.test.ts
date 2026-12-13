@@ -38,7 +38,7 @@ beforeEach(async () => {
   importId = imp!.id;
 });
 
-async function ajouter(ops: { montant: number; libelle: string }[]): Promise<void> {
+async function ajouter(ops: { montant: number; libelle: string; source?: "fichier" | "classeur" }[]): Promise<void> {
   await db.insert(operation).values(
     ops.map((o) => ({
       compteId: compteA,
@@ -48,7 +48,7 @@ async function ajouter(ops: { montant: number; libelle: string }[]): Promise<voi
       libelleOrigine: o.libelle,
       libelleNormalise: normaliserLibelle(o.libelle),
       etat: "a_classer" as const,
-      source: "fichier" as const,
+      source: o.source ?? ("fichier" as const),
       importId,
       empreinte: randomUUID(),
     })),
@@ -117,6 +117,17 @@ describe("un lot chez Claude", () => {
       expect(recus).toEqual([]);
     }
     expect(await consommationDuMois()).toBe(0);
+  });
+
+  test("un libellé qui n'est pas normalisé (chiffres, minuscules) ou qui vient du classeur : refus avant tout appel", async () => {
+    const ref = await chargerReferentielIa();
+    const recus: string[] = [];
+    const client = fauxClaude({}, recus);
+    for (const libelleNormalise of ["CARTE X1234 SUPERMARCHE", "CARTE Supermarché", "CARTE X  12/03"]) {
+      await expect(deciderLotClaude(client, [{ libelleNormalise, sens: "sortie", exemple: "x" }], ref)).rejects.toThrow(/ne peut pas être envoyé/);
+    }
+    await expect(deciderLotClaude(client, [{ ...groupe("CARTE Supermarché Exemple"), horsReleve: true }], ref)).rejects.toThrow(/ne peut pas être envoyé/);
+    expect(recus).toEqual([]);
   });
 
   test("plafond mensuel atteint : repli sans appel", async () => {
@@ -190,6 +201,59 @@ describe("tâche du worker avec Claude", () => {
     expect(audit.details).toEqual({ groupes: 6, operations: 6, replis: 0, parClaude: 2, envoyesClaude: 2 });
     expect(JSON.stringify(audit.details)).not.toMatch(/SUPERMARCHE|Martin/i);
     expect(await consommationDuMois()).toBe(COUT_APPEL);
+  });
+
+  test("une ligne du classeur (libellé saisi à la main) ne part jamais chez Claude, même si elle commence par « Carte »", async () => {
+    await ajouter([
+      { montant: -1000, libelle: "Carte de Mme Martin", source: "classeur" },
+      // Même libellé qu'un relevé : le groupe mêle les deux sources, il reste local en entier.
+      { montant: -2000, libelle: "PRLV Énergie Exemple", source: "classeur" },
+      { montant: -2100, libelle: "PRLV Énergie Exemple" },
+      { montant: -3000, libelle: "CARTE Supermarché Exemple" },
+    ]);
+    const pourClaude: string[] = [];
+    const pourOllama: string[] = [];
+    await lancer(fauxOllama({}, pourOllama), fauxClaude({}, pourClaude));
+    expect(pourClaude).toEqual(["Opérations à classer :\n1. [sortie] CARTE SUPERMARCHE EXEMPLE"]);
+    const local = pourOllama.join("\n");
+    expect(local).toContain("Martin");
+    expect(local).toContain("Énergie");
+    expect((await dernierAudit()).details).toMatchObject({ groupes: 3, parClaude: 1, envoyesClaude: 1 });
+  });
+
+  test("le client Claude ne peut pas être obtenu (secret illisible) : Ollama classe tout, la tâche n'échoue pas", async () => {
+    await ajouter(MELANGE);
+    const tache = creerTacheClassementIa({ ia: () => fauxOllama(), claude: async () => Promise.reject(new Error("secret illisible")) });
+    await tache.executer({ signal: new AbortController().signal });
+    expect(await db.select().from(operation).where(eq(operation.etat, "a_classer"))).toEqual([]);
+    expect((await dernierAudit()).details).toMatchObject({ groupes: 6, parClaude: 0, envoyesClaude: 0 });
+  });
+
+  test("lot facturé sans résultat puis Ollama en panne : au passage suivant, ces groupes ne sont pas renvoyés à Claude", async () => {
+    await ajouter(MELANGE);
+    let appels = 0;
+    const claude: ClientClaudeClassement = { modele: "m", repondre: async () => ((appels += 1), Promise.reject(new ErreurClaudeRefus(500, 10))) };
+    const ollamaEnPanne: ClientIa = { incorporer: async () => [], discuterJson: async () => Promise.reject(new ErreurIaIndisponible()) };
+    let ollama = ollamaEnPanne;
+    // Une seule tâche, comme dans le worker : elle se souvient des groupes que Claude a facturés sans les classer.
+    const tache = creerTacheClassementIa({ ia: () => ollama, claude: async () => claude });
+    const passage = () => tache.executer({ signal: new AbortController().signal });
+    await expect(passage()).rejects.toThrow(MESSAGE_CLASSEMENT_IA_INJOIGNABLE);
+    await expect(passage()).rejects.toThrow(MESSAGE_CLASSEMENT_IA_INJOIGNABLE);
+    expect(appels).toBe(1);
+    expect(await consommationDuMois()).toBe(500 * 4 + 10 * 20);
+    // Ollama revient : tout est classé en local, toujours sans nouvel appel à Claude.
+    ollama = fauxOllama();
+    await passage();
+    expect(appels).toBe(1);
+    expect(await db.select().from(operation).where(eq(operation.etat, "a_classer"))).toEqual([]);
+  });
+
+  test("une erreur inattendue après un lot classé par Claude : le passage est quand même journalisé", async () => {
+    await ajouter(MELANGE);
+    const ollama: ClientIa = { incorporer: async () => [], discuterJson: async () => Promise.reject(new Error("imprévu")) };
+    await expect(lancer(ollama, fauxClaude())).rejects.toThrow("imprévu");
+    expect((await dernierAudit()).details).toMatchObject({ groupes: 2, parClaude: 2, envoyesClaude: 2 });
   });
 
   test("sans client Claude (variable éteinte ou clé absente) : Ollama reçoit tout, comme avant", async () => {
@@ -279,9 +343,20 @@ describe("essai à blanc avec Claude", () => {
     expect((await essayerClassementClaude(fauxClaude(), { limite: 1 })).groupes).toBe(1);
 
     const enPanne: ClientClaudeClassement = { modele: "m", repondre: async () => Promise.reject(new ErreurClaudeIndisponible()) };
-    await expect(essayerClassementClaude(enPanne)).rejects.toThrow("Claude n'a pas répondu : essai interrompu.");
+    await expect(essayerClassementClaude(enPanne)).rejects.toThrow("Claude n'a pas répondu (panne, clé refusée ou modèle inconnu) : essai interrompu.");
     await ajouterConsommation(plafondMensuel());
     await expect(essayerClassementClaude(fauxClaude())).rejects.toThrow("Le budget Claude du mois est atteint : essai interrompu.");
+  });
+
+  test("un groupe qui contient une ligne du classeur n'est pas rejoué", async () => {
+    await ajouter([
+      { montant: -1000, libelle: "Carte de Mme Martin", source: "classeur" },
+      { montant: -3000, libelle: "CARTE Supermarché Exemple" },
+    ]);
+    await creerTacheClassementIa({ ia: () => fauxOllama(), claude: async () => null }).executer({ signal: new AbortController().signal });
+    const recus: string[] = [];
+    expect((await essayerClassementClaude(fauxClaude({}, recus))).groupes).toBe(1);
+    expect(recus.join("\n")).not.toContain("MARTIN");
   });
 
   test("refus ou réponse incomplète : les groupes du lot sont comptés « sans réponse lisible »", async () => {

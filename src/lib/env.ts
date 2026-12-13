@@ -7,6 +7,9 @@ const cleMaitre = z.string().refine(
   "doit être une clé base64 de exactement 32 octets (openssl rand -base64 32)",
 );
 
+/** Chaîne vide → absente (pour les variables facultatives qu'on peut laisser sans valeur dans le fichier). */
+const videEnAbsent = (v: unknown) => (v === "" ? undefined : v);
+
 const schemaEnv = z.object({
   DATABASE_URL: z.string().min(1, "obligatoire"),
   JG_CLE_MAITRE: cleMaitre,
@@ -21,8 +24,9 @@ const schemaEnv = z.object({
   JG_CLAUDE_MODELE: z.string().min(1).default("claude-opus-5-5"),
   // Classement des paiements par carte et des prélèvements par Claude : « 1 » l'active (éteint par défaut : aucun
   // libellé bancaire ne sort du réseau local). Modèle facultatif, sinon celui de l'assistant.
-  JG_CLASSEMENT_CLAUDE: z.enum(["0", "1"], "doit valoir « 0 » ou « 1 », ou être absente").optional(),
-  JG_CLAUDE_MODELE_CLASSEMENT: z.string().min(1).optional(),
+  // Une valeur vide (ligne du modèle décommentée telle quelle) est lue comme absente : l'appli démarre, rien ne sort.
+  JG_CLASSEMENT_CLAUDE: z.preprocess(videEnAbsent, z.enum(["0", "1"], "doit valoir « 0 » ou « 1 », ou être absente").optional()),
+  JG_CLAUDE_MODELE_CLASSEMENT: z.preprocess(videEnAbsent, z.string().min(1).optional()),
   JG_PLAFOND_CLAUDE_MICRODOLLARS: z
     .string()
     .regex(/^\d+$/, "doit être un entier positif (microdollars)")

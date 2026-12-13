@@ -14,7 +14,10 @@
 // (normalisés, sans chiffres) hors du réseau local et DÉPENSE sur le budget Claude du mois, compté dans le plafond.
 // Il ne regarde pas JG_CLASSEMENT_CLAUDE : le drapeau `--claude` est l'intention. Il faut une clé API enregistrée
 // (`anthropic.cle_api`). `--modele` choisit alors le modèle Claude (sinon JG_CLAUDE_MODELE_CLASSEMENT, sinon
-// JG_CLAUDE_MODELE) ; `--lot N` vaut 30 par défaut ; `--reflexion` n'a pas de sens ici (code 2).
+// JG_CLAUDE_MODELE) ; `--lot N` vaut 30 par défaut et 50 au plus (au-delà, la réponse serait coupée et chaque lot
+// payé pour rien) ; sans `--limite`, 60 groupes au plus sont rejoués (garde-fou de dépense : donner `--limite` pour en
+// rejouer davantage) ; `--reflexion` n'a pas de sens ici (code 2). La dépense de l'essai est affichée même s'il
+// s'interrompt (budget atteint, panne, Ctrl-C).
 //
 // Sortie : des compteurs et des noms de catégories seulement, jamais un libellé ni un montant d'opération.
 // Codes de sortie : 0 = bilan affiché ; 1 = erreur (IA injoignable, clé absente, budget atteint, base inaccessible) ;
@@ -33,6 +36,10 @@ import { attendreIaLibre } from "@/lib/ia/priorite";
 import { resumerErreur } from "@/lib/resume-erreur";
 
 const USAGE = "Usage : pnpm jg:classement-ia-essai [--limite N] [--modele nom] [--reflexion] [--lot N] [--claude]";
+
+/** Avec --claude : groupes rejoués sans --limite, et taille de lot maximale. */
+const LIMITE_CLAUDE_PAR_DEFAUT = 60;
+const LOT_CLAUDE_MAX = 50;
 
 const RAISONS: Record<ErreurIaIndisponible["raison"], string> = {
   delai: "délai de l'appel dépassé (le modèle met trop de temps : réduire --lot)",
@@ -106,6 +113,11 @@ async function principal(): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  if (values.claude === true && tailleLot !== undefined && tailleLot > LOT_CLAUDE_MAX) {
+    console.error(`Avec --claude, --lot ne dépasse pas ${LOT_CLAUDE_MAX}.\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
 
   // Ctrl-C interrompt l'essai au lieu d'attendre sa fin (entre deux lots pour Claude, dans l'appel pour Ollama).
   const arret = new AbortController();
@@ -125,17 +137,21 @@ async function principal(): Promise<void> {
     console.log("Cet essai envoie à Claude les libellés (sans chiffres) des paiements par carte et des prélèvements non relus,");
     console.log(`et dépense sur le budget Claude du mois (déjà ${dollars(avant)} sur ${dollars(plafondMensuel())}).\n`);
     const client = creerClientClaude<ReponseClassements>({ cleApi: config.cleApi, modele: modeleClaude });
-    const bilan = await essayerClassementClaude(client, { limite, tailleLot, signal: arret.signal });
-    afficherBilan(
-      bilan,
-      [
-        `  moteur / modèle                   : Claude / ${modeleClaude}`,
-        `  groupes par appel                 : ${tailleLot ?? TAILLE_LOT_CLAUDE}`,
-        "  groupes concernés                 : paiements par carte et prélèvements seulement",
-        `  dépense de cet essai              : ${dollars((await consommationDuMois()) - avant)}`,
-      ],
-      secondes(),
-    );
+    try {
+      const bilan = await essayerClassementClaude(client, { limite: limite ?? LIMITE_CLAUDE_PAR_DEFAUT, tailleLot, signal: arret.signal });
+      afficherBilan(
+        bilan,
+        [
+          `  moteur / modèle                   : Claude / ${modeleClaude}`,
+          `  groupes par appel                 : ${tailleLot ?? TAILLE_LOT_CLAUDE}`,
+          `  groupes concernés                 : cartes et prélèvements des relevés, ${limite ?? LIMITE_CLAUDE_PAR_DEFAUT} au plus`,
+        ],
+        secondes(),
+      );
+    } finally {
+      // Affichée même si l'essai s'interrompt : ce qui est parti est payé.
+      console.log(`\nDépense de cet essai : ${dollars((await consommationDuMois()) - avant)} (comptée dans le plafond du mois).`);
+    }
     return;
   }
 

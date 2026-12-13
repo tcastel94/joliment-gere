@@ -36,7 +36,16 @@ type Sens = "entree" | "sortie";
 export type Confiance = (typeof CONFIANCES_IA)[number];
 
 /** Groupe d'opérations `a_classer` proposé à l'IA. */
-export type GroupePourIa = { libelleNormalise: string; sens: Sens; exemple: string };
+export type GroupePourIa = {
+  libelleNormalise: string;
+  sens: Sens;
+  exemple: string;
+  /**
+   * Vrai si une opération du groupe ne vient pas d'un relevé bancaire (ligne du classeur historique, dont le libellé a
+   * été saisi à la main). Un tel groupe n'est jamais envoyé à Claude : la liste blanche suppose un libellé de banque.
+   */
+  horsReleve?: boolean;
+};
 
 /** Décision de l'IA pour un groupe, déjà traduite en identifiants de la base. */
 export type DecisionIa = GroupePourIa & {
@@ -95,7 +104,12 @@ export async function groupesPourIa(limite: number): Promise<GroupePourIa[]> {
   const sens = sql<Sens>`case when ${operation.montantCentimes} > 0 then 'entree' else 'sortie' end`;
   const r = regleCategorisation;
   const lignes = await db
-    .select({ libelleNormalise: operation.libelleNormalise, sens, exemple: sql<string>`min(${operation.libelleOrigine})` })
+    .select({
+      libelleNormalise: operation.libelleNormalise,
+      sens,
+      exemple: sql<string>`min(${operation.libelleOrigine})`,
+      horsReleve: sql<boolean>`bool_or(${operation.source} <> 'fichier')`,
+    })
     .from(operation)
     .where(
       and(
@@ -314,18 +328,25 @@ export type OptionsEssai = {
  */
 export async function rejouerEssai(
   decider: (lot: GroupePourIa[], ref: ReferentielIa) => Promise<DecisionIa[]>,
-  opts: OptionsEssai & { tailleLot: number; garder?: (libelleNormalise: string) => boolean },
+  opts: OptionsEssai & { tailleLot: number; garder?: (g: GroupePourIa) => boolean },
 ): Promise<BilanEssaiIa> {
   const r = regleCategorisation;
   const toutes = await db
-    .select({ libelleNormalise: r.motif, sens: r.sens, categorieId: r.categorieId, bienId: r.bienId, exemple: sql<string>`min(${operation.libelleOrigine})` })
+    .select({
+      libelleNormalise: r.motif,
+      sens: sql<Sens>`${r.sens}`,
+      categorieId: r.categorieId,
+      bienId: r.bienId,
+      exemple: sql<string>`min(${operation.libelleOrigine})`,
+      horsReleve: sql<boolean>`bool_or(${operation.source} <> 'fichier')`,
+    })
     .from(r)
     .innerJoin(operation, releveDeLaRegle)
     .where(eq(r.origine, "ia"))
     .groupBy(r.id)
     .orderBy(sql`count(*) desc`, r.motif, r.sens);
   const garder = opts.garder;
-  const lignes = (garder ? toutes.filter((l) => garder(l.libelleNormalise)) : toutes).slice(0, opts.limite ?? 100_000);
+  const lignes = (garder ? toutes.filter((l) => garder(l)) : toutes).slice(0, opts.limite ?? 100_000);
   const ref = await chargerReferentielIa();
   const nom = new Map(ref.categories.map((c) => [c.id, c.nom]));
   const nomDe = (id: string | null) => (id ? (nom.get(id) ?? "(catégorie hors liste)") : "(sans catégorie)");
@@ -337,7 +358,7 @@ export async function rejouerEssai(
     opts.signal?.throwIfAborted();
     const lot = lignes.slice(i, i + opts.tailleLot);
     await opts.avantAppel?.();
-    const groupes = lot.map((l) => ({ libelleNormalise: l.libelleNormalise, sens: l.sens as Sens, exemple: l.exemple }));
+    const groupes = lot.map((l) => ({ libelleNormalise: l.libelleNormalise, sens: l.sens, exemple: l.exemple, horsReleve: l.horsReleve }));
     const decisions = await decider(groupes, ref);
     decisions.forEach((d, j) => {
       const avant = lot[j]!;
