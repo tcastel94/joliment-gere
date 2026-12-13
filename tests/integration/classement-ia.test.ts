@@ -187,7 +187,7 @@ describe("enregistrement", () => {
     ]);
     const courses = await idCategorie("Courses");
     const r = await enregistrerDecisions([{ ...groupe("CARTE Supermarché Exemple"), categorieId: courses, bienId: null, confiance: "moyenne", repli: false }]);
-    expect(r).toEqual({ groupes: 1, operations: 2, replis: 0 });
+    expect(r).toEqual({ groupes: 1, operations: 2, replis: 0, parClaude: 0 });
     expect(await db.select().from(regleCategorisation)).toMatchObject([{ motif: "CARTE SUPERMARCHE EXEMPLE", compteId: null, sens: "sortie", origine: "ia", confiance: "moyenne", categorieId: courses }]);
     expect(await lire(ids[0]!)).toMatchObject({ etat: "sur", categorieId: courses, classeeParIa: true, classeeManuellement: false });
     expect(await lire(ids[1]!)).toMatchObject({ etat: "sur", classeeParIa: true });
@@ -204,7 +204,7 @@ describe("enregistrement", () => {
     const sante = await idCategorie("Santé");
     await classerGroupe({ libelleNormalise: "CARTE SUPERMARCHE EXEMPLE", sens: "sortie" }, { categorieId: sante, bienId: null }, uid);
     const r = await enregistrerDecisions([{ ...groupe("CARTE Supermarché Exemple"), categorieId: await idCategorie("Courses"), bienId: null, confiance: "haute", repli: false }]);
-    expect(r).toEqual({ groupes: 0, operations: 0, replis: 0 });
+    expect(r).toEqual({ groupes: 0, operations: 0, replis: 0, parClaude: 0 });
     expect(await db.select().from(regleCategorisation)).toMatchObject([{ origine: "classement", confiance: null, categorieId: sante }]);
     expect(await lire(id!)).toMatchObject({ categorieId: sante, classeeParIa: false });
   });
