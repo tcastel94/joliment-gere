@@ -1,9 +1,13 @@
-// Client Claude (API Anthropic) pour le secours de l'assistant : appelé UNIQUEMENT quand Ollama n'a pas pu répondre et
-// que l'utilisateur a donné son accord (ou activé le secours automatique) ; la décision est prise par le code du moteur,
-// jamais par un modèle. Réponse JSON contrainte par un schéma (sorties structurées), validée par zod.
+// Client Claude (API Anthropic). Deux usages, chacun décidé par le code, jamais par un modèle :
+// - le secours de l'assistant : appelé UNIQUEMENT quand Ollama n'a pas pu répondre et que l'utilisateur a donné son
+//   accord (ou activé le secours automatique) ;
+// - le classement des paiements par carte et des prélèvements (conception du 13/12/2026), seulement si
+//   JG_CLASSEMENT_CLAUDE=1 : voir `obtenirClientClaudeClassement` et src/lib/comptes/classement-claude.ts.
+// Réponse JSON contrainte par un schéma (sorties structurées), validée par zod.
 // Aucune erreur ne contient la clé API, la question ni les extraits : messages fixes uniquement.
 // `obtenirClientClaude()` renvoie un faux client déterministe quand JG_CONNECTEURS_FACTICES=1, sinon le vrai client
 // si une clé est enregistrée (`pnpm jg:secret anthropic.cle_api`), sinon null (« secours non configuré »).
+// `obtenirClientClaudeClassement()` ne renvoie JAMAIS de faux client : les tests injectent le leur.
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { configClaude } from "@/lib/connecteurs/config";
@@ -18,14 +22,19 @@ export const schemaReponseIa: z.ZodType<ReponseIa> = z.object({
   citations: z.array(z.number().int()),
 });
 
-export type ClientClaude = {
+/**
+ * `T` est la forme de la réponse attendue : celle de l'assistant par défaut (`ReponseIa`), ou celle d'un classement
+ * d'opérations (`ReponseClassements`, src/lib/comptes/classement-ia.ts). Le client lui-même ne dépend pas de `T` :
+ * c'est le schéma passé à chaque appel qui contraint et valide la réponse.
+ */
+export type ClientClaude<T = ReponseIa> = {
   /** Modèle demandé (enregistré dans la question si l'API ne renvoie pas celui qui a réellement répondu). */
   modele: string;
   repondre(p: {
     systeme: string;
     utilisateur: string;
-    schema: z.ZodType<ReponseIa>;
-  }): Promise<{ reponse: ReponseIa; entree: number; sortie: number; modele?: string }>;
+    schema: z.ZodType<T>;
+  }): Promise<{ reponse: T; entree: number; sortie: number; modele?: string }>;
 };
 
 /** Coût d'un appel en microdollars : 4 µ$ par jeton d'entrée, 20 µ$ par jeton de sortie. */
@@ -93,13 +102,13 @@ function schemaPourClaude(valeur: unknown): unknown {
   return valeur;
 }
 
-export function creerClientClaude(c: {
+export function creerClientClaude<T = ReponseIa>(c: {
   cleApi: string;
   modele: string;
   /** Tests uniquement : fetch de remplacement et nombre de nouvelles tentatives du SDK. */
   fetch?: typeof fetch;
   essais?: number;
-}): ClientClaude {
+}): ClientClaude<T> {
   const client = new Anthropic({ apiKey: c.cleApi, maxRetries: c.essais ?? 2, timeout: 120_000, fetch: c.fetch });
   return {
     modele: c.modele,
@@ -145,6 +154,7 @@ export function clientClaudeFactice(modele: string): ClientClaude {
   return {
     modele,
     async repondre({ schema }) {
+      // Réponse au format de l'assistant : un autre schéma (classement) la refuse, ce faux client n'est pas fait pour lui.
       const reponse = schema.parse({ statut: "reponse", reponse: "D'après l'extrait [1] (réponse de Claude).", citations: [1] });
       return { reponse, entree: 1000, sortie: 100 };
     },
@@ -156,4 +166,16 @@ export async function obtenirClientClaude(): Promise<ClientClaude | null> {
   if (env().JG_CONNECTEURS_FACTICES === "1") return clientClaudeFactice(env().JG_CLAUDE_MODELE);
   const config = await configClaude();
   return config ? creerClientClaude({ cleApi: config.cleApi, modele: config.modele }) : null;
+}
+
+/**
+ * Client Claude du classement des opérations, ou null si rien ne doit sortir : JG_CLASSEMENT_CLAUDE différente de « 1 »
+ * (éteint par défaut), connecteurs factices (tests : jamais d'appel réel ni de faux client implicite), ou aucune clé
+ * API enregistrée. Modèle : JG_CLAUDE_MODELE_CLASSEMENT, sinon celui de l'assistant.
+ */
+export async function obtenirClientClaudeClassement<T>(): Promise<ClientClaude<T> | null> {
+  const e = env();
+  if (e.JG_CLASSEMENT_CLAUDE !== "1" || e.JG_CONNECTEURS_FACTICES === "1") return null;
+  const config = await configClaude();
+  return config ? creerClientClaude<T>({ cleApi: config.cleApi, modele: e.JG_CLAUDE_MODELE_CLASSEMENT ?? config.modele }) : null;
 }

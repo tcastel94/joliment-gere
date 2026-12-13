@@ -19,6 +19,10 @@ const schemaEnv = z.object({
   JG_OLLAMA_MODELE_EMBED: z.string().min(1).default("bge-m3"),
   JG_IMAP_UTILISATEUR: z.string().min(1).optional(),
   JG_CLAUDE_MODELE: z.string().min(1).default("claude-opus-5-5"),
+  // Classement des paiements par carte et des prélèvements par Claude : « 1 » l'active (éteint par défaut : aucun
+  // libellé bancaire ne sort du réseau local). Modèle facultatif, sinon celui de l'assistant.
+  JG_CLASSEMENT_CLAUDE: z.enum(["0", "1"], "doit valoir « 0 » ou « 1 », ou être absente").optional(),
+  JG_CLAUDE_MODELE_CLASSEMENT: z.string().min(1).optional(),
   JG_PLAFOND_CLAUDE_MICRODOLLARS: z
     .string()
     .regex(/^\d+$/, "doit être un entier positif (microdollars)")
