@@ -104,3 +104,17 @@ test("le schéma accepte un zod quelconque pour la validation", async () => {
   const c = creerClientClaude({ cleApi: CLE, modele: "m", fetch: fauxFetch(200, message(valide)) });
   await expect(c.repondre({ systeme: "s", utilisateur: "u", schema: autre })).resolves.toMatchObject({ entree: 1200 });
 });
+
+test("`repondre` accepte un autre schéma que celui de l'assistant (classement des opérations)", async () => {
+  const schema = z.object({ classements: z.array(z.object({ n: z.number().int(), categorie: z.enum(["Courses", "Divers"]) })) });
+  const corps = JSON.stringify({ classements: [{ n: 1, categorie: "Courses" }] });
+  type Classements = z.infer<typeof schema>;
+  const c = creerClientClaude<Classements>({ cleApi: CLE, modele: "m", fetch: fauxFetch(200, message(corps)) });
+  const r = await c.repondre({ systeme: "s", utilisateur: "u", schema });
+  expect(r.reponse.classements).toEqual([{ n: 1, categorie: "Courses" }]);
+  // Hors schéma : refusé, avec la consommation (l'appel est facturé).
+  const mauvais = creerClientClaude<Classements>({ cleApi: CLE, modele: "m", fetch: fauxFetch(200, message(JSON.stringify({ classements: [{ n: 1, categorie: "Inventée" }] }))) });
+  const e = await mauvais.repondre({ systeme: "s", utilisateur: "u", schema }).catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(ErreurClaudeReponseInvalide);
+  expect(e).toMatchObject({ entree: 1200, sortie: 80 });
+});

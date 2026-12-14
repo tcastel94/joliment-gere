@@ -47,3 +47,19 @@ test("refuse un plafond Claude non entier", () => {
   expect(() => chargerEnv({ ...valide, JG_PLAFOND_CLAUDE_MICRODOLLARS: "12.5" })).toThrow(/JG_PLAFOND_CLAUDE_MICRODOLLARS/);
   expect(() => chargerEnv({ ...valide, JG_PLAFOND_CLAUDE_MICRODOLLARS: "abc" })).toThrow(/JG_PLAFOND_CLAUDE_MICRODOLLARS/);
 });
+
+test("classement par Claude : éteint par défaut, « 0 » ou « 1 » seulement, modèle facultatif", () => {
+  const e = chargerEnv(valide);
+  expect(e.JG_CLASSEMENT_CLAUDE).toBeUndefined();
+  expect(e.JG_CLAUDE_MODELE_CLASSEMENT).toBeUndefined();
+  expect(chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "1", JG_CLAUDE_MODELE_CLASSEMENT: "modele-exemple" })).toMatchObject({
+    JG_CLASSEMENT_CLAUDE: "1",
+    JG_CLAUDE_MODELE_CLASSEMENT: "modele-exemple",
+  });
+  expect(chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "0" }).JG_CLASSEMENT_CLAUDE).toBe("0");
+  expect(() => chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "oui" })).toThrow(/JG_CLASSEMENT_CLAUDE/);
+  // Ligne du modèle décommentée sans valeur : lue comme absente, l'appli démarre.
+  const vide = chargerEnv({ ...valide, JG_CLASSEMENT_CLAUDE: "", JG_CLAUDE_MODELE_CLASSEMENT: "" });
+  expect(vide.JG_CLASSEMENT_CLAUDE).toBeUndefined();
+  expect(vide.JG_CLAUDE_MODELE_CLASSEMENT).toBeUndefined();
+});

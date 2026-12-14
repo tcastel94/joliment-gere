@@ -188,6 +188,20 @@ les totaux mais reste listé dans « Classé par l'IA » tant qu'il n'est pas re
 - [ ] **Relevé suivant** : une opération dont le libellé a déjà été classé par l'IA arrive classée sans nouvel appel
   (elle rejoint « à relire » si le groupe n'a pas encore été relu, sinon elle est classée sans marque).
 
+### Cartes et prélèvements classés par Claude (décision du 13/12/2026, facultatif)
+
+À dérouler seulement si Jeff active `JG_CLASSEMENT_CLAUDE` (`docs/exploitation.md`, partie « 4 bis »).
+
+- [ ] **Avant d'activer**, essai à blanc `--claude --limite 60` : groupes rejoués ___ ; en « Achats divers » ou
+  « Divers » avant ___, après ___ ; dépense de l'essai ___ $. Décision : activer / ne pas activer.
+- [ ] **Après activation**, déposer un relevé : la ligne du journal du worker annonce « N groupe(s) classé(s) par
+  Claude sur M envoyé(s) » ; l'écran « Réglages » montre la dépense du mois.
+- [ ] **Rien d'autre ne sort** : dans l'audit `comptes.classement_ia`, `envoyesClaude` ne dépasse jamais le nombre de
+  groupes de cartes et de prélèvements du passage (les virements et les chèques sont classés par Ollama).
+- [ ] **Qualité mesurée** à la relecture : groupes classés par Claude ___ ; corrigés ___.
+- [ ] **Claude coupé** (retirer la clé ou couper l'accès à internet) : le relevé suivant est quand même classé, par
+  Ollama.
+
 ## Écran Comptes et Année par année
 
 - [ ] **Critère 4 : les trois vues et le filtre par bien égaux au SQL ; un virement interne ne change rien.** Pour
