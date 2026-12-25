@@ -161,11 +161,17 @@ describe("décisions de l'IA", () => {
     ]);
 
     const ref = await chargerReferentielIa();
-    const consigne = consigneIa(ref);
+    const consigne = consigneIa(ref, { exemplesFoyer: true });
     expect(consigne).toContain("- LCD (revenu) ; ce foyer y range par exemple : Booking");
     expect(consigne).toContain("- Énergie et eau (vie courante du foyer) ; ce foyer y range par exemple : PRLV SEPA FOURNISSEUR ENERGIE");
     expect(consigne).not.toContain("DEVINETTE");
     expect(consigne).not.toContain("Epargne Livret");
+    // Sans demande explicite (consigne commune, celle que Claude reçoit) : aucun exemple du foyer n'est cité.
+    const commune = consigneIa(ref);
+    expect(commune).toContain("- LCD (revenu)\n");
+    expect(commune).not.toContain("Booking");
+    expect(commune).not.toContain("FOURNISSEUR ENERGIE");
+    expect(commune).not.toContain("foyer lui-même");
 
     // Sous chaque ligne : les décisions du foyer qui partagent un mot significatif (« BOOKING »), avec leur bien.
     const recus: string[] = [];

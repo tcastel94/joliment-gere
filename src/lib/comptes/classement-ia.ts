@@ -13,7 +13,10 @@
 // - elle ne voit que des libellés et un sens : aucun montant ne lui est envoyé, et elle n'en produit aucun ;
 // - elle apprend du foyer (amendement du 11/12/2026) : la consigne cite, pour chaque catégorie, des libellés que le
 //   foyer y a rangés (sous-catégories du classeur, règles posées à la main), et chaque ligne à classer est suivie des
-//   décisions du foyer pour des libellés qui partagent un mot significatif avec elle ; tout reste sur le réseau local ;
+//   décisions du foyer pour des libellés qui partagent un mot significatif avec elle. Ces exemples sont réservés à
+//   l'IA LOCALE : ils contiennent des libellés saisis à la main (classeur) et des motifs de virements, que la décision
+//   du 13/12/2026 interdit d'envoyer à Claude. `consigneIa` ne les cite donc que sur demande explicite
+//   (`exemplesFoyer: true`), ce que seul l'appel à Ollama fait ;
 // - une règle existante n'est jamais écrasée ; un groupe concerné par un virement entre comptes proposé est laissé à
 //   l'utilisateur (le classer ferait disparaître la proposition) ;
 // - réponse illisible pour un lot : chaque groupe est redemandé seul ; encore illisible : catégorie « Divers »,
@@ -266,11 +269,22 @@ export function indexerExemples(exemples: ExempleFoyer[]): Map<string, ExempleFo
   return index;
 }
 
-/** Consigne donnée à l'IA : le foyer, les listes permises et la façon de répondre. */
-export function consigneIa(ref: ReferentielIa): string {
+/** Paragraphe de la consigne qui explique les exemples du foyer ; absent quand ils ne sont pas cités. */
+const CONSIGNE_EXEMPLES = `Les exemples cités après une catégorie, et les « décisions du foyer pour des libellés proches » données sous une ligne, viennent de ce foyer lui-même : ce sont les meilleures indications. Si un libellé désigne le même commerçant ou organisme qu'une décision du foyer, reprends sa catégorie et son bien, confiance "haute". Entre deux catégories voisines, préfère celle où le foyer range déjà ce genre d'opération.
+
+`;
+
+/**
+ * Consigne donnée à l'IA : le foyer, les listes permises et la façon de répondre. C'est la consigne commune aux deux
+ * moteurs. Les exemples du foyer n'y figurent que si `exemplesFoyer` vaut `true` : par défaut, rien de ce que le foyer
+ * a classé lui-même n'est cité, pour qu'un nouvel appelant (Claude aujourd'hui) ne puisse pas les faire sortir du
+ * réseau local par simple oubli.
+ */
+export function consigneIa(ref: ReferentielIa, opts: { exemplesFoyer?: boolean } = {}): string {
+  const avecExemples = opts.exemplesFoyer === true;
   // Pour chaque catégorie, les libellés que le foyer y a lui-même rangés (les plus fréquents d'abord).
   const exemplesDe = new Map<string, string[]>();
-  for (const e of ref.exemples ?? []) {
+  for (const e of avecExemples ? (ref.exemples ?? []) : []) {
     const liste = exemplesDe.get(e.categorie) ?? [];
     const texte = court(e.libelle);
     if (liste.length < EXEMPLES_PAR_CATEGORIE && texte !== "" && !liste.includes(texte)) liste.push(texte);
@@ -293,9 +307,7 @@ ${categories}
 ${biens}
 Ne choisis un bien que si le libellé le désigne clairement (son nom ou sa ville y figure). Dans le doute, réponds "${AUCUN_BIEN}" : ne répartis jamais au hasard. Exception : si un bien de la liste porte « non réparti » dans son nom, utilise-le pour un revenu ou une charge de location (plateforme de réservation, agence, syndic) dont le libellé ne désigne aucun bien précis.
 
-Les exemples cités après une catégorie, et les « décisions du foyer pour des libellés proches » données sous une ligne, viennent de ce foyer lui-même : ce sont les meilleures indications. Si un libellé désigne le même commerçant ou organisme qu'une décision du foyer, reprends sa catégorie et son bien, confiance "haute". Entre deux catégories voisines, préfère celle où le foyer range déjà ce genre d'opération.
-
-"confiance" : "haute" si le libellé ne laisse aucun doute (enseigne ou organisme connu), "moyenne" si c'est probable, "basse" si tu devines (libellé obscur, nom de personne, virement sans motif).
+${avecExemples ? CONSIGNE_EXEMPLES : ""}"confiance" : "haute" si le libellé ne laisse aucun doute (enseigne ou organisme connu), "moyenne" si c'est probable, "basse" si tu devines (libellé obscur, nom de personne, virement sans motif).
 Un virement sans motif clair, un chèque ou un libellé incompréhensible : catégorie "${CATEGORIE_REPLI}", confiance "basse".`;
 }
 
@@ -344,12 +356,15 @@ export function traduireClassements(reponse: ReponseClassements, lot: GroupePour
   });
 }
 
-/** Demande à l'IA locale le classement d'un lot ; lève `ErreurIaReponseInvalide` si la réponse ne couvre pas tout le lot. */
+/**
+ * Demande à l'IA locale le classement d'un lot, exemples du foyer compris (consigne et décisions proches sous chaque
+ * ligne : tout reste sur le réseau local) ; lève `ErreurIaReponseInvalide` si la réponse ne couvre pas tout le lot.
+ */
 async function demander(ia: ClientIa, lot: GroupePourIa[], ref: ReferentielIa, signal?: AbortSignal, reglages: ReglagesIa = {}): Promise<DecisionIa[]> {
   const exemples = ref.exemples ?? [];
   const index = indexerExemples(exemples);
   const reponse = await ia.discuterJson({
-    systeme: consigneIa(ref),
+    systeme: consigneIa(ref, { exemplesFoyer: true }),
     utilisateur: `Opérations à classer :\n${lot.map((g, i) => ligneAvecProches(g, i + 1, exemples, index)).join("\n")}`,
     schema: schemaClassements(ref),
     signal,
@@ -443,13 +458,16 @@ export type BilanEssaiIa = {
   parCategorie: { categorie: string; haute: number; moyenne: number; basse: number }[];
   /** Groupes qui changeraient de catégorie : de celle en base vers celle de l'essai. */
   deplacements: { de: string; vers: string; groupes: number }[];
-  /** Groupes pour lesquels au moins une décision du foyer proche a été donnée à l'IA. */
-  avecProches: number;
+  /**
+   * Groupes pour lesquels au moins une décision du foyer proche a été donnée à l'IA. Absent quand le moteur de
+   * l'essai ne reçoit pas les exemples du foyer (Claude), comme `diversParType`.
+   */
+  avecProches?: number;
   /**
    * Groupes rangés en « Divers » par l'essai, par type d'opération (carte, prélèvement, virement…), selon qu'une
    * décision proche du foyer était donnée ou non : dit si l'IA ignore des exemples, ou s'il n'y en avait aucun.
    */
-  diversParType: { type: string; avecProches: number; sansProches: number }[];
+  diversParType?: { type: string; avecProches: number; sansProches: number }[];
 };
 
 
@@ -478,11 +496,12 @@ export type OptionsEssai = {
 /**
  * Cœur d'un essai à blanc, commun aux deux moteurs : relit les groupes classés par l'IA et pas encore relus (règles
  * d'origine `ia`, les plus fournis d'abord), ne garde que ceux que `garder` accepte, puis `limite` au plus, les fait
- * décider par `decider` lot par lot, et compare avec ce qui est en base. N'ÉCRIT RIEN.
+ * décider par `decider` lot par lot, et compare avec ce qui est en base. N'ÉCRIT RIEN. `exemplesFoyer` dit si
+ * `decider` donne les exemples du foyer à son moteur : les compteurs « décision proche » ne sont tenus que dans ce cas.
  */
 export async function rejouerEssai(
   decider: (lot: GroupePourIa[], ref: ReferentielIa) => Promise<DecisionIa[]>,
-  opts: OptionsEssai & { tailleLot: number; garder?: (g: GroupePourIa) => boolean },
+  opts: OptionsEssai & { tailleLot: number; garder?: (g: GroupePourIa) => boolean; exemplesFoyer?: boolean },
 ): Promise<BilanEssaiIa> {
   const r = regleCategorisation;
   const toutes = await db
@@ -505,8 +524,9 @@ export async function rejouerEssai(
   const nom = new Map(ref.categories.map((c) => [c.id, c.nom]));
   const nomDe = (id: string | null) => (id ? (nom.get(id) ?? "(catégorie hors liste)") : "(sans catégorie)");
 
-  const bilan: BilanEssaiIa = { groupes: 0, inchanges: 0, replis: 0, parCategorie: [], deplacements: [], avecProches: 0, diversParType: [] };
-  const index = indexerExemples(ref.exemples ?? []);
+  const avecExemples = opts.exemplesFoyer === true;
+  const bilan: BilanEssaiIa = { groupes: 0, inchanges: 0, replis: 0, parCategorie: [], deplacements: [], ...(avecExemples ? { avecProches: 0, diversParType: [] } : {}) };
+  const index = indexerExemples(avecExemples ? (ref.exemples ?? []) : []);
   const diversParType = new Map<string, { type: string; avecProches: number; sansProches: number }>();
   const parCategorie = new Map<string, { haute: number; moyenne: number; basse: number }>();
   const deplacements = new Map<string, { de: string; vers: string; groupes: number }>();
@@ -520,9 +540,9 @@ export async function rejouerEssai(
       const avant = lot[j]!;
       bilan.groupes += 1;
       if (d.repli) bilan.replis += 1;
-      const aDesProches = decisionsProches(d.exemple, ref.exemples ?? [], index).length > 0;
-      if (aDesProches) bilan.avecProches += 1;
-      if (d.categorieId === ref.diversId) {
+      const aDesProches = avecExemples && decisionsProches(d.exemple, ref.exemples ?? [], index).length > 0;
+      if (aDesProches) bilan.avecProches = (bilan.avecProches ?? 0) + 1;
+      if (avecExemples && d.categorieId === ref.diversId) {
         const type = typeOperation(d.exemple);
         const c = diversParType.get(type) ?? { type, avecProches: 0, sansProches: 0 };
         if (aDesProches) c.avecProches += 1;
@@ -546,7 +566,7 @@ export async function rejouerEssai(
   }
   const total = (c: { haute: number; moyenne: number; basse: number }) => c.haute + c.moyenne + c.basse;
   bilan.parCategorie = [...parCategorie].map(([categorie, c]) => ({ categorie, ...c })).sort((a, b) => total(b) - total(a) || a.categorie.localeCompare(b.categorie));
-  bilan.diversParType = [...diversParType.values()].sort((a, b) => b.avecProches + b.sansProches - (a.avecProches + a.sansProches) || a.type.localeCompare(b.type));
+  if (avecExemples) bilan.diversParType = [...diversParType.values()].sort((a, b) => b.avecProches + b.sansProches - (a.avecProches + a.sansProches) || a.type.localeCompare(b.type));
   bilan.deplacements = [...deplacements.values()].sort((a, b) => b.groupes - a.groupes || a.de.localeCompare(b.de) || a.vers.localeCompare(b.vers));
   return bilan;
 }
@@ -558,7 +578,7 @@ export async function rejouerEssai(
  * ceux de la tâche (lots de 15, sans réflexion). Pour l'essai avec Claude : `essayerClassementClaude`.
  */
 export async function essayerClassementIa(ia: ClientIa, opts: OptionsEssai & { reflexion?: boolean } = {}): Promise<BilanEssaiIa> {
-  return rejouerEssai((lot, ref) => deciderLot(ia, lot, ref, opts.signal, { reflexion: opts.reflexion }), { ...opts, tailleLot: opts.tailleLot ?? TAILLE_LOT_IA });
+  return rejouerEssai((lot, ref) => deciderLot(ia, lot, ref, opts.signal, { reflexion: opts.reflexion }), { ...opts, tailleLot: opts.tailleLot ?? TAILLE_LOT_IA, exemplesFoyer: true });
 }
 
 /** Ordre de la liste de relecture : par certitude (les moins sûrs d'abord), ou par nombre d'opérations. */
