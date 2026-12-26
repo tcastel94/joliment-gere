@@ -308,6 +308,15 @@ plusieurs milliers d'opérations à la main est trop long. L'IA locale, prévue 
   détaillant la forme des libellés, ni la réflexion (33 s par groupe au lieu de 1 s) n'ont donné de gain mesurable ;
   la consigne d'origine est gardée et la tâche tourne sans réflexion. Les gros groupes de virements se classent à la
   main, une fois, dans l'écran de relecture.
+- **Exemples du foyer** (amendement du 11/12/2026) : la consigne cite, pour chaque catégorie, jusqu'à 8 libellés que
+  le foyer y a rangés (sous-catégories du classeur, motifs des règles humaines ; jamais les règles de l'IA ni les
+  transferts internes), et chaque ligne à classer est suivie d'au plus 3 décisions du foyer partageant avec elle un
+  mot significatif (mots de type d'opération et formes juridiques exclus, mot présent dans plus de 25 exemples
+  ignoré). C'est une indication pour l'IA, jamais une règle : l'égalité du libellé reste la seule correspondance
+  automatique (§9.1). Ces exemples sont **réservés à l'IA locale** (reprise du 25/12/2026) : ils contiennent des
+  libellés saisis à la main et des motifs de virements, hors du périmètre que la décision du 13/12/2026 autorise à
+  sortir. `consigneIa` ne les cite que sur demande explicite (`exemplesFoyer: true`), ce que seul l'appel à Ollama
+  fait ; un test vérifie que rien de tel ne figure dans ce que Claude reçoit.
 - **L'humain a toujours la main** : classer, corriger ou valider un libellé transforme la règle de l'IA en règle
   ordinaire et corrige toutes les opérations qu'elle avait classées.
 - **Ollama éteint** (jour rouge, NAS arrêté) : rien n'est classé, les opérations attendent dans « À classer ».

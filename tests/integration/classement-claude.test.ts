@@ -109,6 +109,46 @@ describe("un lot chez Claude", () => {
     expect(await consommationDuMois()).toBe(COUT_APPEL);
   });
 
+  test("les décisions du foyer (classeur, règles posées à la main) ne partent jamais : ni dans la consigne, ni sous les lignes", async () => {
+    // Une ligne du classeur déjà classée (libellé saisi à la main) et une règle posée par un utilisateur : ce sont
+    // les exemples que l'IA locale reçoit. La règle partage le mot « SUPERMARCHE » avec le groupe envoyé à Claude.
+    const courses = await idCategorie("Courses");
+    await db.insert(operation).values({
+      compteId: compteA,
+      dateOperation: instantDuJour("2022-05-01"),
+      precisionDate: "mois" as const,
+      montantCentimes: -1000,
+      libelleOrigine: "Nounou Durand Exemple",
+      libelleNormalise: normaliserLibelle("Nounou Durand Exemple"),
+      categorieId: await idCategorie("Enfants et scolarité"),
+      etat: "sur" as const,
+      source: "classeur" as const,
+      importId,
+      empreinte: randomUUID(),
+    });
+    await db.insert(regleCategorisation).values({ motif: "CARTE SUPERMARCHE QUARTIER LAMBERT", compteId: null, sens: "sortie", categorieId: courses, origine: "classement" });
+    const ref = await chargerReferentielIa();
+    // Les exemples existent bien (sinon ce test ne prouverait rien).
+    expect(ref.exemples?.map((e) => e.libelle).sort()).toEqual(["CARTE SUPERMARCHE QUARTIER LAMBERT", "Nounou Durand Exemple"]);
+
+    const envois: string[] = [];
+    const claude: ClientClaudeClassement = {
+      modele: "claude-test",
+      async repondre({ systeme, utilisateur, schema }) {
+        envois.push(systeme, utilisateur);
+        return { reponse: schema.parse({ classements: classer(utilisateur, {}, "Achats divers") }), entree: 1000, sortie: 100 };
+      },
+    };
+    await deciderLotClaude(claude, [groupe("Carte Supermarché Exemple")], ref);
+    const parti = envois.join("\n");
+    expect(envois).toHaveLength(2);
+    expect(parti).toContain("CARTE SUPERMARCHE EXEMPLE");
+    expect(parti).not.toMatch(/durand/i);
+    expect(parti).not.toMatch(/lambert/i);
+    expect(parti).not.toContain("ce foyer y range");
+    expect(parti).not.toContain("décisions du foyer");
+  });
+
   test("un virement, un chèque ou une forme inconnue dans le lot : refus avant tout appel", async () => {
     const ref = await chargerReferentielIa();
     for (const libelle of ["VIR SEPA M Exemple", "CHEQUE 123", "Exemple SARL"]) {
@@ -326,6 +366,9 @@ describe("essai à blanc avec Claude", () => {
         { de: "Divers", vers: "Courses", groupes: 1 },
       ],
     });
+    // Claude ne reçoit pas les exemples du foyer : l'essai ne tient pas les compteurs « décision proche ».
+    expect(bilan).not.toHaveProperty("avecProches");
+    expect(bilan).not.toHaveProperty("diversParType");
     expect(await db.select().from(regleCategorisation).orderBy(regleCategorisation.motif)).toEqual(reglesAvant);
     expect(await db.select().from(operation).orderBy(operation.id)).toEqual(opsAvant);
     expect((await db.select().from(journalAudit)).length).toBe(auditsAvant);
